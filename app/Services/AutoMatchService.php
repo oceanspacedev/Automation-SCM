@@ -6,6 +6,7 @@ use App\Models\DataProgram;
 use App\Models\ProgramApprovalLog;
 use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -17,6 +18,36 @@ use Illuminate\Support\Str;
 class AutoMatchService
 {
     public const TRIGGERED_BY = 'auto_cron';
+
+    /**
+     * Cache key storing the latest DB state fingerprint after a full idle scan so cron skips redundant full scans.
+     */
+    public const CACHE_KEY_LAST_FINGERPRINT = 'auto_match:last_fingerprint';
+
+    /**
+     * Lightweight columns needed to score & match a ProgramSubmission before loading full validation JSON.
+     *
+     * @var list<string>
+     */
+    private const SUBMISSION_MATCH_COLUMNS = [
+        'id',
+        'area',
+        'brand',
+        'region',
+        'id_real',
+        'dealer_name',
+        'program_name',
+        'net_pay',
+        'dpp',
+        'ppn',
+        'sales_name',
+        'credit_note_url',
+        'agreement_url',
+        'tax_invoice_url',
+        'no_faktur',
+        'raw_data',
+        'updated_at',
+    ];
 
     /**
      * Purchase statuses that are already decided; such rows are not matched again.
@@ -45,6 +76,25 @@ class AutoMatchService
     ) {}
 
     /**
+     * Cheap pre-check used by the scheduler before spawning a child PHP process for program:auto-match.
+     */
+    public static function shouldRunScheduledScan(): bool
+    {
+        $fingerprint = self::currentDataFingerprint();
+        if ($fingerprint === null) {
+            return true;
+        }
+
+        try {
+            return Cache::get(self::CACHE_KEY_LAST_FINGERPRINT) !== $fingerprint;
+        } catch (\Throwable $e) {
+            Log::warning("Gagal membaca cache fingerprint auto-match: {$e->getMessage()}");
+
+            return true;
+        }
+    }
+
+    /**
      * Match rows that cannot be cut yet against their Form Program submission.
      * Rows without a submission, or unchanged since their last check, are skipped so the history stays readable.
      *
@@ -54,6 +104,12 @@ class AutoMatchService
     {
         $summary = ['evaluated' => 0, 'matched' => 0, 'can_cut' => 0, 'skipped_unchanged' => 0];
         $batchId = (string) Str::uuid();
+
+        // Lewati pemindaian penuh bila tidak ada perubahan pada Data Program & Form Program sejak putaran penuh terakhir.
+        $fingerprint = self::currentDataFingerprint();
+        if ($fingerprint !== null && Cache::get(self::CACHE_KEY_LAST_FINGERPRINT) === $fingerprint) {
+            return $summary;
+        }
 
         // Cek dulu brand mana yang punya Data Program pending agar tidak memuat seluruh Form Program saat idle.
         $pendingBrands = DataProgram::query()
@@ -65,12 +121,16 @@ class AutoMatchService
             ->pluck('brand');
 
         if ($pendingBrands->isEmpty()) {
+            $this->rememberFingerprint($fingerprint);
+
             return $summary;
         }
 
-        // Muat pengajuan Form Program per scope (brand|area) sekali saja supaya seluruh baris pending
-        // bisa dipindai tanpa batas 200 baris terbaru dan tanpa query N+1.
-        $submissionQuery = ProgramSubmission::query()->orderByDesc('id');
+        // Muat kolom ringan Form Program per scope (brand|area) agar RAM tetap rendah saat data upload besar;
+        // kolom lengkap (seperti doc_validation) baru dimuat untuk kandidat yang benar-benar direkonsiliasi.
+        $submissionQuery = ProgramSubmission::query()
+            ->select(self::SUBMISSION_MATCH_COLUMNS)
+            ->orderByDesc('id');
         $nonEmptyBrands = $pendingBrands->filter(static fn ($brand): bool => is_string($brand) && $brand !== '')->values();
         if ($nonEmptyBrands->count() === $pendingBrands->count()) {
             $submissionQuery->whereIn('brand', $nonEmptyBrands->all());
@@ -81,6 +141,8 @@ class AutoMatchService
             ->groupBy(fn (ProgramSubmission $sub) => $sub->brand.'|'.$sub->areaEnum()->value);
 
         if ($submissionsByScope->isEmpty()) {
+            $this->rememberFingerprint($fingerprint);
+
             return $summary;
         }
 
@@ -123,6 +185,8 @@ class AutoMatchService
             }
 
             if ($candidates === []) {
+                unset($rows);
+
                 continue;
             }
 
@@ -130,8 +194,9 @@ class AutoMatchService
                 array_map(static fn (array $pair): int => (int) $pair['data_program']->id, $candidates)
             );
 
+            $toReconcile = [];
             foreach ($candidates as $pair) {
-                if ($summary['evaluated'] >= $limit) {
+                if ($limit <= $summary['evaluated'] + count($toReconcile)) {
                     break;
                 }
 
@@ -150,6 +215,22 @@ class AutoMatchService
                     }
                 }
 
+                $toReconcile[] = $pair;
+            }
+
+            $fullSubmissions = $toReconcile === []
+                ? collect()
+                : ProgramSubmission::withoutGlobalScopes(['area', 'brand'])
+                    ->whereIn('id', array_values(array_unique(array_map(static fn (array $pair): int => (int) $pair['submission']->id, $toReconcile))))
+                    ->get()
+                    ->keyBy('id');
+
+            foreach ($toReconcile as $pair) {
+                /** @var DataProgram $dataProgram */
+                $dataProgram = $pair['data_program'];
+                /** @var ProgramSubmission $submission */
+                $submission = $fullSubmissions->get($pair['submission']->id) ?? $pair['submission'];
+
                 $summary['evaluated']++;
 
                 try {
@@ -167,9 +248,60 @@ class AutoMatchService
                     }
                 }
             }
+
+            unset($rows, $candidates, $lastCheckedMap, $toReconcile, $fullSubmissions);
+            gc_collect_cycles();
+        }
+
+        unset($submissionsByScope);
+
+        // Simpan fingerprint baru hanya jika seluruh baris pending selesai dipindai (tidak terpotong limit).
+        if ($summary['evaluated'] < $limit) {
+            $this->rememberFingerprint(self::currentDataFingerprint());
         }
 
         return $summary;
+    }
+
+    /**
+     * Lightweight fingerprint of current Data Program & Form Program state (2 tiny aggregate SQL queries).
+     */
+    private static function currentDataFingerprint(): ?string
+    {
+        try {
+            $dp = DataProgram::query()
+                ->selectRaw('COUNT(*) as cnt, MAX(id) as max_id, MAX(updated_at) as max_updated')
+                ->first();
+            $sub = ProgramSubmission::query()
+                ->selectRaw('COUNT(*) as cnt, MAX(id) as max_id, MAX(updated_at) as max_updated')
+                ->first();
+
+            return implode('|', [
+                (int) ($dp?->cnt ?? 0),
+                (int) ($dp?->max_id ?? 0),
+                (string) ($dp?->max_updated ?? ''),
+                (int) ($sub?->cnt ?? 0),
+                (int) ($sub?->max_id ?? 0),
+                (string) ($sub?->max_updated ?? ''),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning("Gagal membaca fingerprint auto-match: {$e->getMessage()}");
+
+            return null;
+        }
+    }
+
+    private function rememberFingerprint(?string $fingerprint): void
+    {
+        if ($fingerprint === null) {
+            return;
+        }
+
+        try {
+            Cache::put(self::CACHE_KEY_LAST_FINGERPRINT, $fingerprint, now()->addMinutes(10));
+        } catch (\Throwable $e) {
+            Log::warning("Gagal menyimpan fingerprint auto-match: {$e->getMessage()}");
+        }
     }
 
     /**

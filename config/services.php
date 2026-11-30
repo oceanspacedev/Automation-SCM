@@ -49,6 +49,12 @@ return [
         'url' => env('PROGRAM_FORM_URL', 'https://scm-customer.oceanspace.co.id'),
     ],
 
+    // Integrasi Google Spreadsheet & Apps Script (push/sync data ke sheet).
+    // Default NONAKTIF karena operasional sudah penuh di web; tidak memengaruhi Google OAuth / Gmail untuk kirim email invoice.
+    'google_sheets' => [
+        'enabled' => (bool) env('GOOGLE_SHEETS_ENABLED', false),
+    ],
+
     // Sinkron terjadwal Data Program dari Google Spreadsheet (tiap menit, sheet dianggap sumber utama): mati kecuali
     // ENABLE_AUTO_SYNC_SCHEDULE=true, karena Data Program sudah dikelola di aplikasi
     'data_program' => [
@@ -59,6 +65,11 @@ return [
     // AUTO_MATCH_SEND_WA=false mematikan WhatsApp ke telemarketing apa pun pengaturan di master
     'auto_match' => [
         'send_whatsapp' => env('AUTO_MATCH_SEND_WA', true),
+    ],
+
+    // Batas proses paralel pemeriksaan AI saat import file agreement di Master Dealer (rendah agar aman di VPS RAM terbatas)
+    'dealer_import' => [
+        'agreement_parallel' => max(1, (int) env('DEALER_AGREEMENT_PARALLEL', 2)),
     ],
 
     'waghub' => [
