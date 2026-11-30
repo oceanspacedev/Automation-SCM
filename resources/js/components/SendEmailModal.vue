@@ -42,8 +42,8 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label for="send-email" :class="labelClass">Email tujuan</label>
-                <input id="send-email" v-model="email" type="email" placeholder="customer@email.com" :disabled="loading" :class="inputClass" />
-                <p v-if="defaultEmail && email === defaultEmail" class="mt-1 text-[11px] text-gray-400">Dari data invoice</p>
+                <input id="send-email" v-model="email" type="text" placeholder="customer@email.com" :disabled="loading" :class="inputClass" />
+                <p v-if="defaultEmail && email === defaultEmail" class="mt-1 text-[11px] text-gray-400">Dari data invoice / Master Dealer</p>
               </div>
               <div>
                 <label for="send-wa" :class="labelClass">WhatsApp <span class="font-normal text-gray-400">(opsional)</span></label>

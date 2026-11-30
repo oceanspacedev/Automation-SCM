@@ -320,6 +320,47 @@ class InvoiceNotificationTest extends TestCase
         $this->assertSame($initialDataProgramCount, DataProgram::count());
     }
 
+    public function test_an_invoice_whose_draft_has_no_email_goes_to_the_store_email_in_master_dealer(): void
+    {
+        $this->fakeInvoiceChannels();
+        Dealer::create(['kode_bt' => 'BT10240', 'id_realme' => 'DLNV4390', 'dealer_name' => 'MARS CELL CIMAHI', 'email' => 'toko1@example.com; owner1@example.com']);
+        Dealer::create(['kode_bt' => 'BT07184', 'dealer_name' => '888 CELL', 'email' => 'master888@example.com']);
+        $withoutEmail = $this->regionInvoice('BANDUNG', 'DLNV4390', 'MARS CELL CIMAHI', 'CN-REG-020', '');
+        $withEmail = $this->regionInvoice('CIREBON', 'BT07184', '888 CELL', 'CN-REG-021', 'draft888@example.com');
+
+        $this->postJson('/api/invoices/send-batch', ['ids' => [$withoutEmail->id, $withEmail->id]])
+            ->assertOk()
+            ->assertJson(['success' => true, 'sent' => 2]);
+
+        // Draft kosong: email toko di Master Dealer (semua alamatnya); draft berisi: email draft tetap dipakai
+        Mail::assertSent(InvoiceMail::class, fn (InvoiceMail $mail) => $mail->hasTo('toko1@example.com') && $mail->hasTo('owner1@example.com'));
+        Mail::assertSent(InvoiceMail::class, fn (InvoiceMail $mail) => $mail->hasTo('draft888@example.com'));
+        Mail::assertNotSent(InvoiceMail::class, fn (InvoiceMail $mail) => $mail->hasTo('master888@example.com'));
+        $this->assertSame('toko1@example.com, owner1@example.com', $withoutEmail->refresh()->email);
+    }
+
+    public function test_sending_one_invoice_and_its_send_dialog_use_the_master_dealer_email_when_the_draft_has_none(): void
+    {
+        $this->fakeInvoiceChannels();
+        Dealer::create(['kode_bt' => 'BT10240', 'id_realme' => 'DLNV4390', 'dealer_name' => 'MARS CELL CIMAHI', 'email' => 'reza25022003@gmail.com']);
+        $invoice = $this->regionInvoice('BANDUNG', 'DLNV4390', 'MARS CELL CIMAHI', 'CN-REG-030', '');
+        $invoice->update(['customer_name' => 'CV TOP SELULAR']);
+
+        $this->getJson("/api/invoices/{$invoice->id}")->assertJsonPath('recipient_email', 'reza25022003@gmail.com');
+        $this->getJson('/api/invoices')->assertJsonPath('data.0.recipient_email', 'reza25022003@gmail.com');
+
+        $this->postJson("/api/invoices/{$invoice->id}/quick-send-email")->assertOk()->assertJson(['success' => true]);
+
+        Mail::assertSent(InvoiceMail::class, function (InvoiceMail $mail): bool {
+            $html = $mail->render();
+
+            return $mail->hasTo('reza25022003@gmail.com')
+                && str_contains($html, 'Kepada Yth.<br>MARS CELL CIMAHI,')
+                && ! str_contains($html, 'Kepada Yth.<br>CV TOP SELULAR,');
+        });
+        $this->assertDatabaseHas('email_logs', ['invoice_id' => $invoice->id, 'recipient_email' => 'reza25022003@gmail.com', 'status' => 'sent']);
+    }
+
     public function test_remind_upload_single_sends_whatsapp_to_telemarketing(): void
     {
         $this->fakeInvoiceChannels();

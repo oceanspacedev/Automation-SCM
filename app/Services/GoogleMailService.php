@@ -206,7 +206,7 @@ class GoogleMailService
         // 2. Build MIME message RFC 2822 using Symfony Email
         $email = (new Email)
             ->from(new Address($sender->email, $sender->name))
-            ->to($to)
+            ->to(...(Invoice::emailAddresses($to) ?: [$to]))
             ->subject($subject ?: "Invoice {$invoice->invoice_number} - {$invoice->dealer_name}")
             ->html(view('emails.invoice', [
                 'invoice' => $invoice,

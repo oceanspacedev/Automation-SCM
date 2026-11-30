@@ -191,7 +191,7 @@ class WhatsAppService
      */
     public function buildInvoiceMessage(Invoice $invoice, ?string $pdfUrl = null): string
     {
-        $recipientName = $invoice->customer_name ?: $invoice->dealer_name;
+        $recipientName = $invoice->dealer_name ?: $invoice->customer_name;
         $dppFormatted = number_format((float) $invoice->dpp, 0, '.', ',');
         $netpayFormatted = number_format((float) $invoice->netpay, 0, '.', ',');
 

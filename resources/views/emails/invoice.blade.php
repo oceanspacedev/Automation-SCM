@@ -52,7 +52,7 @@
 </head>
 <body>
     <div class="content">
-        <p>Kepada Yth.<br>{{ $invoice->customer_name ?? $invoice->dealer_name }},</p>
+        <p>Kepada Yth.<br>{{ $invoice->dealer_name ?: $invoice->customer_name }},</p>
 
         @if (! empty($customMessage))
             <p style="white-space: pre-line;">{{ $customMessage }}</p>
