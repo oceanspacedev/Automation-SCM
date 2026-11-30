@@ -1,6 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import Login from '../Pages/Auth/Login.vue';
-import Register from '../Pages/Auth/Register.vue';
 import Dashboard from '../Pages/Dashboard/Index.vue';
 import DraftsIndex from '../Pages/Drafts/Index.vue';
 import DraftDetail from '../Pages/Drafts/Detail.vue';
@@ -56,7 +55,7 @@ function brandAreaRoutes(path, name, component, permission) {
 
 const routes = [
   { path: '/login', name: 'login', component: Login, meta: { guestOnly: true } },
-  { path: '/register', name: 'register', component: Register, meta: { guestOnly: true } },
+  { path: '/register', redirect: '/login' },
   { path: '/', redirect: '/dashboard' },
   { path: '/dashboard', name: 'dashboard', component: Dashboard, meta: { requiresAuth: true } },
   ...brandAreaRoutes('/drafts', 'drafts.index', DraftsIndex, 'drafts'),

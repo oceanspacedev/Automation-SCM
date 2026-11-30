@@ -206,11 +206,6 @@
           </form>
         </div>
       </div>
-
-      <p class="text-center text-sm text-gray-500 dark:text-slate-400">
-        Belum punya akun?
-        <router-link to="/register" class="font-medium text-[#1769e0] dark:text-[#4a8df0] hover:underline">Daftar</router-link>
-      </p>
     </div>
   </div>
 </template>

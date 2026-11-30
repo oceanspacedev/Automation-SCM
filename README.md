@@ -211,8 +211,8 @@ sequenceDiagram
 
 ### 7. Akun & Hak Akses
 
-- **Daftar:** `/register` (nama, email, WhatsApp, peran, password). Akun baru berstatus **Menunggu ACC** sampai disetujui admin di **Master → User**.
-- **Masuk:** `/login` dengan username/email + password, atau **Masuk dengan WhatsApp** (kode OTP dikirim ke nomor WA terdaftar). Setelah masuk, semua pengguna dibawa ke **Dashboard** (atau ke halaman yang tadi dibuka sebelum diminta masuk). Password akun baru (daftar, ganti password, Master User, password awal import) minimal **8 karakter dan berisi huruf dan angka**; password lama tetap bisa dipakai masuk.
+- **Pembuatan akun:** pendaftaran mandiri dinonaktifkan (`/register` diarahkan ke `/login`). Akun baru dibuat atau diimport oleh admin di **Master → User**.
+- **Masuk:** `/login` dengan username/email + password, atau **Masuk dengan WhatsApp** (kode OTP dikirim ke nomor WA terdaftar). Setelah masuk, semua pengguna dibawa ke **Dashboard** (atau ke halaman yang tadi dibuka sebelum diminta masuk). Password akun baru (ganti password, Master User, password awal import) minimal **8 karakter dan berisi huruf dan angka**; password lama tetap bisa dipakai masuk.
 - **Peran:**
 
   | Peran | Akses bawaan |

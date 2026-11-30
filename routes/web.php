@@ -45,8 +45,7 @@ Route::match(['get', 'post'], '/dp/confirm/{id}', [ProgramClaimConfirmationContr
 Route::prefix('api')->middleware([SetAreaContext::class, SetBrandContext::class])->group(function () {
     // ===================== PUBLIK (tanpa login) =====================
 
-    // Masuk, daftar & cek sesi
-    Route::post('/register', [AuthController::class, 'register']);
+    // Masuk & cek sesi
     Route::post('/login', [AuthController::class, 'login']);
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/user', [AuthController::class, 'user']);

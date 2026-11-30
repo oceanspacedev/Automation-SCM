@@ -506,8 +506,7 @@ const isLoginPage = computed(() => route.path === '/login');
 const isStandalonePage = computed(() => {
   return (
     route.meta?.isStandalone === true ||
-    route.path === '/login' ||
-    route.path === '/register'
+    route.path === '/login'
   );
 });
 
