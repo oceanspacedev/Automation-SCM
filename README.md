@@ -1,8 +1,8 @@
 # SCM — Supply Chain Management
 
-Aplikasi web untuk mengelola klaim program Realme dari awal sampai selesai: impor draft dari Excel, terbitkan invoice, kirim invoice ke dealer dan telemarketing, terima pengajuan klaim dari sales lewat Form Program, cocokkan dengan Data Program, lalu konfirmasi pemotongan lewat WhatsApp ke Telemarketing dan AR, dicek Tim Pajak, dan hasilnya dikirim ke Tim SCM.
+Aplikasi web untuk mengelola klaim program dari awal sampai selesai: impor draft dari Excel, terbitkan invoice, kirim invoice ke dealer dan telemarketing, terima pengajuan klaim dari sales lewat Form Program, cocokkan dengan Data Program, lalu konfirmasi pemotongan lewat WhatsApp ke Telemarketing dan AR (dengan info paralel ke Tim SCM), dicek Tim Pajak, dan hasilnya dikirim ke Tim AP.
 
-Dibangun dengan **Laravel 13 (PHP 8.3+)**, **Vue 3** (SPA) dan **Tailwind CSS v4**. Semua data dipisah per area: **Jawa Barat** dan **Jawa Tengah**.
+Dibangun dengan **Laravel 13 (PHP 8.3+)**, **Vue 3** (SPA) dan **Tailwind CSS v4**. Semua data dipisah per brand & area (**Jawa Barat** dan **Jawa Tengah**), dan berjalan penuh di aplikasi web (integrasi Google Sheets / Apps Script nonaktif secara bawaan, sementara Gmail OAuth untuk email invoice tetap aktif).
 
 ---
 
@@ -15,7 +15,7 @@ Dibangun dengan **Laravel 13 (PHP 8.3+)**, **Vue 3** (SPA) dan **Tailwind CSS v4
   - [3. Data Program](#3-data-program)
   - [4. Form Program (pengajuan sales)](#4-form-program-pengajuan-sales)
   - [5. Pencocokan Data Program ↔ Form Program](#5-pencocokan-data-program--form-program)
-  - [6. Konfirmasi Telemarketing, AR, Tim Pajak & Tim SCM](#6-konfirmasi-telemarketing-ar-tim-pajak--tim-scm)
+  - [6. Konfirmasi Telemarketing, AR, Tim Pajak, Tim SCM & Tim AP](#6-konfirmasi-telemarketing-ar-tim-pajak-tim-scm--tim-ap)
   - [7. Akun & Hak Akses](#7-akun--hak-akses)
 - [Panduan Per Menu](#panduan-per-menu)
 - [Aturan Bisnis Penting](#aturan-bisnis-penting)
@@ -39,8 +39,8 @@ Dibangun dengan **Laravel 13 (PHP 8.3+)**, **Vue 3** (SPA) dan **Tailwind CSS v4
 | **Invoice** | Daftar invoice resmi: lihat, cetak/unduh PDF, kirim lewat email (Gmail API / SMTP) dan WhatsApp. |
 | **Form Program** | Formulir publik untuk sales (mis. `/form/realme/jabar`) mengirim dokumen klaim (Credit Note, Agreement, Faktur Pajak). Dokumen dicek AI. |
 | **Data Program** | Daftar klaim (56 kolom) per area. Baris otomatis dibuat saat invoice terbit, lalu dicocokkan dengan Form Program. |
-| **Riwayat** | Riwayat Program (log pencocokan), Riwayat Approval (alur persetujuan telemarketing, AR, cek Tim Pajak & hasil ke Tim SCM), dan Riwayat Email. |
-| **Master** | Brand, Program, Region, AR, Tim Pajak & SCM, Dealer, Badan Usaha (Bill To), User. Bisa import & export Excel. |
+| **Riwayat** | Riwayat Program (log pencocokan), Riwayat Approval (alur persetujuan telemarketing, AR, info potong Tim SCM, cek Tim Pajak & hasil ke Tim AP), dan Riwayat Email. |
+| **Master** | Brand, Program, Region, AR, Tim Pajak, SCM & AP, Dealer, Badan Usaha (Bill To), User, Role Permission, Jadwal Otomatis, Laravel Logs, dan Reset Data. Mendukung import & export Excel. |
 | **Profil** | Ubah foto, nama, email, WhatsApp, dan password akun sendiri. |
 
 **Brand & area.** Data dikelompokkan per **brand** (Realme, Oppo, ... dari **Master → Brand**) lalu per **area** (Jawa Barat / Jawa Tengah):
@@ -78,8 +78,9 @@ flowchart TD
     P -->|Tunda| Q[PENDING DEALER]
     P -->|Setuju| R[DEALER SETUJU<br/>WA otomatis ke AR area]
     R -->|AR potong + isi No Pembayaran| Z[SUDAH POTONG · DONE]
+    Z -->|WA info paralel| SC[Tim SCM]
     Z -->|WA otomatis| TP[Tim Pajak cek PPh<br/>isi Cek Pajak · Selisih · Note PPh]
-    TP -->|WA otomatis hasil cek pajak| SC[Tim SCM]
+    TP -->|WA otomatis hasil cek pajak| AP[Tim AP]
 ```
 
 ### 1. Draft → Invoice
@@ -103,26 +104,26 @@ flowchart TD
 - **WhatsApp ke telemarketing per region.** Saat **Kirim (n)** atau **Kirim Semua**, invoice dikelompokkan per **Region** (kolom Region di file draft) dan nomor WA telemarketing tokonya di **Master Dealer** (dicari dari Kode BT, lalu Dealer Code). Satu kelompok dikirim sebagai **satu file ZIP** bernama `Invoice Region <REGION>.zip`, berisi PDF terpisah per invoice (`<No Invoice> - <Dealer> - <Nama Program>.pdf`, tidak digabung). Contoh: invoice region SOLO terkirim sebagai `Invoice Region SOLO.zip` berisi `2610000357 - MAJU HARDWARE - PROGRAM PEAKSEASON SEPTEMBER 2026.pdf`; region dengan 2 invoice berisi 2 PDF. Pesan WA-nya mendaftar No Invoice, dealer, dan Net Pay tiap invoice beserta totalnya. Dikirim lewat WA Gateway (`WAG_*`).
 - Invoice yang tokonya belum punya nomor WA telemarketing di Master Dealer tetap dikirim email-nya, dan nomor invoicenya disebut di hasil pengiriman.
 - **Link upload dokumen** (agreement, CN/invoice, faktur pajak) di email dan WA invoice mengarah ke Form Program publik sesuai brand & area invoice, mis. `https://scm-customer.oceanspace.co.id/form/realme/jabar` dan `https://scm-customer.oceanspace.co.id/form/realme/jateng` (alamat situsnya: `PROGRAM_FORM_URL`).
-- **Cara kirim:** centang beberapa lalu **Kirim (n)**, atau **Kirim Semua**. Tombol **Kirim** per baris membuka form kirim satu invoice: email dan nomor WhatsApp tujuan diisi sendiri. Invoice yang sudah terkirim ditandai **Terkirim** dan tidak ikut terkirim ulang.
+- **Cara kirim:** centang beberapa lalu **Kirim (n)**, atau **Kirim Semua**. Tombol **Kirim** per baris membuka form kirim satu invoice (email dan nomor WhatsApp tujuan bisa diubah). Invoice yang sudah terkirim ditandai **Terkirim** dan bisa dikirim ulang lewat **Kirim Ulang** tanpa membuat baris Data Program baru.
+- **Pengingat upload dokumen:** invoice yang belum memiliki dokumen klaim di Form Program ditandai **Belum Upload**. Admin/SCM bisa mengirim pengingat WA manual ke telemarketing per baris atau batch per region, atau otomatis terjadwal lewat cron `invoices:remind-telemarketing-upload` yang diatur di **Master → Jadwal Otomatis**.
 - Pengiriman email tercatat di **Riwayat → Riwayat Email**; pengiriman WA tercatat per invoice beserta nomor telemarketing tujuannya (tabel `whatsapp_logs`).
 
 ### 3. Data Program
 
 - Setiap invoice yang terbit menjadi satu baris Data Program. Baris ini membawa kode program, periode, NPWP, nominal, telemarketing, dan sales dari **Master Dealer** toko tersebut.
 - Status awal: **Cek Dokumen = BELUM MATCH TEST**, **Status Potong Purchase = BELUM BISA POTONG**.
-- **Tgl Share CN** = tanggal baris masuk dari draft; **Lama Pending** dan keterangan aging (lebih/kurang dari 30 hari) dihitung dari tanggal ini. **Tgl Input** = tanggal dari kolom Tanggal Input file Import No PO/SJ; tanpa tanggal itu, hari **No PO/SJ** diisi (lewat Import No PO/SJ atau langsung di tabel).
+- **Tgl Share CN** = tanggal baris masuk dari draft; **Lama Pending** dan keterangan aging (lebih/kurang dari 30 hari) dihitung dari tanggal ini dan diperbarui otomatis setiap hari pukul `00:01 WIB` (`program:update-pending`). **Tgl Input** = tanggal dari kolom Tanggal Input file Import No PO/SJ; tanpa tanggal itu, hari **No PO/SJ** diisi (lewat Import No PO/SJ atau langsung di tabel).
 - Kolom **No PO**, **No PO/SJ**, **No Transaksi**, dan **No SJ** bisa diisi langsung di tabel seperti spreadsheet:
   - pilih sel, klik dua kali, atau langsung ketik
   - **Enter** menyimpan
   - tarik kotak kecil di pojok sel ke bawah untuk mengisi baris berikutnya (angka bertambah otomatis; tahan **Ctrl** untuk menyalin apa adanya)
-- **Import No PO/SJ** (menu **Spreadsheet**): isi **No PO/SJ**, **No Transaksi**, dan **Tgl Input** sekaligus dari file Excel berkolom Kode BT, Nama Program, No PO/SJ, No. Trs, dan **Tanggal Input** (boleh bernama Tanggal PO; tanggal Excel atau teks seperti 13/04/2026). Kolom tanggal boleh tidak ada.
+- **Import No PO/SJ** (menu **Export / Import**): isi **No PO/SJ**, **No Transaksi**, dan **Tgl Input** sekaligus dari file Excel berkolom Kode BT, Nama Program, No PO/SJ, No. Trs, dan **Tanggal Input** (boleh bernama Tanggal PO; tanggal Excel atau teks seperti 13/04/2026). Kolom tanggal boleh tidak ada.
   - **Download template** di jendela import: file Excel dengan kolom di atas (plus Nama Dealer sebagai keterangan), sudah berisi baris Data Program area itu yang belum punya No PO/SJ dengan Kode BT dan Nama Program persis seperti di Data Program. Tinggal isi No PO/SJ, No. Trs, dan Tanggal Input, lalu import.
   - Baris dicocokkan dari **Kode BT + Nama Program** di semua area brand ini. "BTO…" sama dengan "BT0…"; spasi dan tanda baca nama program diabaikan.
   - Sel kosong tidak menghapus nomor yang sudah ada; nomor yang berbeda diganti isi file.
   - Hasil import menampilkan jumlah baris yang diperbarui, yang sudah sama, dan daftar baris yang tidak ditemukan.
-  - Baris yang berubah langsung dikirim ke Google Spreadsheet area masing-masing, supaya tidak tertimpa kosong saat sinkron berikutnya. Area yang belum terhubung ke spreadsheet hanya menyimpan nomornya di aplikasi, dan hal itu disebut di hasil import.
 - Kolom lain diubah lewat tombol **Edit**.
-- **Integrasi Google Spreadsheet** (opsional, per area): perubahan dikirim ke sheet lewat Google Apps Script Web App (`DATA_PROGRAM_SPREADSHEET_URL`, `DATA_PROGRAM_WEBAPP_URL`). Menu **Spreadsheet** di Data Program hanya berisi **Export CSV** dan **Import No PO/SJ**; Sinkronkan Sekarang, Buka Spreadsheet, dan Atur Link Spreadsheet disembunyikan. Baca [peringatan sinkron](#deploy-ke-production) sebelum memakai sinkron otomatis.
+- **Mode Full Web (Google Sheets nonaktif bawaan):** perubahan disimpan langsung di database aplikasi web tanpa mengirim HTTP ke Google Apps Script. Integrasi Google Spreadsheet (`GOOGLE_SHEETS_ENABLED=true`) hanya bersifat opsional jika masih ingin mendorong/menarik data ke sheet lama; hal ini tidak memengaruhi **Gmail OAuth** untuk pengiriman email invoice. Menu **Export / Import** di Data Program berisi **Export CSV** dan **Import No PO/SJ**.
 
 ### 4. Form Program (pengajuan sales)
 
@@ -167,41 +168,46 @@ Hasil pencocokan:
 
 Setiap pencocokan dicatat di **Riwayat → Riwayat Program**.
 
-### 6. Konfirmasi Telemarketing, AR, Tim Pajak & Tim SCM
+### 6. Konfirmasi Telemarketing, AR, Tim Pajak, Tim SCM & Tim AP
 
 ```mermaid
 sequenceDiagram
     participant DP as Data Program
     participant TM as Telemarketing
     participant SYS as Sistem
-    participant AR as AR (per region)
-    participant TP as Tim Pajak (semua area)
+    participant AR as AR (per area)
     participant SCM as Tim SCM (semua area)
+    participant TP as Tim Pajak (semua area)
+    participant AP as Tim AP (semua area)
     DP->>TM: Kirim WA Telemarketing (link berlaku 30 hari)
-    TM->>SYS: Buka link, pilih "Dealer Setuju" atau "Tunda"
-    alt Dealer setuju
+    TM->>SYS: Buka link, pilih "Dealer Setuju", "Setuju Ditransfer", atau "Tunda"
+    alt Dealer setuju potong
         SYS->>DP: Status AR = DEALER SETUJU (PROSES AR)
         SYS->>AR: WA otomatis ke AR area (Master AR)
         AR->>SYS: Buka link, isi No. Pembayaran, konfirmasi potong
         SYS->>DP: SUDAH POTONG · DONE · tanggal potong
-        SYS->>TP: WA otomatis ke Tim Pajak (Master Tim Pajak & SCM)
+        par Info potong & cek PPh
+            SYS->>SCM: WA info sudah potong (Master Tim Pajak, SCM & AP)
+        and
+            SYS->>TP: WA otomatis cek PPh (Master Tim Pajak, SCM & AP)
+        end
         TP->>SYS: Buka link, cek PPh, isi Cek Pajak, Selisih, Note PPh
-        SYS->>DP: Cek Pajak · Selisih · Note PPh (juga ke spreadsheet)
-        SYS->>SCM: WA otomatis hasil cek pajak (Master Tim Pajak & SCM)
+        SYS->>DP: Simpan Cek Pajak · Selisih · Note PPh
+        SYS->>AP: WA otomatis hasil cek pajak (Master Tim Pajak, SCM & AP)
     else Tunda
         SYS->>DP: Status AR = PENDING DEALER
     end
 ```
 
-- **Otomatis:** cron `program:auto-match` jalan **setiap menit** dan mencocokkan baris Data Program yang belum bisa dipotong dengan Form Program-nya, tanpa mengirim WA. Baris tanpa pengajuan, atau yang tidak berubah sejak dicek, dilewati. WA ke telemarketing toko dikirim terpisah oleh cron `program:notify-telemarketing` pada jam yang diatur di **Master → Jadwal Otomatis** (bawaan 09:00 dan 14:00 WIB): semua baris **BISA DI POTONG** yang belum dikirimi, sekali per baris. Waktu kirimnya tampil di tombol WA dan di **Lihat**.
+- **Otomatis:** saat Form Program disubmit, sistem langsung mencoba mencocokkan baris terkait, dan cron `program:auto-match` memantau perubahan data setiap menit (melewati spawn proses saat tidak ada perubahan) untuk mencocokkan baris Data Program yang belum bisa dipotong tanpa mengirim WA. WA ke telemarketing toko dikirim terpisah oleh cron `program:notify-telemarketing` pada jam yang diatur di **Master → Jadwal Otomatis** (bawaan 09:00 dan 14:00 WIB): semua baris **BISA DI POTONG** yang belum dikirimi, sekali per baris. Waktu kirimnya tampil di tombol WA dan di **Lihat**.
 - **Pengingat:** selama dealer belum setuju (belum dijawab, atau ditunda), cron yang sama mengirim ulang WA berjudul *PENGINGAT KE-n* ke telemarketing dengan link konfirmasi baru. Bawaannya **3 hari setelah WA terakhir, paling banyak 3 kali**; bisa diubah atau dimatikan di **Master → Jadwal Otomatis → Pengingat** (1–7 hari, 1–5 kali). Baris yang baru ditunda menunggu jarak yang sama sejak ditunda. Hanya WA yang benar-benar terkirim (tercatat di **Riwayat Approval**) yang diingatkan, jadi baris lama yang cuma ditandai terkirim saat WA otomatis dipasang tidak ikut. Setiap pengingat tercatat di Riwayat Approval.
-- **Manual:** tombol **WA** / **Kirim ke WA Telemarketing** muncul di Data Program untuk baris **BISA DI POTONG**. Nomor tujuan diambil dari telemarketing toko di Master Dealer (bisa dipilih ulang saat mengirim). Baris yang sudah dikirim manual tidak dikirim ulang oleh cron.
+- **Manual:** tombol **WA** / **Kirim ke WA Telemarketing** muncul di Data Program (dan di modal **Lihat**) untuk baris **BISA DI POTONG**. Nomor tujuan diambil dari telemarketing toko di Master Dealer (bisa dipilih ulang saat mengirim). Baris yang sudah dikirim manual tidak dikirim ulang oleh cron.
 - **AR tujuan** dicari dari **Master AR**: satu AR untuk **Jawa Barat** dan satu untuk **Jawa Tengah**, mengikuti area baris (bukan region). Kalau area belum punya AR aktif, WA dikirim ke nomor AR default (`AR_DEFAULT_PHONE`).
-- **Tim Pajak:** begitu AR menekan **Simpan & Selesaikan** (potong) di link-nya, WA otomatis dikirim ke setiap anggota Tim Pajak yang aktif di **Master → Tim Pajak & SCM** (satu daftar untuk semua area). Lewat link-nya, Tim Pajak mengecek PPh lalu mengisi **Cek Pajak**, **Selisih** (otomatis PPh − Cek Pajak bila Cek Pajak berupa angka, boleh diubah), dan **Note PPh**; isinya tersimpan di Data Program dan dikirim ke Google Spreadsheet. Bila nomor Tim Pajak belum diisi atau WA gagal, potong tetap tersimpan dan WA bisa dikirim ulang dengan tombol **Kirim WA ke Tim Pajak** di **Detail** Riwayat Approval (juga untuk baris yang dipotong sebelum fitur ini ada).
-- **Tim SCM:** begitu Tim Pajak menyimpan cek pajak, hasilnya (dealer, program, Net Pay, tanggal potong & No. Pembayaran, PPh, Cek Pajak, Selisih, Note PPh) otomatis dikirim ke WA setiap anggota Tim SCM yang aktif di **Master → Tim Pajak & SCM**. Bila nomornya belum diisi atau WA gagal, cek pajak tetap tersimpan dan hasilnya bisa dikirim ulang dengan tombol **Kirim hasil ke WA Tim SCM** di **Detail** Riwayat Approval.
-- **Halaman link konfirmasi** (Telemarketing, AR, Tim Pajak) menampilkan ringkasan klaim (dealer, kode BT, region, program, nominal; untuk Tim Pajak juga DPP, PPN, PPh, Net Pay, NPWP) dan tombol untuk membuka dokumen **CN**, **Agreement**, dan **Faktur Pajak** yang diunggah. Dokumen yang belum ada ditandai, dan Faktur Pajak ditandai *tidak wajib* untuk toko Non-PKP.
+- **Info paralel ke Tim SCM & WA ke Tim Pajak:** begitu AR menekan **Simpan & Selesaikan** (potong) di link-nya, sistem otomatis mengirim WA info sudah potong ke anggota aktif **Tim SCM** secara paralel dan mengirim WA permintaan cek PPh ke setiap anggota aktif **Tim Pajak** di **Master → Tim Pajak, SCM & AP** (satu daftar untuk semua area). Lewat link-nya, Tim Pajak mengecek PPh lalu mengisi **Cek Pajak**, **Selisih** (otomatis PPh − Cek Pajak bila Cek Pajak berupa angka, boleh diubah), dan **Note PPh**; isinya tersimpan di Data Program. Bila nomor belum diisi atau WA gagal, potong tetap tersimpan dan WA bisa dikirim ulang dari **Detail** Riwayat Approval.
+- **Tim AP:** begitu Tim Pajak menyimpan cek pajak, hasilnya (dealer, program, Net Pay, tanggal potong & No. Pembayaran, PPh, Cek Pajak, Selisih, Note PPh) otomatis dikirim ke WA setiap anggota aktif **Tim AP** di **Master → Tim Pajak, SCM & AP**. Bila nomornya belum diisi atau WA gagal, cek pajak tetap tersimpan dan hasilnya bisa dikirim ulang dari **Detail** Riwayat Approval.
+- **Halaman link konfirmasi** (Telemarketing, AR, Tim Pajak, Tim SCM) menampilkan ringkasan klaim (dealer, kode BT, region, program, nominal; untuk Tim Pajak juga DPP, PPN, PPh, Net Pay, NPWP) dan tombol untuk membuka dokumen **CN**, **Agreement**, dan **Faktur Pajak** yang diunggah. Dokumen yang belum ada ditandai, dan Faktur Pajak ditandai *tidak wajib* untuk toko Non-PKP.
 - Link konfirmasi ditandatangani (*signed URL*) dan kedaluwarsa 30 hari setelah dikirim.
-- Setiap langkah dicatat di **Riwayat → Riwayat Approval**: notifikasi WhatsApp ke Telemarketing (otomatis atau oleh siapa), dealer setuju / tunda (lewat link Telemarketing), notifikasi WhatsApp ke AR (berhasil atau gagal), dipotong oleh AR (lewat link AR, dengan No. Pembayaran), notifikasi WhatsApp ke Tim Pajak, dicek Tim Pajak (lewat link Tim Pajak), dan notifikasi WhatsApp ke Tim SCM berisi hasil cek pajak, beserta waktunya.
+- Setiap langkah dicatat di **Riwayat → Riwayat Approval**: notifikasi WhatsApp ke Telemarketing (otomatis atau oleh siapa), dealer setuju / transfer / tunda (lewat link Telemarketing), notifikasi WhatsApp ke AR (atau Tim SCM untuk transfer), dipotong oleh AR (atau ditransfer SCM), info paralel ke Tim SCM, notifikasi WhatsApp ke Tim Pajak, dicek Tim Pajak, dan notifikasi WhatsApp hasil cek pajak ke Tim AP, beserta waktunya.
 
 ### 7. Akun & Hak Akses
 
@@ -211,11 +217,12 @@ sequenceDiagram
 
   | Peran | Akses bawaan |
   | :--- | :--- |
-  | Admin, SCM | Semua menu |
-  | AR | Draft, Invoice, Riwayat Email, Riwayat Program |
-  | Telemarketing | Form Program, Riwayat Program |
+  | Admin, SCM | Semua menu & aksi penuh (menu **Role Permission**, **Laravel Logs**, dan **Reset Data** khusus Admin) |
+  | AR | Draft, Invoice, Riwayat Program & Approval |
+  | Telemarketing | Form Program, Riwayat Program & Approval |
+  | Pajak | Data Program (lihat & edit), Invoice, Riwayat Program & Approval |
 
-  Admin bisa mengatur akses per menu untuk tiap user di **Master → User**. Halaman di luar akses pengguna tidak tampil di menu dan tidak bisa dibuka lewat URL (diarahkan ke Dashboard). **Dashboard** terbuka untuk semua pengguna, jadi tidak ada di daftar hak akses. Hanya Admin dan SCM yang bisa mengubah data di web; AR dan Telemarketing hanya melihat (profil sendiri tetap bisa diubah).
+  Admin dapat mengatur matriks hak akses per peran (Lihat, Tambah, Edit, Hapus per modul) di **Master → Role Permission**. Halaman di luar akses pengguna tidak tampil di menu dan tidak bisa dibuka lewat URL (diarahkan ke Dashboard). **Dashboard** terbuka untuk semua pengguna, jadi tidak ada di daftar hak akses.
 - **Profil:** klik lingkaran inisial/foto di kanan atas → **Profil** untuk ganti foto, nama, email, WhatsApp, dan password. Menu yang sama berisi **Mode Gelap** dan **Keluar**.
 
 ---
@@ -230,24 +237,25 @@ sequenceDiagram
 - Detail draft menampilkan perbandingan nilai Excel vs hitungan sistem.
 
 ### Invoice
-- Pilih beberapa invoice lalu **Kirim (n)**, atau **Kirim Semua**: email ke tiap dealer, WA ke telemarketing per region (satu ZIP per region berisi satu PDF per invoice, lihat [Pengiriman Invoice](#2-pengiriman-invoice)).
-- Per baris: **Lihat** (detail), **PDF**, **Kirim** (email + WA ke tujuan yang diisi di form).
+- Pilih beberapa invoice lalu **Kirim (n)**, atau **Kirim Semua**: email ke tiap dealer, WA ke telemarketing per region (satu ZIP per region berisi satu PDF per invoice, lihat [Pengiriman Invoice](#2-pengiriman-invoice)). Invoice yang sudah terkirim bisa dikirim ulang lewat **Kirim Ulang** tanpa membuat baris Data Program ganda.
+- **Pengingat Upload:** menampilkan status **Sudah Upload / Belum Upload** ke Form Program, plus tombol pengingat WA ke telemarketing (satuan atau batch per region).
+- Per baris: **Lihat** (detail), **PDF**, **Kirim / Kirim Ulang** (email + WA ke tujuan yang diisi di form), dan **Ingatkan Upload**.
 - Pratinjau cetak publik: `/invoices/{id}/preview`; unduh PDF: `/invoices/{id}/pdf`.
 
 ### Form Program (admin)
 - Daftar pengajuan per area. **Lihat** membuka *Detail Finansial & Pajak* (Incentive, DPP, PPN, PPh, Net Pay, dll.) dan tombol **Analisis AI Ulang**.
-- Tombol **Buka Form Input**: buka formulir publik area ini (Buka Spreadsheet, Integrasi Sheet, dan Refresh Data disembunyikan; daftar tetap diperbarui otomatis).
+- Tombol **Buka Form Input**: buka formulir publik area ini (daftar diperbarui otomatis setiap 15 detik).
 
 ### Data Program
 - **Lihat**: hasil uji kecocokan per baris (Data Program vs Form Program), **Uji Ulang**, **Riwayat**, **Kirim ke WA Telemarketing**.
 - **Edit**: ubah semua kolom baris.
 - **Filter**: Region, Nama Program, **Dealer** (keduanya bisa dicari), Status Purchase, dan Status AR; ikut ke Export CSV.
 - No PO / No PO/SJ / No Transaksi / No SJ: isi langsung di tabel seperti spreadsheet.
-- **Spreadsheet → Import No PO/SJ**: isi No PO/SJ, No Transaksi, dan Tgl Input dari Excel (dicocokkan dari Kode BT + Nama Program).
+- **Export / Import → Import No PO/SJ**: isi No PO/SJ, No Transaksi, dan Tgl Input dari Excel (dicocokkan dari Kode BT + Nama Program).
 
 ### Riwayat
 - **Riwayat Program**: log pencocokan (Sesuai, Dokumen Kurang, Selisih, Belum Ada Form) dengan nominal dan dokumen.
-- **Riwayat Approval** (per brand & area, ikut hak akses Riwayat Program): tiap baris Data Program yang sudah **BISA DI POTONG** tampil dengan alur 8 langkah: *Bisa dipotong → Dikirim ke Telemarketing → Dealer setuju → Dikirim ke AR → Dipotong AR → Dikirim ke Pajak → Dicek Pajak → Hasil ke SCM*. Klaim yang **ditransfer** (bukan dipotong dari order) tidak lewat AR: di link WA-nya telemarketing memilih **Dealer setuju ditransfer**, mengisi rekening dealer (bank, no. rekening, atas nama), dan **wajib mengunggah KTP / NPWP pemilik rekening** (PDF atau gambar, maks 15 MB; tersimpan seperti dokumen Form Program dan link-nya masuk ke kolom **Evid** Data Program, tampil juga di link Tim SCM & Tim Pajak), lalu WA dikirim ke **Tim SCM** (Master Tim Pajak & SCM). SCM mentransfer dan mengonfirmasi lewat link dengan no. referensi transfer dan **wajib mengunggah bukti transfer** (PDF atau gambar; link-nya masuk ke kolom **Bukti TF** Data Program (dulu bernama Program 2), dan ikut tampil di link Tim Pajak), status menjadi **DONE TRANSFER** (T/F = TF), lalu lanjut ke Tim Pajak dan hasilnya ke SCM seperti biasa. Langkah AR di baris itu diganti *Dikirim ke SCM → Ditransfer SCM*, dan ada tahap **Menunggu transfer SCM**. Baris yang sudah selesai dipotong atau ditransfer diberi label **Sudah potong** atau **Done transfer** di samping status tahapnya. Di bawah tiap langkah tampil nama penanggung jawabnya; arahkan kursor ke langkah untuk label lengkap dan waktunya. Langkah selesai berwarna hijau, posisi sekarang kuning, WhatsApp yang gagal terkirim merah, dan "Ditunda dealer" oranye. Area tanpa AR aktif di Master AR tertulis **Nomor AR default**. Filter per tahap (Belum ke Telemarketing, Menunggu dealer, Ditunda dealer, Menunggu AR, Menunggu Tim Pajak, Selesai) beserta jumlahnya. Baris yang Cek Pajak-nya sudah terisi di spreadsheet dianggap sudah dicek pajak; dan pencarian dealer / kode BT / program / telemarketing. **Detail** menampilkan waktu, pelaku, tujuan WA, dan catatan tiap langkah. Tahap diambil dari status Data Program, jadi baris lama ikut tampil; hanya waktu & pelaku langkah sebelum fitur ini dipasang yang tidak tercatat.
+- **Riwayat Approval** (per brand & area, ikut hak akses Riwayat Program): tiap baris Data Program yang sudah **BISA DI POTONG** tampil dengan alur: *Bisa dipotong → Dikirim ke Telemarketing → Dealer setuju → Dikirim ke AR → Dipotong AR → Info sudah potong ke Tim SCM (paralel) & Dikirim ke Pajak → Dicek Pajak → Hasil ke Tim AP*. Klaim yang **ditransfer** (bukan dipotong dari order) tidak lewat AR: di link WA-nya telemarketing memilih **Dealer setuju ditransfer**, mengisi rekening dealer (bank, no. rekening, atas nama), dan **wajib mengunggah KTP / NPWP pemilik rekening** (PDF atau gambar, maks 15 MB; tersimpan seperti dokumen Form Program dan link-nya masuk ke kolom **Evid** Data Program, tampil juga di link Tim SCM & Tim Pajak), lalu WA dikirim ke **Tim SCM** (Master Tim Pajak, SCM & AP). SCM mentransfer dan mengonfirmasi lewat link dengan no. referensi transfer dan **wajib mengunggah bukti transfer** (PDF atau gambar; link-nya masuk ke kolom **Bukti TF** Data Program, dan ikut tampil di link Tim Pajak), status menjadi **DONE TRANSFER** (T/F = TF), lalu lanjut ke Tim Pajak dan hasilnya ke **Tim AP**. Langkah AR di baris itu diganti *Dikirim ke SCM → Ditransfer SCM*, dan ada tahap **Menunggu transfer SCM**. Baris yang sudah selesai dipotong atau ditransfer diberi label **Sudah potong** atau **Done transfer** di samping status tahapnya. Di bawah tiap langkah tampil nama penanggung jawabnya; arahkan kursor ke langkah untuk label lengkap dan waktunya. Langkah selesai berwarna hijau, posisi sekarang kuning, WhatsApp yang gagal terkirim merah, dan "Ditunda dealer" oranye. Area tanpa AR aktif di Master AR tertulis **Nomor AR default**. Filter per tahap (Belum ke Telemarketing, Menunggu dealer, Ditunda dealer, Menunggu AR, Menunggu transfer SCM, Menunggu Tim Pajak, Selesai) beserta jumlahnya, dan pencarian dealer / kode BT / program / telemarketing. **Detail** menampilkan waktu, pelaku, tujuan WA, catatan tiap langkah, serta tombol kirim ulang WA untuk langkah yang gagal.
 - **Riwayat Email**: log pengiriman invoice.
 
 ### Dashboard
@@ -264,13 +272,16 @@ sequenceDiagram
 | Menu | Isi | Import / Export |
 | :--- | :--- | :--- |
 | **Brand** | Brand program (Realme, Oppo, ...): nama, kode URL (dibuat otomatis, tidak berubah), urutan, status. Brand aktif muncul di menu Draft, Invoice, Form Program, dan Data Program. Brand yang sudah punya data tidak bisa dihapus, cukup dinonaktifkan. | — |
-| **Program** | Kode program (mis. PROGRAM 345), nama, periode. Satu daftar per brand untuk semua area (tab brand di atas halaman). Nama program di draft otomatis mengisi kodenya. Saat program disimpan (tambah, edit, atau import), kolom **Program** di Data Program & draft yang bernama program sama tapi masih kosong (atau masih memakai kode lamanya) langsung terisi kodenya dan dikirim ke Google Spreadsheet; kode yang diisi sendiri tidak diubah. | Import & export Excel (kolom PROGRAM, NAMA PROGRAM, PERIODE) |
+| **Program** | Kode program (mis. PROGRAM 345), nama, periode. Satu daftar per brand untuk semua area (tab brand di atas halaman). Nama program di draft otomatis mengisi kodenya. Saat program disimpan (tambah, edit, atau import), kolom **Program** di Data Program & draft yang bernama program sama tapi masih kosong (atau masih memakai kode lamanya) langsung terisi kodenya; kode yang diisi sendiri tidak diubah. | Import & export Excel (kolom PROGRAM, NAMA PROGRAM, PERIODE) |
 | **Region** | Region per area (dipakai di Form Program & Master Dealer). | Export |
 | **AR** | Satu AR per area (Jawa Barat, Jawa Tengah) dalam satu halaman: nama & nomor WhatsApp penerima WA "dealer setuju dipotong". | Export |
-| **Tim Pajak & SCM** | Anggota Tim Pajak dan Tim SCM (nama, tim, nomor WhatsApp, aktif/nonaktif), satu daftar untuk semua area: **Tambah Kontak**, Edit, Hapus, dan klik status untuk aktif/nonaktif. Setiap anggota aktif menerima WA cek pajak (Tim Pajak) atau hasilnya (Tim SCM); WA dianggap terkirim bila minimal satu anggota menerimanya. | — |
+| **Tim Pajak, SCM & AP** | Anggota Tim Pajak, Tim SCM, dan Tim AP (nama, tim, nomor WhatsApp, aktif/nonaktif), satu daftar untuk semua area: **Tambah Kontak**, Edit, Hapus, dan klik status untuk aktif/nonaktif. Setiap anggota aktif menerima WA sesuai perannya (cek PPh untuk Tim Pajak, info potong / transfer untuk Tim SCM, hasil cek pajak untuk Tim AP). | — |
 | **Dealer** | Toko dari file Master Customer CV TOP: kode BT, nama, alias, ID Realme/Nama GS, Jenis NPWP, NPWP, region, telemarketing (+ nomor WA), sales, status. Kolom **Agreement** (link dokumen agreement toko) diisi dari Form Program atau diedit manual, dan tetap ada walau dealer diimport ulang. Daftar bisa difilter **Ada / Belum ada agreement** dan **Ada / Belum ada email** (ikut ke Export). Di file export, agreement ada di kolom terakhir **Agreement** sebagai teks pendek **Link AGR** yang bisa diklik (kolom ini diabaikan saat import). | Import Data Dealer (file CV TOP; satu file untuk semua area), Agreement, & Email; export dengan format CV TOP |
 | **Badan Usaha** | Badan usaha Bill To invoice (CV TOP SELULAR, PT RISM, PT MSI, ...): kode, nama, NPWP, alamat. Dulu bernama Master Customer; link lama `/customers` diarahkan ke `/badan-usaha`. | Export |
-| **User** | Akun pengguna, peran, akses per menu, persetujuan (ACC). | Import akun (daftar Nama, No WA, Email, Peran, atau file CV TOP untuk telemarketing) |
+| **User** | Akun pengguna, peran, status aktif, dan persetujuan (ACC). | Import akun (daftar Nama, No WA, Email, Peran, atau file CV TOP untuk telemarketing) |
+| **Role Permission** | Khusus Admin. Atur hak akses Lihat, Tambah, Edit, dan Hapus per modul untuk tiap peran (Admin, SCM, AR, Telemarketing, Pajak). | — |
+| **Jadwal Otomatis** | Atur jam/interval dan pengingat untuk WA telemarketing (`BISA DI POTONG`) dan pengingat upload dokumen invoice, tombol **Jalankan sekarang**, serta indikator detak scheduler. | — |
+| **Laravel Logs** | Khusus Admin. Lihat, filter (level & pencarian), dan bersihkan log aplikasi (`storage/logs/laravel.log`) langsung dari web. | — |
 | **Reset Data** | Khusus Admin. Hapus data transaksi (Draft, Invoice, Data Program, Form Program) dan/atau data master (Dealer, Region, AR, Program, Badan Usaha) yang dipilih, untuk area dan brand tertentu atau semuanya. Brand, user, dan jadwal tidak pernah ikut terhapus. | — |
 
 **Import Master Dealer:** tombol **Import** berisi tiga pilihan, masing-masing dengan jendelanya sendiri: **Data Dealer** (file CV TOP), **Agreement** (file Draft Program), dan **Email** (lihat di bawah). File yang tidak sesuai jenisnya ditolak, mis. file CV TOP di Import Agreement. Import Data Dealer dan Agreement berjalan **di background**: jendela langsung tertutup, lalu status, progres, dan hasilnya tampil di atas daftar Master Dealer (halaman boleh ditinggal). Hanya satu import yang bisa berjalan pada satu waktu.
@@ -298,7 +309,7 @@ Import di background dijalankan antrean (queue). Lokal: `composer run dev` sudah
 
 **Import (Master User):** tombol **Import** membuat akun dari file Excel, satu akun per nomor WhatsApp.
 
-- Kolom yang dibaca: **Nama**, **No WA**, **Email** (opsional), dan **Peran** (opsional: Admin, SCM, AR, Telemarketing). File Master Customer CV TOP juga bisa: kolom **TELEMARKETING** dan **NO. WA TELEMARKETING**; satu baris per toko tidak membuat akun dobel.
+- Kolom yang dibaca: **Nama**, **No WA**, **Email** (opsional), dan **Peran** (opsional: Admin, SCM, AR, Telemarketing, Pajak). File Master Customer CV TOP juga bisa: kolom **TELEMARKETING** dan **NO. WA TELEMARKETING**; satu baris per toko tidak membuat akun dobel.
 - Baris tanpa Peran memakai **Peran** yang dipilih di jendela import (bawaan Telemarketing). Akun Admin hanya bisa dibuat oleh Admin.
 - Akun langsung aktif dengan akses bawaan perannya. Akun Telemarketing muncul di pilihan telemarketing saat kirim WA dari Data Program.
 - Login lewat **Masuk dengan WhatsApp**. Bila **Password awal** diisi saat import, akun juga bisa masuk dengan nama + password itu (bisa diganti lewat **Profil**).
@@ -310,7 +321,7 @@ Import di background dijalankan antrean (queue). Lokal: `composer run dev` sudah
 
 - **Draft:** invoice dari draft itu ikut terhapus.
 - **Invoice:** riwayat email & WA-nya ikut terhapus; draft-nya kembali berstatus siap sehingga bisa di-generate lagi.
-- **Data Program / Form Program:** riwayat pencocokannya ikut terhapus. Baris yang masih ada di Google Spreadsheet akan masuk lagi saat sinkron berikutnya, jadi kosongkan juga spreadsheet-nya bila datanya memang tidak dipakai lagi.
+- **Data Program / Form Program:** riwayat pencocokannya ikut terhapus.
 - File yang sudah diunggah (dokumen Form Program, PDF invoice) tidak dihapus.
 
 ---
@@ -450,13 +461,12 @@ Catatan:
 | `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL` | AI router (API kompatibel OpenAI) untuk membaca dokumen Form Program. |
 | `OPENAI_COMPATIBLE_FALLBACK_MODEL` | Model cadangan bila model utama error (bawaan `ag/gemini-3-flash`). |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_BUCKET`, `AWS_ENDPOINT`, `AWS_URL`, `AWS_USE_PATH_STYLE_ENDPOINT` | Object storage S3 untuk dokumen Form Program. |
-| `DATA_PROGRAM_SPREADSHEET_URL`, `DATA_PROGRAM_WEBAPP_URL` | Spreadsheet & Apps Script Web App Data Program Jawa Barat (opsional). |
-| `PROGRAM_SUBMISSION_SPREADSHEET_URL`, `GOOGLE_SHEET_WEBAPP_URL` | Spreadsheet & Apps Script Web App Form Program Jawa Barat (opsional). |
-| `ENABLE_AUTO_SYNC_SCHEDULE` | `true` untuk menyalakan sinkron Data Program terjadwal dari Google Spreadsheet (setiap menit, di semua lingkungan). Bawaan mati, karena Data Program sudah dikelola di aplikasi. |
-| `ENABLE_AUTO_AI_SCHEDULE` | `true` untuk menyalakan analisis AI terjadwal di lingkungan `local`. |
+| `SCHEDULER_QUEUE_WORKER_ENABLED` | Menjalankan `queue:work --stop-when-empty --max-time=60` otomatis dari scheduler (bawaan `true`). Ubah ke `false` hanya jika server sudah menjalankan queue worker permanen lewat Supervisor/systemd. |
+| `DEALER_AGREEMENT_PARALLEL` | Jumlah proses paralel pengecekan AI saat import file agreement Master Dealer (bawaan `2` agar aman di VPS RAM terbatas). |
+| `ENABLE_AUTO_AI_SCHEDULE` | `true` untuk menyalakan analisis AI terjadwal di lingkungan `local` (di production/non-local aktif otomatis). |
 | `AUTO_MATCH_SEND_WA` | `false` mematikan WA ke telemarketing dari cron `program:notify-telemarketing`, apa pun pengaturan di Master Jadwal Otomatis (bawaan `true`). |
-
-Link spreadsheet per area (termasuk Jawa Tengah) juga bisa diatur langsung dari aplikasi lewat menu **Spreadsheet** / **Aksi**; pengaturan dari aplikasi menimpa nilai `.env`.
+| `GOOGLE_SHEETS_ENABLED` | Integrasi Google Spreadsheet & Apps Script (bawaan `false` karena operasional penuh di web). Tidak memengaruhi Google OAuth / Gmail untuk kirim email invoice. |
+| `ENABLE_AUTO_SYNC_SCHEDULE`, `DATA_PROGRAM_SPREADSHEET_URL`, `DATA_PROGRAM_WEBAPP_URL`, `PROGRAM_SUBMISSION_SPREADSHEET_URL`, `GOOGLE_SHEET_WEBAPP_URL` | Opsional — hanya dipakai jika `GOOGLE_SHEETS_ENABLED=true`. |
 
 Jangan pernah commit nilai rahasia (`*_KEY`, `*_SECRET`, `*_TOKEN`, password) ke repository.
 
@@ -467,26 +477,36 @@ Jangan pernah commit nilai rahasia (`*_KEY`, `*_SECRET`, `*_TOKEN`, password) ke
 | Perintah | Fungsi |
 | :--- | :--- |
 | `php artisan dealers:import "<file>" [--keep-existing]` | Import Master Dealer dari file CV TOP. Baris yang dilewati disimpan di `storage/app/dealer-import/dealer-belum-diimport.xlsx`. |
-| `php artisan data-program:sync [--limit=0]` | Sinkron Data Program dari Google Spreadsheet. |
-| `php artisan program:auto-analyze-ai --year=2026 --limit=15` | Analisis AI pengajuan Form Program yang belum dianalisis. |
+| `php artisan program:auto-analyze-ai --year=2026 --limit=5 --max-seconds=240` | Analisis AI pengajuan Form Program yang belum dianalisis (dilengkapi batas RAM 200 MB & batas durasi per batch). |
 | `php artisan program:refresh-completeness` | Perbarui status kelengkapan pengajuan Non-PKP. |
 | `php artisan dealers:fill-agreements` | Isi agreement Master Dealer dari agreement terbaru yang pernah dikirim toko lewat Form Program Realme. Toko yang sudah punya agreement tidak diubah. Jalankan sekali setelah fitur agreement dipasang (aman dijalankan ulang). |
-| `php artisan dealers:fill-agreements "<file Data Program>.xlsx" [--sheet="RAW JABAR"] [--parallel=8]` | Isi agreement Master Dealer dari kolom **AGREMENT** file Data Program (mis. *DRAFT TEMPLATE PROGRAM JABAR*), dicocokkan lewat **Kode BT**. Isi tiap dokumen dicek AI (AI router yang sama dengan cek CN/Faktur; file Word dibaca dari teks & gambarnya). Yang dipakai: link **terbaru** toko itu yang berisi **agreement saja** dan **nama tokonya terisi**. File agreement yang digabung dengan dokumen lain (mis. Credit Note di halaman lain) tidak dipakai. Agreement dengan nama toko kosong hanya dipakai bila ada **tanda tangan dan cap yang namanya sesuai toko itu** di Master Dealer (tanda tangan saja tidak cukup). Credit Note, invoice, faktur, dan agreement yang tidak memenuhi dilewati, lalu link yang lebih lama dicoba. Bila tidak ada yang memenuhi, agreement dari file dihapus dari toko itu. Agreement yang tidak ada di file (mis. dari Form Program) tidak diubah. Hasil cek AI disimpan per file, jadi menjalankan ulang hanya mengecek dokumen baru atau yang gagal dicek. |
+| `php artisan dealers:fill-agreements "<file Data Program>.xlsx" [--sheet="RAW JABAR"] [--parallel=2]` | Isi agreement Master Dealer dari kolom **AGREMENT** file Data Program (mis. *DRAFT TEMPLATE PROGRAM JABAR*), dicocokkan lewat **Kode BT**. Isi tiap dokumen dicek AI (AI router yang sama dengan cek CN/Faktur; file Word dibaca dari teks & gambarnya). Yang dipakai: link **terbaru** toko itu yang berisi **agreement saja** dan **nama tokonya terisi**. File agreement yang digabung dengan dokumen lain (mis. Credit Note di halaman lain) tidak dipakai. Agreement dengan nama toko kosong hanya dipakai bila ada **tanda tangan dan cap yang namanya sesuai toko itu** di Master Dealer (tanda tangan saja tidak cukup). Credit Note, invoice, faktur, dan agreement yang tidak memenuhi dilewati, lalu link yang lebih lama dicoba. Bila tidak ada yang memenuhi, agreement dari file dihapus dari toko itu. Agreement yang tidak ada di file (mis. dari Form Program) tidak diubah. Hasil cek AI disimpan per file, jadi menjalankan ulang hanya mengecek dokumen baru atau yang gagal dicek. |
 | `php artisan program:auto-match [--limit=200]` | Cocokkan Data Program dengan Form Program (tanpa WA). |
-| `php artisan program:notify-telemarketing [--limit=200]` | WA ke telemarketing untuk baris yang BISA DI POTONG dan belum pernah dikirimi, lalu pengingat untuk baris yang belum disetujui dealer (sesuai pengaturan **Pengingat** di Master Jadwal Otomatis). |
+| `php artisan program:notify-telemarketing [--limit=50]` | WA ke telemarketing untuk baris yang BISA DI POTONG dan belum pernah dikirimi, lalu pengingat untuk baris yang belum disetujui dealer (sesuai pengaturan **Pengingat** di Master Jadwal Otomatis). |
+| `php artisan invoices:remind-telemarketing-upload [--days=] [--limit=100]` | WA pengingat ke telemarketing per region untuk invoice yang dokumennya belum diunggah ke Form Program. |
+| `php artisan program:update-pending` | Perbarui otomatis kolom **Lama Pending** (hari ini − Tgl Share CN) dan keterangan aging (> / ≤ 30 hari) di Data Program & Form Program. |
+| `php artisan data-program:sync [--limit=0]` | Sinkron Data Program dari Google Spreadsheet (hanya berjalan jika `GOOGLE_SHEETS_ENABLED=true`). |
 
-`data-program:sync` dijadwalkan **setiap menit** hanya bila `ENABLE_AUTO_SYNC_SCHEDULE=true`. Di luar lingkungan `local`, `program:auto-analyze-ai` dijadwalkan **setiap menit**. `program:auto-match` juga jalan **setiap menit**, di semua lingkungan, begitu pula `queue:work --stop-when-empty` yang menjalankan antrean (mis. import Master Dealer dari web) lalu berhenti. `program:notify-telemarketing` mengikuti **Master → Jadwal Otomatis**: aktif/nonaktif, pada jam tertentu (WIB, bawaan 09:00 dan 14:00) atau setiap 5 menit sampai 6 jam, di hari yang dipilih. Di halaman itu juga ada tombol **Jalankan sekarang** dan hasil jalan terakhir.
+**Jadwal otomatis di `routes/console.php`:**
+- `scheduler-heartbeat` — setiap menit mencatat detak scheduler ke cache.
+- `program:auto-match` — dicek setiap menit, **hanya spawn proses jika data Data Program / Form Program benar-benar berubah** sejak scan penuh terakhir (fingerprint cache 10 menit), `withoutOverlapping(10)`.
+- `program:auto-analyze-ai --year=2026 --limit=5 --sleep=0.3 --max-seconds=240` — di luar `local` (atau bila `ENABLE_AUTO_AI_SCHEDULE=true`), hanya spawn bila ada pengajuan 2026 yang belum dianalisis, berhenti aman bila RAM > 200 MB atau durasi ≥ 240 detik, `withoutOverlapping(30)`.
+- `queue:work --stop-when-empty --max-time=60 --tries=1 --timeout=3600 --memory=256` — hanya spawn bila `SCHEDULER_QUEUE_WORKER_ENABLED=true` dan ada job yang siap diambil (`reserved_at IS NULL` atau lewat `retry_after`), `withoutOverlapping(65)`.
+- `program:notify-telemarketing --limit=50` & `invoices:remind-telemarketing-upload --limit=50` — mengikuti pengaturan jam/interval & hari di **Master → Jadwal Otomatis** (`withoutOverlapping(15)`). Di halaman itu juga ada tombol **Jalankan sekarang** dan hasil jalan terakhir.
+- `program:update-pending` — otomatis setiap hari pukul **00:01 WIB** (`withoutOverlapping(30)`).
+- `prune-expired-database-cache` — otomatis setiap hari pukul **03:05 WIB**, membersihkan baris `cache` dan `cache_locks` kadaluarsa.
+- `data-program:sync` — nonaktif bawaan; hanya aktif jika `GOOGLE_SHEETS_ENABLED=true` dan `ENABLE_AUTO_SYNC_SCHEDULE=true`.
 
 Semua jadwal di atas hanya jalan bila **scheduler Laravel** berjalan. `php artisan serve` dan `queue:work` saja tidak cukup.
 
 - **Lokal:** `composer run dev` sudah ikut menjalankan scheduler (proses `scheduler`). Bila server dan queue dijalankan terpisah, buka satu terminal lagi untuk `php artisan schedule:work` dan biarkan terbuka.
-- **Server:** pasang cron:
+- **Server (disarankan pakai crontab, bukan `schedule:work` tunggal tanpa auto-restart):**
 
 ```cron
 * * * * * cd /path/ke/aplikasi && php artisan schedule:run >> /dev/null 2>&1
 ```
 
-Scheduler mencatat detak setiap menit. Bila detak terakhir lebih dari 2 menit lalu, **Master → Jadwal Otomatis** menampilkan peringatan *Scheduler belum berjalan*. Setelah scheduler dinyalakan, tunggu sekitar satu menit lalu klik **Periksa lagi**.
+Scheduler mencatat detak setiap menit. Bila detak terakhir lebih dari 2 menit lalu, **Master → Jadwal Otomatis** menampilkan peringatan *Detak scheduler belum terdeteksi*. Setelah scheduler dinyalakan, tunggu sekitar satu menit lalu klik **Periksa lagi**.
 
 ---
 
@@ -496,20 +516,20 @@ Scheduler mencatat detak setiap menit. Bila detak terakhir lebih dari 2 menit la
 2. `npm ci && npm run build`
 3. `php artisan migrate --force`, lalu sekali saja `php artisan dealers:fill-agreements` untuk mengisi agreement Master Dealer dari pengajuan yang sudah ada
 4. `php artisan storage:link` (sekali saja)
-5. `php artisan config:cache && php artisan route:cache && php artisan view:cache`
+5. `php artisan optimize:clear && php artisan config:cache && php artisan route:cache && php artisan view:cache`
 6. Pastikan `storage/` dan `bootstrap/cache/` bisa ditulis web server.
-7. Pasang cron scheduler (lihat di atas). Wajib untuk import Master Dealer dari web (dijalankan antrean lewat scheduler), sinkron spreadsheet (bila dinyalakan), dan analisis AI otomatis.
+7. Pasang cron `* * * * * cd /path/ke/aplikasi && php artisan schedule:run >> /dev/null 2>&1` (wajib untuk auto-match, analisis AI, antrean import, jadwal WA, update pending harian, dan pembersihan cache).
 
-**Agar import Master Dealer di background jalan di server:**
+**Agar import Master Dealer & scheduler stabil di server:**
 
-- `.env`: `QUEUE_CONNECTION=database` (bukan `sync`, yang membuat import kembali berjalan di dalam request dan bisa timeout) dan `CACHE_STORE=database` (atau `file`/`redis`, asal sama untuk web dan antrean; tempat status import disimpan). Jangan isi `DB_QUEUE_RETRY_AFTER` di bawah `3700`.
+- `.env`: `QUEUE_CONNECTION=database` (bukan `sync`, yang membuat import berjalan di dalam request HTTP dan bisa timeout) dan `CACHE_STORE=database` (atau `file`/`redis`, asal sama untuk web dan antrean). Jangan isi `DB_QUEUE_RETRY_AFTER` di bawah `3700`.
 - Batas unggah minimal 50 MB (file Draft Program ±20 MB): PHP `upload_max_filesize = 50M`, `post_max_size = 50M`; Nginx `client_max_body_size 50m;`.
-- PHP CLI boleh menjalankan proses lain (`proc_open` tidak ada di `disable_functions`): scheduler dan cek AI agreement menjalankan beberapa proses `php artisan` sekaligus.
+- PHP CLI boleh menjalankan proses lain (`proc_open` tidak ada di `disable_functions`): scheduler dan cek AI agreement menjalankan proses `php artisan` anak (paralel agreement bawaan `2`, bisa diatur lewat `DEALER_AGREEMENT_PARALLEL`).
 - `storage/` bisa ditulis: file unggahan disimpan sementara di `storage/app/private/dealer-import` sampai import selesai.
-- Opsional: queue worker tetap (mis. Supervisor `php artisan queue:work --tries=1 --timeout=3600`) supaya import mulai seketika, bukan menunggu menit berikutnya. Setelah deploy kode baru, jalankan `php artisan queue:restart`.
-- AI router harus aktif (sama dengan cek CN/Faktur). Import agreement pertama di server mengecek semua dokumen (±800 toko, link lama ikut dicek bila perlu), jadi bisa 15–30 menit dan memakai kuota AI; import berikutnya hanya mengecek dokumen baru (dan agreement yang dicek sebelum ada pengecekan file gabungan, sekali).
+- Opsional (disarankan untuk upload rutin bervolume besar): jalankan queue worker terpisah lewat Supervisor (`php artisan queue:work --tries=1 --timeout=3600 --memory=256`) lalu set **`SCHEDULER_QUEUE_WORKER_ENABLED=false`** di `.env` agar scheduler dan queue worker tidak berjalan ganda. Setelah deploy kode baru, jalankan `php artisan queue:restart`.
+- AI router harus aktif (sama dengan cek CN/Faktur). Import agreement pertama di server mengecek semua dokumen dan otomatis melanjutkan ke job berikutnya tiap 30 menit atau saat RAM menyentuh 180 MB; import berikutnya hanya mengecek dokumen baru.
 
-> **Peringatan sinkron spreadsheet.** Sinkron penuh `data-program:sync` menganggap Google Spreadsheet sebagai sumber utama dan **menghapus baris Data Program yang tidak ada di sheet**, termasuk baris yang dibuat dari invoice di web. Karena itu jadwalnya mati kecuali `ENABLE_AUTO_SYNC_SCHEDULE=true`; kalau data sudah dikelola penuh di web, biarkan mati.
+> **Catatan Google Sheets.** Secara default `GOOGLE_SHEETS_ENABLED=false` karena operasional sudah penuh di aplikasi web (Gmail OAuth tetap berjalan). Jika suatu saat diaktifkan bersama `ENABLE_AUTO_SYNC_SCHEDULE=true`, perhatikan bahwa `data-program:sync` menganggap spreadsheet sebagai sumber utama dan dapat menimpa/menghapus baris Data Program yang tidak ada di sheet.
 
 ---
 
@@ -542,19 +562,19 @@ vendor/bin/pint --dirty
 | `users` | Akun, peran, akses per menu, status ACC, WhatsApp, foto profil. |
 | `drafts` | Baris hasil import Excel (per area), status Ready/Error/Invoiced, catatan validasi. |
 | `invoices` | Invoice resmi (per area, nomor = No CN), nominal, status kirim email & WA, path PDF. |
-| `data_programs` | Klaim 56 kolom per area (dari invoice atau spreadsheet), status potong & dokumen. |
+| `data_programs` | Klaim 56 kolom per area (dari invoice; sinkronisasi spreadsheet opsional bila diaktifkan), status potong & dokumen. |
 | `program_submissions` | Pengajuan Form Program per area, link dokumen, email toko, hasil analisis AI. |
 | `program_reconciliation_logs` | Log setiap pencocokan Data Program ↔ Form Program. |
-| `program_approval_logs` | Langkah alur approval per baris Data Program: WA ke telemarketing, pengingat, setuju / tunda, WA ke AR, sudah dipotong, WA ke Tim Pajak, dicek Tim Pajak, WA hasil cek pajak ke Tim SCM (waktu, pelaku, tujuan WA, catatan). Ikut terhapus bila baris Data Program-nya dihapus. |
+| `program_approval_logs` | Langkah alur approval per baris Data Program: WA ke telemarketing, pengingat, setuju / transfer / tunda, WA ke AR / Tim SCM, sudah dipotong / ditransfer, info paralel ke Tim SCM, WA ke Tim Pajak, dicek Tim Pajak, dan WA hasil cek pajak ke Tim AP (waktu, pelaku, tujuan WA, catatan). Ikut terhapus bila baris Data Program-nya dihapus. |
 | `dealers` | Master Dealer per area (kode BT unik). |
 | `regions` | Master Region per area. |
 | `ar_contacts` | Master AR, satu per area. |
-| `team_contacts` | Anggota Tim Pajak & Tim SCM (`team` = `tax` / `scm`, nama, No WhatsApp, aktif), satu daftar untuk semua area. |
+| `team_contacts` | Anggota Tim Pajak, Tim SCM & Tim AP (`team` = `tax` / `scm` / `ap`, nama, No WhatsApp, aktif), satu daftar untuk semua area. |
 | `brands` | Master Brand (Realme, Oppo, ...); kode URL-nya dipakai di kolom `brand` tabel data. |
 | `master_programs` | Master Program per brand (kode unik per brand, dipakai semua area). |
-| `app_settings` | Pengaturan yang diubah dari aplikasi, mis. hash password Reset Data. |
+| `app_settings` | Pengaturan yang diubah dari aplikasi, mis. hash password Reset Data dan matriks Role Permission per peran. |
 | `customers` | Master Badan Usaha (Bill To invoice). |
-| `automation_schedules` | Master Jadwal Otomatis: kapan tugas otomatis (WA ke telemarketing) berjalan, pengaturan pengingatnya (`options`), dan hasil jalan terakhirnya. |
+| `automation_schedules` | Master Jadwal Otomatis: jadwal & pengingat untuk WA telemarketing (`telemarketing_wa`) dan pengingat upload invoice (`invoice_remind_upload`), serta hasil jalan terakhirnya. |
 | `email_accounts` | Akun pengirim email invoice. |
 | `email_logs`, `whatsapp_logs` | Log pengiriman invoice. |
 
@@ -567,12 +587,11 @@ vendor/bin/pint --dirty
 | `Unable to locate file in Vite manifest` / tampilan tidak berubah | Jalankan `npm run dev` (development) atau `npm run build` (production), lalu refresh. |
 | Halaman kosong / terus memuat saat `npm run dev` | Matikan lalu jalankan ulang `composer run dev`. Vite sengaja tidak memantau `vendor/` dan `.claude/` (lihat `vite.config.js`); jangan hapus pengecualian itu. Bila dibuka dari perangkat lain, lihat [Akses dari perangkat lain di WiFi yang sama](#akses-dari-perangkat-lain-di-wifi-yang-sama). |
 | Foto profil / PDF tidak tampil | Jalankan `php artisan storage:link` dan pastikan `APP_URL` benar. |
-| Analisis dokumen hasilnya aneh (DPP kosong, nama dealer salah) | AI router sedang error, sehingga yang dipakai pembacaan cadangan. Cek `storage/logs/laravel.log` ("AI vision call … returned HTTP …"), ganti model di `.env`, lalu klik **Analisis AI Ulang**. |
+| Analisis dokumen hasilnya aneh (DPP kosong, nama dealer salah) | AI router sedang error, sehingga yang dipakai pembacaan cadangan. Cek **Master → Laravel Logs** (`storage/logs/laravel.log`, cari "AI vision call … returned HTTP …"), ganti model di `.env`, lalu klik **Analisis AI Ulang**. |
 | WA tidak terkirim | Cek `WAG_URL` dan `WAG_TOKEN`, serta nomor tujuan (format 08… / 628…). |
 | WA invoice gagal: *URL lampiran harus dapat diakses publik* | WA Gateway tidak bisa mengambil file dari alamat lokal. Biasanya file otomatis diunggah ke link publik sementara; bila tetap gagal, host sementara itu tidak bisa dijangkau dari komputer server. Isi `WAG_PUBLIC_URL` dengan domain atau tunnel yang bisa diakses dari internet. |
-| WA ke Tim Pajak / Tim SCM gagal: *nomor belum diisi* | Tambahkan (atau aktifkan) anggota tim itu di **Master → Tim Pajak & SCM**, lalu kirim ulang lewat **Riwayat Approval → Detail**. |
-| No PO/SJ hasil import hilang lagi | Baris belum terkirim ke Google Spreadsheet, lalu tertimpa saat sinkron dari sheet. Atur link Apps Script area itu (`DATA_PROGRAM_WEBAPP_URL` untuk Jawa Barat), lalu import ulang. |
-| Jadwal Otomatis tidak pernah jalan / muncul peringatan *Scheduler belum berjalan* | Scheduler Laravel mati. Jalankan `php artisan schedule:work` (lokal) atau pasang cron `php artisan schedule:run` (server). Lihat [Perintah Artisan & Scheduler](#perintah-artisan--scheduler). |
+| WA ke Tim Pajak / Tim SCM / Tim AP gagal: *nomor belum diisi* | Tambahkan (atau aktifkan) anggota tim itu di **Master → Tim Pajak, SCM & AP**, lalu kirim ulang lewat **Riwayat Approval → Detail**. |
+| Jadwal Otomatis tidak pernah jalan / muncul peringatan *Detak scheduler belum terdeteksi* | Scheduler Laravel mati. Di lokal jalankan `php artisan schedule:work`; di server pastikan crontab `php artisan schedule:run` aktif (jangan jalankan `schedule:work` tanpa auto-restart). Lihat [Perintah Artisan & Scheduler](#perintah-artisan--scheduler). |
 | Email invoice gagal | Hubungkan ulang Google Workspace dari halaman Invoice, atau cek `MAIL_*`. |
 | Data Program tidak cocok padahal datanya sama | Pastikan area, region, nama dealer, nama program, dan nominal sama; ID REALME di form harus kode BT atau ID GS toko yang sama. Lihat detail di **Data Program → Lihat**. |
 | Import draft: banyak baris tidak masuk | Biasanya No CN kosong atau sudah dipakai (mis. file yang sama diimport ulang), atau tipe invoice tidak dikenal. Alasannya tampil per baris di hasil import; perbaiki di Excel lalu import ulang. |
