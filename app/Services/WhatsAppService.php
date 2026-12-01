@@ -233,7 +233,7 @@ class WhatsAppService
         $lines[] = $pdfUrl;
         $lines[] = '';
         $lines[] = 'Catatan:';
-        $lines[] = '1. Tanda tangan & cap maks. 30 hari sejak tanggal terbit.';
+        $lines[] = '1. Saldo program dapat digunakan maksimal 30 hari sejak tanggal terbit.';
         $lines[] = '2. Untuk Dealer PKP, terbitkan Faktur Pajak sesuai tanggal berjalan jika lewat tgl 5.';
         $lines[] = '3. Dokumen '.$invoice->brandName().' upload ke: '.$invoice->documentUploadUrl();
         $lines[] = '';
@@ -519,7 +519,7 @@ class WhatsAppService
             $fileUrl,
             '',
             'Catatan:',
-            '1. Tanda tangan & cap maks. 30 hari sejak tanggal terbit.',
+            '1. Saldo program dapat digunakan maksimal 30 hari sejak tanggal terbit.',
             '2. Untuk Dealer PKP, terbitkan Faktur Pajak sesuai tanggal berjalan jika lewat tgl 5.',
             '3. Dokumen '.$first->brandName().' upload ke: '.$first->documentUploadUrl(),
             '',

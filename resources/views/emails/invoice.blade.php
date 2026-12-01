@@ -77,7 +77,7 @@
         </table>
 
         <p>
-            Mohon segera tanda tangan dan cap maksimal 30 hari sejak tanggal terbit.<br>
+            Saldo program dapat digunakan maksimal 30 hari sejak tanggal terbit.<br>
             Untuk Dealer PKP, mohon bantu terbitkan Faktur Pajak sesuai tanggal berjalan apabila sudah lewat dari tanggal 5.
         </p>
 
