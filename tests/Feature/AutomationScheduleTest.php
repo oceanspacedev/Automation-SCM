@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AppSetting;
 use App\Models\AutomationSchedule;
 use App\Models\DataProgram;
 use App\Models\Dealer;
@@ -14,6 +15,7 @@ use Carbon\Carbon;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Mockery\MockInterface;
@@ -100,6 +102,34 @@ class AutomationScheduleTest extends TestCase
             ->assertOk()
             ->assertJsonPath('scheduler_alive', false)
             ->assertJsonMissingPath('data');
+    }
+
+    public function test_scheduler_heartbeat_survives_cache_clear_via_app_settings(): void
+    {
+        $this->travelTo(Carbon::parse('2026-10-20 09:00:30'));
+        $admin = User::factory()->create();
+
+        $this->artisan('schedule:test', ['--name' => 'scheduler-heartbeat'])->assertSuccessful();
+        $tickedAt = now()->toIso8601String();
+
+        $this->assertSame($tickedAt, AppSetting::read(AppSetting::SCHEDULER_HEARTBEAT));
+
+        // Simulasikan `php artisan optimize:clear` / `cache:clear` saat deploy
+        Cache::flush();
+
+        $this->travel(30)->seconds();
+        $this->actingAs($admin)
+            ->getJson('/api/automation-schedules?status_only=true')
+            ->assertOk()
+            ->assertJsonPath('scheduler_alive', true)
+            ->assertJsonPath('scheduler_last_seen', $tickedAt);
+
+        $this->travel(2)->minutes();
+        $this->actingAs($admin)
+            ->getJson('/api/automation-schedules?status_only=true')
+            ->assertOk()
+            ->assertJsonPath('scheduler_alive', false)
+            ->assertJsonPath('scheduler_last_seen', $tickedAt);
     }
 
     public function test_admin_sets_run_times_and_invalid_times_are_rejected(): void

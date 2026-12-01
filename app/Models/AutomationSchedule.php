@@ -76,13 +76,22 @@ class AutomationSchedule extends Model
 
     /**
      * Note that the Laravel scheduler (schedule:work or cron schedule:run) ticked this minute.
+     * Saved in both Cache and app_settings so optimize:clear / cache:clear or cache-store mismatches never erase it.
      */
     public static function recordSchedulerHeartbeat(): void
     {
+        $timestamp = now()->toIso8601String();
+
         try {
-            Cache::forever(self::SCHEDULER_HEARTBEAT_KEY, now()->toIso8601String());
+            Cache::forever(self::SCHEDULER_HEARTBEAT_KEY, $timestamp);
         } catch (\Throwable $e) {
-            Log::warning("Gagal mencatat heartbeat scheduler: {$e->getMessage()}");
+            Log::warning("Gagal mencatat heartbeat scheduler ke cache: {$e->getMessage()}");
+        }
+
+        try {
+            AppSetting::write(AppSetting::SCHEDULER_HEARTBEAT, $timestamp);
+        } catch (\Throwable $e) {
+            Log::warning("Gagal mencatat heartbeat scheduler ke app_settings: {$e->getMessage()}");
         }
     }
 
@@ -91,15 +100,33 @@ class AutomationSchedule extends Model
      */
     public static function schedulerLastSeen(): ?CarbonInterface
     {
+        $candidates = [];
+
         try {
-            $lastSeen = Cache::get(self::SCHEDULER_HEARTBEAT_KEY);
-
-            return $lastSeen ? Carbon::parse($lastSeen) : null;
+            $cached = Cache::get(self::SCHEDULER_HEARTBEAT_KEY);
+            if (is_string($cached) && trim($cached) !== '') {
+                $candidates[] = Carbon::parse($cached);
+            }
         } catch (\Throwable $e) {
-            Log::warning("Gagal membaca heartbeat scheduler: {$e->getMessage()}");
+            Log::warning("Gagal membaca heartbeat scheduler dari cache: {$e->getMessage()}");
+        }
 
+        try {
+            $persisted = AppSetting::read(AppSetting::SCHEDULER_HEARTBEAT);
+            if (is_string($persisted) && trim($persisted) !== '') {
+                $candidates[] = Carbon::parse($persisted);
+            }
+        } catch (\Throwable $e) {
+            Log::warning("Gagal membaca heartbeat scheduler dari app_settings: {$e->getMessage()}");
+        }
+
+        if ($candidates === []) {
             return null;
         }
+
+        usort($candidates, static fn (CarbonInterface $a, CarbonInterface $b): int => $b->getTimestamp() <=> $a->getTimestamp());
+
+        return $candidates[0];
     }
 
     /**
