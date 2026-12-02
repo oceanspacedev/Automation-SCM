@@ -372,6 +372,7 @@
               <th scope="col" class="py-2.5 px-3 text-right border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Selisih</th>
               <th scope="col" class="py-2.5 px-3 text-center border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Note PPh</th>
               <th scope="col" class="py-2.5 px-3 border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">No Faktur</th>
+              <th scope="col" class="py-2.5 px-3 border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Tgl FP</th>
               <th scope="col" class="py-2.5 px-3 border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Ket Faktur</th>
               <!-- 28-34. Administrasi & Status -->
               <th scope="col" class="py-2.5 px-3 border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">No PO/SJ</th>
@@ -416,7 +417,7 @@
           <tbody class="divide-y divide-gray-200 bg-white" @click="canEdit && onGridClick($event)">
             <!-- Loading State -->
             <tr v-if="isLoading && items.length === 0">
-              <td colspan="58" class="py-8 text-center text-gray-500">
+              <td colspan="59" class="py-8 text-center text-gray-500">
                 <div class="inline-flex items-center gap-2">
                   <RefreshCwIcon class="w-4 h-4 animate-spin text-gray-400" />
                   <span>Memuat data program...</span>
@@ -426,7 +427,7 @@
 
             <!-- Empty State -->
             <tr v-else-if="items.length === 0">
-              <td colspan="58" class="py-8 text-center text-gray-500">
+              <td colspan="59" class="py-8 text-center text-gray-500">
                 <div class="max-w-md mx-auto space-y-1.5 text-center">
                   <p class="font-medium text-gray-800 text-xs">Belum ada data program yang tersimpan.</p>
                 </div>
@@ -567,6 +568,10 @@
               <!-- 26. No Faktur Pajak -->
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
                 {{ row.no_faktur_pajak || '-' }}
+              </td>
+
+              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ row.tgl_fp || '-' }}
               </td>
 
               <!-- 27. Ket Faktur Pajak -->
