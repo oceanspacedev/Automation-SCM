@@ -1630,7 +1630,7 @@ const testComparisonRows = computed(() => {
   if (form && (details.financial_match || criteria.financial)) amountResult = 'Cocok';
   else if (form && details.selisih) amountResult = `Selisih ${formatRupiah(details.selisih)}`;
 
-  return [
+  const rows = [
     { label: 'Region', dataProgram: row.region || row.big_region, form: form?.region, result: result(criteria.region) },
     {
       label: 'Kode BT / ID Realme',
@@ -1647,6 +1647,20 @@ const testComparisonRows = computed(() => {
       result: amountResult,
     },
   ];
+
+  const fakturComparisons = details.faktur_comparison?.comparisons;
+  if (Array.isArray(fakturComparisons)) {
+    for (const item of fakturComparisons) {
+      rows.push({
+        label: `Faktur ${item.label}`,
+        dataProgram: formatRupiah(item.dp),
+        form: formatRupiah(item.faktur),
+        result: item.matches ? 'Cocok' : `Selisih ${formatRupiah(item.diff)}`,
+      });
+    }
+  }
+
+  return rows;
 });
 
 const testDocumentRows = computed(() => {
