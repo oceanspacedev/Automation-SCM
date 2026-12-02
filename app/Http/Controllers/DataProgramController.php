@@ -565,6 +565,7 @@ class DataProgramController extends Controller
                 'dealer' => $matchedSubmission ? ($this->reconciliationService->normalizeDealerName($matchedSubmission->dealer_name) === $this->reconciliationService->normalizeDealerName($dp->dealer_name)) : false,
                 'program' => $matchedSubmission ? $this->reconciliationService->isProgramMatch($matchedSubmission->program_name, $dp->program_name, $dp->periode, $dp->program) : false,
                 'financial' => $result['is_financial_match'],
+                'faktur_financial' => $result['is_faktur_match'] ?? true,
             ];
 
             if ($result['success']) {
@@ -594,6 +595,8 @@ class DataProgramController extends Controller
                     'drive_transferred' => $result['drive_transferred'],
                     'selisih' => $result['selisih'],
                     'is_financial_match' => $result['is_financial_match'],
+                    'is_faktur_match' => $result['is_faktur_match'] ?? true,
+                    'faktur_comparison' => $result['faktur_comparison'] ?? null,
                     'criteria_match' => $criteriaMatch,
                     'sheet_push' => $sheetPushResult,
                 ],

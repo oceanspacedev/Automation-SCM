@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\ProgramSubmission;
 use Exception;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -1026,6 +1027,53 @@ PROMPT;
     }
 
     /**
+     * Extract Harga Jual / DPP, Dasar Pengenaan Pajak (DPP Nilai Lain), and Jumlah PPN from a Faktur Pajak's PDF text.
+     *
+     * @param  array<string, mixed>  $fakturInfo
+     * @return array{dpp: ?float, dpp_lain: ?float, ppn: ?float}
+     */
+    public function extractFakturAmountsFromInfo(array $fakturInfo): array
+    {
+        $text = trim((string) ($fakturInfo['text'] ?? ''));
+        if ($text === '') {
+            return ['dpp' => null, 'dpp_lain' => null, 'ppn' => null];
+        }
+
+        $dpp = null;
+        if (preg_match_all('/Harga\s+Jual\s*(?:\/\s*Penggantian(?:\s*\/\s*Uang\s+Muka(?:\s*\/\s*Termin)?)?)?\s*(?!\(\s*Rp\s*\))[:=]?\s*(?:Rp\.?\s*)?(\d[\d.,]*)/i', $text, $matches)) {
+            $raw = end($matches[1]);
+            if (is_string($raw)) {
+                $dpp = $this->parseIndonesianNumber($raw);
+            }
+        } elseif (preg_match('/Rp\.?\s*(\d[\d.,]*)\s*x\s*[\d.,]+/i', $text, $itemMatch)) {
+            $dpp = $this->parseIndonesianNumber($itemMatch[1]);
+        }
+
+        $dppLain = null;
+        if (preg_match_all('/(?:DPP\s*(?:Nilai\s*)?Lain(?:-Lain)?|Dasar\s+Pengenaan\s+Pajak(?:\s*\(\s*DPP\s*\))?)\s*[:=]?\s*(?:Rp\.?\s*)?(\d[\d.,]*)/i', $text, $matches)) {
+            $raw = end($matches[1]);
+            if (is_string($raw)) {
+                $dppLain = $this->parseIndonesianNumber($raw);
+            }
+        }
+
+        $ppn = null;
+        if (preg_match_all('/Jumlah\s+PPN(?:\s*\(\s*Pajak\s+Pertambahan\s+Nilai\s*\))?\s*[:=]?\s*(?:Rp\.?\s*)?(\d[\d.,]*)/i', $text, $matches)) {
+            $raw = end($matches[1]);
+            if (is_string($raw)) {
+                $ppn = $this->parseIndonesianNumber($raw);
+            }
+        } elseif (preg_match_all('/(?<![A-Z])PPN\s*(?:\(\s*1[12]\s*%\s*\)|1[12]\s*%)?\s*[:=]?\s*(?:Rp\.?\s*)?(\d[\d.,]*)/i', $text, $matches)) {
+            $raw = end($matches[1]);
+            if (is_string($raw)) {
+                $ppn = $this->parseIndonesianNumber($raw);
+            }
+        }
+
+        return ['dpp' => $dpp, 'dpp_lain' => $dppLain, 'ppn' => $ppn];
+    }
+
+    /**
      * Extract dealer's NPWP from Credit Note text, excluding Bill To distributor NPWPs.
      *
      * @param  array<string, mixed>  $cnInfo
@@ -1453,6 +1501,10 @@ PROMPT;
             $noFaktur = $m[1];
         }
 
+        $fakturAmounts = (! $hasSwapped && ! $hasMerged && $infos['faktur']['has_file'])
+            ? $this->extractFakturAmountsFromInfo($infos['faktur'])
+            : ['dpp' => null, 'dpp_lain' => null, 'ppn' => null];
+
         $isPkp = (! empty($formData['is_pkp'])) || ($ppn > 0) || (! empty($noFaktur));
         $missing = [];
         if (! $infos['cn']['has_file']) {
@@ -1625,6 +1677,9 @@ PROMPT;
             'incentive' => $dpp !== null ? ($isPkp ? round($dpp + $ppn) : round($dpp * 1.11, -3)) : null,
             'no_faktur' => $noFaktur,
             'tgl_faktur' => $tglFaktur,
+            'faktur_dpp' => $fakturAmounts['dpp'],
+            'faktur_dpp_lain' => $fakturAmounts['dpp_lain'],
+            'faktur_ppn' => $fakturAmounts['ppn'],
             'has_stamp' => true,
             'has_signature' => $hasSignature,
             'has_npwp' => true,
@@ -1781,8 +1836,10 @@ PROMPT;
         }
 
         // Fallback to intelligent local heuristics if AI call didn't yield valid parsed result
+        $usedHeuristic = false;
         if (! is_array($parsed)) {
             $parsed = $this->heuristicDocumentInspection($formData, $filesOrUrls);
+            $usedHeuristic = true;
         }
 
         // Process financial numbers
@@ -1839,6 +1896,11 @@ PROMPT;
 
         $noFaktur = ! empty($parsed['no_faktur']) ? trim((string) $parsed['no_faktur']) : ($formData['no_faktur'] ?? null);
         $tglFaktur = ! empty($parsed['tgl_faktur']) ? trim((string) $parsed['tgl_faktur']) : ($formData['tgl_faktur'] ?? null);
+
+        $fakturDpp = isset($parsed['faktur_dpp']) && is_numeric($parsed['faktur_dpp']) ? (float) $parsed['faktur_dpp'] : null;
+        $fakturDppLain = isset($parsed['faktur_dpp_lain']) && is_numeric($parsed['faktur_dpp_lain']) ? (float) $parsed['faktur_dpp_lain'] : null;
+        $fakturPpn = isset($parsed['faktur_ppn']) && is_numeric($parsed['faktur_ppn']) ? (float) $parsed['faktur_ppn'] : null;
+        $fakturContentInfo = null;
 
         // Process doc_validation slot mapping
         $docValidation = [];
@@ -2010,7 +2072,8 @@ PROMPT;
             }
 
             if ($fakturPkpName === '' || $fakturNpwp === '') {
-                $fakturExtracted = $this->extractFakturPkpInfo($this->extractFileContentInfo($filesOrUrls['faktur'] ?? null));
+                $fakturContentInfo ??= $this->extractFileContentInfo($filesOrUrls['faktur'] ?? null);
+                $fakturExtracted = $this->extractFakturPkpInfo($fakturContentInfo);
                 if ($fakturPkpName === '' && $fakturExtracted['pkp_name'] !== null) {
                     $fakturPkpName = $fakturExtracted['pkp_name'];
                 }
@@ -2063,6 +2126,17 @@ PROMPT;
                     }
                 }
             }
+        }
+
+        // Fallback pembacaan angka Faktur Pajak dari teks PDF apabila AI belum mengembalikan salah satunya
+        if (! $usedHeuristic && ! $hasSwapped && $slotHasUrl['faktur'] && ($docValidation['faktur']['actual_type'] ?? '') !== 'merged'
+            && ($fakturDpp === null || $fakturDppLain === null || $fakturPpn === null)
+        ) {
+            $fakturContentInfo ??= $this->extractFileContentInfo($filesOrUrls['faktur'] ?? null);
+            $fakturTextAmounts = $this->extractFakturAmountsFromInfo($fakturContentInfo);
+            $fakturDpp ??= $fakturTextAmounts['dpp'];
+            $fakturDppLain ??= $fakturTextAmounts['dpp_lain'];
+            $fakturPpn ??= $fakturTextAmounts['ppn'];
         }
 
         // Recompute invalid details from docValidation
@@ -2177,6 +2251,9 @@ PROMPT;
                 'net_pay' => $netPay,
                 'no_faktur' => $noFaktur,
                 'tgl_faktur' => $tglFaktur,
+                'faktur_dpp' => $fakturDpp,
+                'faktur_dpp_lain' => $fakturDppLain,
+                'faktur_ppn' => $fakturPpn,
             ],
             'audit' => [
                 'has_stamp' => $parsed['has_stamp'] ?? true,
@@ -2231,28 +2308,42 @@ PROMPT;
             'faktur' => $submission->tax_invoice_url,
         ]);
 
+        $res = $reconciliation->applyFakturDataProgramValidation(
+            $submission->areaEnum(),
+            $submission->brand,
+            [$submission->id_real, $masterDealer?->kode_bt],
+            $submission->dealer_name,
+            $submission->program_name,
+            $res,
+        );
+
         $financialData = $res['financial'];
-        $financialData['cek_pajak_tarif_pph'] = ($submission->is_manual_edit && $submission->cek_pajak_tarif_pph !== null)
+        $fakturAmounts = $reconciliation->fakturAmountsFromFinancial($financialData);
+        $financialColumns = Arr::except($financialData, ['faktur_dpp', 'faktur_dpp_lain', 'faktur_ppn']);
+        $financialColumns['cek_pajak_tarif_pph'] = ($submission->is_manual_edit && $submission->cek_pajak_tarif_pph !== null)
             ? (float) $submission->cek_pajak_tarif_pph
             : 0.0;
-        $financialData['selisih'] = ($submission->is_manual_edit && $submission->selisih !== null)
+        $financialColumns['selisih'] = ($submission->is_manual_edit && $submission->selisih !== null)
             ? (float) $submission->selisih
             : 0.0;
-        $financialData['note_pph'] = $res['audit']['note_pph'] ?? 'ok';
-        $financialData['doc_validation'] = $res['doc_validation'];
+        $financialColumns['note_pph'] = $res['audit']['note_pph'] ?? 'ok';
+        $financialColumns['doc_validation'] = $res['doc_validation'];
 
         if (($submission->dealer_name === '-' || empty($submission->dealer_name)) && ! empty($res['dealer_name'])) {
-            $financialData['dealer_name'] = $res['dealer_name'];
+            $financialColumns['dealer_name'] = $res['dealer_name'];
         }
 
         $rawData = is_array($submission->raw_data) ? $submission->raw_data : [];
+        if ($fakturAmounts['dpp'] !== null || $fakturAmounts['dpp_lain'] !== null || $fakturAmounts['ppn'] !== null) {
+            $rawData['faktur_amounts'] = $fakturAmounts;
+        }
         $hasSignature = (bool) ($res['audit']['has_signature'] ?? true);
         if (array_key_exists('has_signature', $rawData)) {
             $rawData['has_signature'] = $hasSignature;
         }
         if (isset($rawData['audit']) && is_array($rawData['audit'])) {
             $rawData['audit']['has_signature'] = $hasSignature;
-            $rawData['audit']['note_pph'] = $financialData['note_pph'];
+            $rawData['audit']['note_pph'] = $financialColumns['note_pph'];
         }
         if (isset($rawData['inspection']) && is_array($rawData['inspection'])) {
             $rawData['inspection']['audit'] = array_merge(
@@ -2261,18 +2352,19 @@ PROMPT;
             );
             $rawData['inspection']['status_potong_purchase'] = $res['status_potong_purchase'];
             $rawData['inspection']['cek_dokumen'] = $res['cek_dokumen'];
+            $rawData['inspection']['financial'] = $financialData;
         }
 
         $updatePayload = array_merge([
             'cek_dokumen' => $res['cek_dokumen'],
             'status_potong_purchase' => $res['status_potong_purchase'],
             'raw_data' => $rawData,
-        ], $financialData);
+        ], $financialColumns);
 
         $submission->update($updatePayload);
 
         try {
-            app(ProgramReconciliationService::class)->reconcileFromSubmission($submission->fresh());
+            $reconciliation->reconcileFromSubmission($submission->fresh());
         } catch (\Throwable $e) {
             Log::warning('Auto-reconciliation after AI analysis failed: '.$e->getMessage());
         }
@@ -2362,7 +2454,25 @@ PROMPT;
         }
 
         // Pemisah terakhir yang diikuti 1-2 digit adalah desimal ("450.450,00"), sisanya pemisah ribuan ("450.450" / "45,045")
-        $amount = preg_replace('/[.,](\d{1,2})$/', '#$1', rtrim($m[1], '.,'));
+        return $this->parseIndonesianNumber($m[1]);
+    }
+
+    /**
+     * Parse an Indonesian/standard currency number string ("454.990,09" / "417.074,00" / "505.039") into float.
+     */
+    protected function parseIndonesianNumber(string $raw): ?float
+    {
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        $trimmed = rtrim($trimmed, '.,');
+        if ($trimmed === '' || ! preg_match('/\d/', $trimmed)) {
+            return null;
+        }
+
+        $amount = preg_replace('/[.,](\d{1,2})$/', '#$1', $trimmed);
 
         return (float) str_replace(['.', ',', '#'], ['', '', '.'], $amount);
     }
@@ -2409,8 +2519,11 @@ Analisis Finansial & Pajak:
     - SANGAT PENTING: SELALU UTAMAKAN membaca langsung angka "TOTAL", "Net Pay", "Total Bayar", "Jumlah Diterima", atau "Di Transfer ke" yang tercetak di lembar Credit Note / Invoice (contoh: pada invoice tertulis "TOTAL: Rp 1,060,541", maka net_pay = 1060541). JANGAN membuat perhitungan sendiri yang menghasilkan angka berbeda (seperti 998.919) jika angka TOTAL sudah tercetak jelas di Invoice / CN!
     - Rumus validasi: DPP + PPN - PPh (contoh: 972.973 + 107.027 - 19.459 = 1.060.541).
   * cek_pajak_tarif_pph: Selalu isi 0 (pengecekan/penentuan tarif pajak dilakukan oleh Tim Pajak internal, bukan oleh AI)
-  * no_faktur: Nomor Faktur Pajak jika ditemukan (format: 010.xxx-xx.xxxxxxxx)
+  * no_faktur: Nomor Faktur Pajak jika ditemukan (format: 010.xxx-xx.xxxxxxxx atau 040026...)
   * tgl_faktur: Tanggal pada baris tempat dan tanggal di bagian tanda tangan elektronik Faktur Pajak (format: DD/MM/YYYY). Jika tidak terbaca, isi null.
+  * faktur_dpp: Nilai "Harga Jual / Penggantian / Uang Muka / Termin" yang tertera pada lembar Faktur Pajak (misal 454990.09 atau 454990). WAJIB baca persis dari lembar Faktur Pajak sendiri — JANGAN menyalin angka Credit Note/Invoice ke field ini! Jika Faktur Pajak tidak ada, isi null.
+  * faktur_dpp_lain: Nilai "Dasar Pengenaan Pajak" yang tertera pada bagian ringkasan Faktur Pajak (di e-Faktur CoreTax nilai ini adalah DPP Nilai Lain, misal 417074). WAJIB baca persis dari lembar Faktur Pajak sendiri — JANGAN menyalin dari Credit Note/Invoice! Jika Faktur Pajak tidak ada, isi null.
+  * faktur_ppn: Nilai "Jumlah PPN (Pajak Pertambahan Nilai)" yang tertera pada lembar Faktur Pajak (misal 50049). WAJIB baca persis dari lembar Faktur Pajak sendiri — JANGAN menyalin dari Credit Note/Invoice! Jika Faktur Pajak tidak ada, isi null.
 - Audit Fisik / Kelengkapan Dokumen:
   * has_stamp: boolean (apakah ada stempel/cap toko/badan usaha, baik berwarna merah, ungu, biru, maupun hitam, fisik maupun digital)
   * has_signature: boolean (apakah dokumen ditandatangani/diparaf oleh pihak dealer, baik tanda tangan basah, digital, scan, maupun goresan pulpen/paraf di atas atau di samping cap stempel toko)
@@ -2542,6 +2655,9 @@ Wajib mengembalikan JSON murni TANPA pembungkus markdown ```json ``` dengan key 
   "note_pph": string,
   "no_faktur": string | null,
   "tgl_faktur": string | null,
+  "faktur_dpp": number | null,
+  "faktur_dpp_lain": number | null,
+  "faktur_ppn": number | null,
   "faktur_pkp_name": string | null,
   "faktur_npwp": string | null,
   "cn_npwp": string | null,

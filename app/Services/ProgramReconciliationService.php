@@ -452,6 +452,321 @@ class ProgramReconciliationService
     }
 
     /**
+     * Whether a Data Program row belongs to the same store as the given form codes or dealer name.
+     *
+     * @param  list<?string>  $storeCodes
+     */
+    private function matchesStore(DataProgram $dataProgram, array $storeCodes, ?string $dealerName): bool
+    {
+        $codeMatches = array_map(fn (?string $code) => $this->isBtMatch($code, $dataProgram->kode_bt, $dataProgram->id_gs), $storeCodes);
+        if (in_array(false, $codeMatches, true) && ! in_array(true, $codeMatches, true)) {
+            return false;
+        }
+        if (! in_array(true, $codeMatches, true)) {
+            $dealerNorm = $this->normalizeDealerName($dealerName);
+            $rowDealer = $this->normalizeDealerName($dataProgram->dealer_name);
+            if ($dealerNorm === '' || $rowDealer === '' || (! str_contains($rowDealer, $dealerNorm) && ! str_contains($dealerNorm, $rowDealer))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Find Data Program rows in the scope that belong to the given store and (optionally) program.
+     *
+     * @param  list<?string>  $storeCodes
+     * @return Collection<int, DataProgram>
+     */
+    public function findCandidateDataPrograms(
+        Area $area,
+        string $brand,
+        array $storeCodes,
+        ?string $dealerName,
+        ?string $programName = null,
+    ): Collection {
+        $cleanedCodes = [];
+        foreach ($storeCodes as $code) {
+            $trimmed = trim((string) $code);
+            if ($trimmed === '' || $trimmed === '-') {
+                continue;
+            }
+            $cleanedCodes[] = $trimmed;
+            $normalized = Dealer::normalizeKodeBt($trimmed);
+            if ($normalized && $normalized !== $trimmed) {
+                $cleanedCodes[] = $normalized;
+            }
+        }
+        $cleanedCodes = array_values(array_unique($cleanedCodes));
+
+        $dealerNorm = $this->normalizeDealerName($dealerName);
+        $tokens = array_values(array_filter(explode(' ', $dealerNorm), fn ($t) => strlen($t) >= 3));
+
+        if ($cleanedCodes === [] && trim((string) $dealerName) === '' && $tokens === []) {
+            return collect();
+        }
+
+        return DataProgram::query()
+            ->where('area', $area->value)
+            ->where('brand', $brand)
+            ->where(function ($q) use ($cleanedCodes, $dealerName, $tokens) {
+                foreach ($cleanedCodes as $code) {
+                    $q->orWhere('kode_bt', $code)->orWhere('id_gs', $code);
+                    $base = preg_replace('/(DSA|NPSFL|NPS)$/i', '', $code);
+                    if (is_string($base) && strlen($base) >= 5) {
+                        $q->orWhere('kode_bt', 'like', "{$base}%")
+                            ->orWhere('id_gs', 'like', "{$base}%");
+                    }
+                }
+                if (filled($dealerName) && trim((string) $dealerName) !== '-') {
+                    $q->orWhere('dealer_name', 'like', '%'.trim((string) $dealerName).'%');
+                }
+                foreach ($tokens as $token) {
+                    $q->orWhere('dealer_name', 'like', "%{$token}%");
+                }
+            })
+            ->orderByDesc('id')
+            ->get()
+            ->filter(function (DataProgram $dp) use ($storeCodes, $dealerName, $programName) {
+                if (! $this->matchesStore($dp, $storeCodes, $dealerName)) {
+                    return false;
+                }
+                if ($programName !== null && trim($programName) !== '' && ! $this->isProgramMatch($programName, $dp->program_name, $dp->periode, $dp->program)) {
+                    return false;
+                }
+
+                return true;
+            })
+            ->values();
+    }
+
+    /**
+     * Extract Faktur Pajak amounts (Harga Jual / DPP, Dasar Pengenaan Pajak / DPP Lain-lain, Jumlah PPN) recorded on a submission.
+     *
+     * @return array{dpp: ?float, dpp_lain: ?float, ppn: ?float}
+     */
+    public function fakturAmountsForSubmission(ProgramSubmission $submission): array
+    {
+        $raw = is_array($submission->raw_data) ? $submission->raw_data : [];
+        $stored = is_array($raw['faktur_amounts'] ?? null) ? $raw['faktur_amounts'] : [];
+        $financial = is_array($raw['inspection']['financial'] ?? null) ? $raw['inspection']['financial'] : [];
+
+        $pick = static function (mixed $primary, mixed $fallback): ?float {
+            if ($primary !== null && $primary !== '' && is_numeric($primary)) {
+                return (float) $primary;
+            }
+            if ($fallback !== null && $fallback !== '' && is_numeric($fallback)) {
+                return (float) $fallback;
+            }
+
+            return null;
+        };
+
+        return [
+            'dpp' => $pick($stored['dpp'] ?? null, $financial['faktur_dpp'] ?? null),
+            'dpp_lain' => $pick($stored['dpp_lain'] ?? null, $financial['faktur_dpp_lain'] ?? null),
+            'ppn' => $pick($stored['ppn'] ?? null, $financial['faktur_ppn'] ?? null),
+        ];
+    }
+
+    /**
+     * Extract Faktur Pajak amounts from a DocumentAnalysisService financial payload.
+     *
+     * @param  array<string, mixed>  $financial
+     * @return array{dpp: ?float, dpp_lain: ?float, ppn: ?float}
+     */
+    public function fakturAmountsFromFinancial(array $financial): array
+    {
+        $num = static fn (mixed $value): ?float => ($value !== null && $value !== '' && is_numeric($value)) ? (float) $value : null;
+
+        return [
+            'dpp' => $num($financial['faktur_dpp'] ?? null),
+            'dpp_lain' => $num($financial['faktur_dpp_lain'] ?? null),
+            'ppn' => $num($financial['faktur_ppn'] ?? null),
+        ];
+    }
+
+    /**
+     * Compare Faktur Pajak amounts (DPP, DPP Lain-lain, PPN) against a Data Program row within FINANCIAL_TOLERANCE.
+     * Small rounding differences (<= Rp 10, including Rp 0.xx or Rp 1) are accepted so claims can still be cut.
+     *
+     * @param  array{dpp?: ?float, dpp_lain?: ?float, ppn?: ?float}  $fakturAmounts
+     * @return array{
+     *     evaluated: bool,
+     *     matches: bool,
+     *     max_diff: float,
+     *     mismatches: list<array{field: string, label: string, dp: float, faktur: float, diff: float}>,
+     *     comparisons: list<array{field: string, label: string, dp: float, faktur: float, diff: float, matches: bool}>
+     * }
+     */
+    public function compareFakturWithDataProgram(DataProgram $dataProgram, array $fakturAmounts): array
+    {
+        $fields = [
+            'dpp' => ['label' => 'DPP', 'dp' => (float) ($dataProgram->dpp ?? 0), 'faktur' => $fakturAmounts['dpp'] ?? null],
+            'dpp_lain' => ['label' => 'DPP Lain-lain', 'dp' => (float) ($dataProgram->dpp_lain ?? 0), 'faktur' => $fakturAmounts['dpp_lain'] ?? null],
+            'ppn' => ['label' => 'PPN', 'dp' => (float) ($dataProgram->ppn ?? 0), 'faktur' => $fakturAmounts['ppn'] ?? null],
+        ];
+
+        $evaluated = false;
+        $maxDiff = 0.0;
+        $mismatches = [];
+        $comparisons = [];
+
+        foreach ($fields as $field => $spec) {
+            if ($spec['dp'] <= 0 || $spec['faktur'] === null) {
+                continue;
+            }
+
+            $evaluated = true;
+            $fakturValue = (float) $spec['faktur'];
+            $diff = round(abs($spec['dp'] - $fakturValue), 2);
+            $matches = $diff <= self::FINANCIAL_TOLERANCE;
+            $maxDiff = max($maxDiff, $diff);
+
+            $entry = [
+                'field' => $field,
+                'label' => $spec['label'],
+                'dp' => $spec['dp'],
+                'faktur' => $fakturValue,
+                'diff' => $diff,
+                'matches' => $matches,
+            ];
+            $comparisons[] = $entry;
+
+            if (! $matches) {
+                unset($entry['matches']);
+                $mismatches[] = $entry;
+            }
+        }
+
+        return [
+            'evaluated' => $evaluated,
+            'matches' => $mismatches === [],
+            'max_diff' => $maxDiff,
+            'mismatches' => $mismatches,
+            'comparisons' => $comparisons,
+        ];
+    }
+
+    /**
+     * Format a human-readable summary of Faktur Pajak vs Data Program mismatches.
+     *
+     * @param  list<array{field: string, label: string, dp: float, faktur: float, diff: float}>  $mismatches
+     */
+    public function formatFakturMismatchSummary(array $mismatches): string
+    {
+        return implode('; ', array_map(static fn (array $item): string => sprintf(
+            '%s Faktur Rp %s vs Data Rp %s',
+            $item['label'],
+            number_format($item['faktur'], 0, ',', '.'),
+            number_format($item['dp'], 0, ',', '.')
+        ), $mismatches));
+    }
+
+    /**
+     * Validate Faktur Pajak amounts in an inspection payload against matching PKP Data Program rows for the store & program.
+     *
+     * @param  list<?string>  $storeCodes
+     * @param  array<string, mixed>  $inspection
+     * @param  array{name?: ?string, matches_dp?: bool}  $context
+     * @return array<string, mixed>
+     */
+    public function applyFakturDataProgramValidation(
+        Area $area,
+        string $brand,
+        array $storeCodes,
+        ?string $dealerName,
+        ?string $programName,
+        array $inspection,
+    ): array {
+        $fakturSlot = $inspection['doc_validation']['faktur'] ?? null;
+        if (! is_array($fakturSlot) || in_array($fakturSlot['status'] ?? 'empty', ['empty', 'swapped', 'invalid'], true)) {
+            return $inspection;
+        }
+
+        if (! empty($inspection['dp_program_mismatch'])) {
+            return $inspection;
+        }
+
+        $fakturAmounts = $this->fakturAmountsFromFinancial((array) ($inspection['financial'] ?? []));
+        if ($fakturAmounts['dpp'] === null && $fakturAmounts['dpp_lain'] === null && $fakturAmounts['ppn'] === null) {
+            return $inspection;
+        }
+
+        $candidates = $this->findCandidateDataPrograms($area, $brand, $storeCodes, $dealerName, $programName)
+            ->filter(fn (DataProgram $dp): bool => $this->isPkp($dp) || (float) ($dp->ppn ?? 0) > 0)
+            ->values();
+
+        if ($candidates->isEmpty()) {
+            return $inspection;
+        }
+
+        $bestCandidate = null;
+        $bestComparison = null;
+        $cnNet = (float) ($inspection['financial']['net_pay'] ?? 0);
+        $cnDpp = (float) ($inspection['financial']['dpp'] ?? 0);
+
+        foreach ($candidates as $dp) {
+            $comparison = $this->compareFakturWithDataProgram($dp, $fakturAmounts);
+            if (! $comparison['evaluated']) {
+                continue;
+            }
+            if ($comparison['matches']) {
+                return [...$inspection, 'faktur_mismatch' => false, 'faktur_comparison' => $comparison];
+            }
+
+            $dpMatchesCn = ($cnNet > 0 && abs((float) ($dp->net_pay ?? 0) - $cnNet) <= self::FINANCIAL_TOLERANCE)
+                || ($cnDpp > 0 && abs((float) ($dp->dpp ?? 0) - $cnDpp) <= self::FINANCIAL_TOLERANCE);
+
+            if ($bestComparison === null
+                || ($dpMatchesCn && empty($bestCandidate['matches_cn']))
+                || ($dpMatchesCn === ($bestCandidate['matches_cn'] ?? false) && $comparison['max_diff'] < $bestComparison['max_diff'])
+            ) {
+                $bestCandidate = ['dp' => $dp, 'matches_cn' => $dpMatchesCn];
+                $bestComparison = $comparison;
+            }
+        }
+
+        if ($bestComparison === null || $bestCandidate === null) {
+            return $inspection;
+        }
+
+        $dp = $bestCandidate['dp'];
+        $summary = $this->formatFakturMismatchSummary($bestComparison['mismatches']);
+        $message = "Nominal pada Faktur Pajak tidak sesuai dengan Data Program ({$summary}).";
+
+        $inspection['doc_validation']['faktur'] = [
+            'status' => 'invalid',
+            'actual_type' => 'faktur',
+            'message' => $message,
+        ];
+        $inspection['has_invalid'] = true;
+        $inspection['is_clean'] = false;
+        $inspection['status_potong_purchase'] = 'BELUM BISA POTONG';
+        $inspection['cek_dokumen'] = 'SELISIH NOMINAL FAKTUR';
+        $inspection['keterangan'] = $message;
+        $inspection['faktur_mismatch'] = true;
+        $inspection['faktur_comparison'] = [
+            'dp_summary' => sprintf(
+                'DPP Rp %s · DPP Lain Rp %s · PPN Rp %s',
+                number_format((float) ($dp->dpp ?? 0), 0, ',', '.'),
+                number_format((float) ($dp->dpp_lain ?? 0), 0, ',', '.'),
+                number_format((float) ($dp->ppn ?? 0), 0, ',', '.')
+            ),
+            'faktur_summary' => sprintf(
+                'DPP %s · DPP Lain %s · PPN %s',
+                $fakturAmounts['dpp'] !== null ? 'Rp '.number_format($fakturAmounts['dpp'], 0, ',', '.') : '-',
+                $fakturAmounts['dpp_lain'] !== null ? 'Rp '.number_format($fakturAmounts['dpp_lain'], 0, ',', '.') : '-',
+                $fakturAmounts['ppn'] !== null ? 'Rp '.number_format($fakturAmounts['ppn'], 0, ',', '.') : '-'
+            ),
+            'details' => $bestComparison,
+        ];
+
+        return $inspection;
+    }
+
+    /**
      * Data Program rows of a store whose amounts are those of a Credit Note: the Net Pay matches, and so does every other
      * amount (DPP, DPP Lain, PPN, Nilai PPh) that both the Credit Note and the row have. Incentive is left out: a Credit
      * Note seldom prints it, so it is often worked out from the DPP. The store is found by its codes (ID REALME / kode BT
@@ -475,16 +790,9 @@ class ProgramReconciliationService
             ->where('brand', $brand)
             ->whereBetween('net_pay', [$netPay - self::FINANCIAL_TOLERANCE, $netPay + self::FINANCIAL_TOLERANCE])
             ->get()
-            ->filter(function (DataProgram $dataProgram) use ($storeCodes, $dealerNorm, $amounts) {
-                $codeMatches = array_map(fn (?string $code) => $this->isBtMatch($code, $dataProgram->kode_bt, $dataProgram->id_gs), $storeCodes);
-                if (in_array(false, $codeMatches, true) && ! in_array(true, $codeMatches, true)) {
+            ->filter(function (DataProgram $dataProgram) use ($storeCodes, $dealerName, $amounts) {
+                if (! $this->matchesStore($dataProgram, $storeCodes, $dealerName)) {
                     return false;
-                }
-                if (! in_array(true, $codeMatches, true)) {
-                    $rowDealer = $this->normalizeDealerName($dataProgram->dealer_name);
-                    if ($dealerNorm === '' || $rowDealer === '' || (! str_contains($rowDealer, $dealerNorm) && ! str_contains($dealerNorm, $rowDealer))) {
-                        return false;
-                    }
                 }
 
                 foreach (['dpp', 'dpp_lain', 'ppn', 'nilai_pph'] as $field) {
@@ -722,6 +1030,12 @@ class ProgramReconciliationService
         }
 
         $isPkp = $this->isPkp($dataProgram, $sub);
+        if ($isPkp && $hasFaktur) {
+            $fakturComparison = $this->compareFakturWithDataProgram($dataProgram, $this->fakturAmountsForSubmission($sub));
+            if ($fakturComparison['evaluated']) {
+                $score += $fakturComparison['matches'] ? 15 : -15;
+            }
+        }
         if ($isPkp && $hasCn && $hasAgr && $hasFaktur) {
             $score += 30; // Complete documents for PKP
         } elseif (! $isPkp && $hasCn && $hasAgr) {
@@ -986,11 +1300,24 @@ class ProgramReconciliationService
         $hasAgr = ! empty($actualAgr) || $this->isValidUrl($dataProgram->agrement);
         $hasFaktur = ! empty($actualFaktur) || $this->isValidUrl($dataProgram->cek_fp) || (! empty($dataProgram->no_faktur_pajak) && $dataProgram->no_faktur_pajak !== '-');
 
+        $isPkp = $this->isPkp($dataProgram, $submission);
+        $fakturComparison = ['evaluated' => false, 'matches' => true, 'max_diff' => 0.0, 'mismatches' => [], 'comparisons' => []];
+        if ($isPkp && $hasFaktur) {
+            $fakturComparison = $this->compareFakturWithDataProgram($dataProgram, $this->fakturAmountsForSubmission($submission));
+        }
+        $hasFakturMatch = $fakturComparison['matches'];
+
         if (! empty($submission->no_faktur) && ($force || empty($dataProgram->no_faktur_pajak) || $dataProgram->no_faktur_pajak === '-')) {
             $dataProgram->no_faktur_pajak = trim((string) $submission->no_faktur);
-            if (empty($dataProgram->ket_faktur_pajak) || $dataProgram->ket_faktur_pajak === '-') {
-                $dataProgram->ket_faktur_pajak = 'FP SESUAI';
+        }
+
+        $currentKetFaktur = trim((string) $dataProgram->ket_faktur_pajak);
+        if (! $hasFakturMatch) {
+            if ($currentKetFaktur === '' || $currentKetFaktur === '-' || strtoupper($currentKetFaktur) === 'FP SESUAI') {
+                $dataProgram->ket_faktur_pajak = 'FP TIDAK SESUAI';
             }
+        } elseif ((! empty($submission->no_faktur) || ! empty($fakturComparison['evaluated'])) && ($currentKetFaktur === '' || $currentKetFaktur === '-' || strtoupper($currentKetFaktur) === 'FP TIDAK SESUAI')) {
+            $dataProgram->ket_faktur_pajak = 'FP SESUAI';
         }
 
         // 3. Evaluate Financial Match
@@ -1031,8 +1358,6 @@ class ProgramReconciliationService
                 $subNet = $dpNet;
             }
         }
-
-        $isPkp = $this->isPkp($dataProgram, $submission);
 
         // 4. Missing Documents Summary based on PKP status
         // PKP (Badan & Pribadi PKP) requires CN, AGR, and FAKTUR.
@@ -1079,6 +1404,8 @@ class ProgramReconciliationService
             }
         }
 
+        $fakturMismatchSummary = ! $hasFakturMatch ? $this->formatFakturMismatchSummary($fakturComparison['mismatches']) : '';
+
         // 5. Determine Status Potong Purchase & Cek Dokumen
         if (! $hasSignature) {
             $statusPurchase = 'BELUM BISA POTONG';
@@ -1096,15 +1423,6 @@ class ProgramReconciliationService
                 $submission->id,
                 $cekDokumen
             );
-        } elseif ($hasFinancialMatch && $allDocsPresent) {
-            $statusPurchase = 'BISA DI POTONG';
-            $cekDokumen = 'LENGKAP';
-            $keterangan = sprintf(
-                'MATCH Test Program #%d (Finansial Sesuai: Net Pay Rp %s, Dokumen Lengkap%s)',
-                $submission->id,
-                number_format($dataProgram->net_pay, 0, ',', '.'),
-                $isPkp ? '' : ' - NON PKP'
-            );
         } elseif (! $hasFinancialMatch) {
             $statusPurchase = 'BELUM BISA POTONG';
             $cekDokumen = 'SELISIH NOMINAL';
@@ -1114,6 +1432,23 @@ class ProgramReconciliationService
                 number_format($dpNet, 0, ',', '.'),
                 number_format($subNet, 0, ',', '.'),
                 number_format($selisih, 0, ',', '.')
+            );
+        } elseif (! $hasFakturMatch) {
+            $statusPurchase = 'BELUM BISA POTONG';
+            $cekDokumen = 'SELISIH NOMINAL FAKTUR';
+            $keterangan = sprintf(
+                'SELISIH FAKTUR Test Program #%d (%s)',
+                $submission->id,
+                $fakturMismatchSummary
+            );
+        } elseif ($hasFinancialMatch && $hasFakturMatch && $allDocsPresent) {
+            $statusPurchase = 'BISA DI POTONG';
+            $cekDokumen = 'LENGKAP';
+            $keterangan = sprintf(
+                'MATCH Test Program #%d (Finansial Sesuai: Net Pay Rp %s, Dokumen Lengkap%s)',
+                $submission->id,
+                number_format($dataProgram->net_pay, 0, ',', '.'),
+                $isPkp ? '' : ' - NON PKP'
             );
         } else {
             $statusPurchase = 'BELUM BISA POTONG';
@@ -1161,12 +1496,15 @@ class ProgramReconciliationService
 
         $dataProgram->save();
 
+        $allFinancialMatch = $hasFinancialMatch && $hasFakturMatch;
+        $reportedSelisih = ! $hasFinancialMatch ? $selisih : ($fakturComparison['max_diff'] > 0 && ! $hasFakturMatch ? $fakturComparison['max_diff'] : $selisih);
+
         if (! $hasSignature) {
             $matchLogStatus = ProgramReconciliationLog::STATUS_DOC_INCOMPLETE;
-        } elseif ($hasFinancialMatch && $allDocsPresent) {
-            $matchLogStatus = ProgramReconciliationLog::STATUS_MATCHED;
-        } elseif (! $hasFinancialMatch) {
+        } elseif (! $allFinancialMatch) {
             $matchLogStatus = ProgramReconciliationLog::STATUS_NOMINAL_MISMATCH;
+        } elseif ($allDocsPresent) {
+            $matchLogStatus = ProgramReconciliationLog::STATUS_MATCHED;
         } else {
             $matchLogStatus = ProgramReconciliationLog::STATUS_DOC_INCOMPLETE;
         }
@@ -1181,7 +1519,7 @@ class ProgramReconciliationService
             'status' => $matchLogStatus,
             'dp_amount' => $dpNet > 0 ? $dpNet : $dpDpp,
             'submission_amount' => $subNet > 0 ? $subNet : $subDpp,
-            'selisih' => $selisih,
+            'selisih' => $reportedSelisih,
             'status_potong_purchase' => $dataProgram->status_potong_purchase,
             'cek_dokumen' => $dataProgram->cek_dokumen,
             'missing_docs' => $missingDocs,
@@ -1201,8 +1539,10 @@ class ProgramReconciliationService
             'match_note' => $keterangan,
             'ai_note' => $keterangan,
             'drive_transferred' => $transferred,
-            'selisih' => $selisih,
+            'selisih' => $reportedSelisih,
             'is_financial_match' => $hasFinancialMatch,
+            'is_faktur_match' => $hasFakturMatch,
+            'faktur_comparison' => $fakturComparison,
             'log_id' => $log->id,
             'match_status' => $matchLogStatus,
         ];
@@ -1324,7 +1664,7 @@ class ProgramReconciliationService
                         $belumBisaPotongCount++;
                     }
 
-                    if (! $res['is_financial_match']) {
+                    if (! $res['is_financial_match'] || ! ($res['is_faktur_match'] ?? true)) {
                         $selisihCount++;
                     }
 
