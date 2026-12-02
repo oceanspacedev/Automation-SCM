@@ -2410,7 +2410,7 @@ Analisis Finansial & Pajak:
     - Rumus validasi: DPP + PPN - PPh (contoh: 972.973 + 107.027 - 19.459 = 1.060.541).
   * cek_pajak_tarif_pph: Selalu isi 0 (pengecekan/penentuan tarif pajak dilakukan oleh Tim Pajak internal, bukan oleh AI)
   * no_faktur: Nomor Faktur Pajak jika ditemukan (format: 010.xxx-xx.xxxxxxxx)
-  * tgl_faktur: Tanggal Faktur Pajak (format: DD/MM/YYYY)
+  * tgl_faktur: Tanggal pada baris tempat dan tanggal di bagian tanda tangan elektronik Faktur Pajak (format: DD/MM/YYYY). Jika tidak terbaca, isi null.
 - Audit Fisik / Kelengkapan Dokumen:
   * has_stamp: boolean (apakah ada stempel/cap toko/badan usaha, baik berwarna merah, ungu, biru, maupun hitam, fisik maupun digital)
   * has_signature: boolean (apakah dokumen ditandatangani/diparaf oleh pihak dealer, baik tanda tangan basah, digital, scan, maupun goresan pulpen/paraf di atas atau di samping cap stempel toko)

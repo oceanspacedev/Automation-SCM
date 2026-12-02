@@ -137,6 +137,21 @@ class DataProgramController extends Controller
 
         $perPage = min(100, max(10, (int) $request->input('per_page', 50)));
         $items = $query->paginate($perPage);
+        $invoiceNumbers = $items->getCollection()->pluck('no_faktur_pajak')
+            ->filter(fn (?string $number): bool => filled($number) && $number !== '-')->unique();
+        $invoices = ProgramSubmission::whereIn('no_faktur', $invoiceNumbers)
+            ->whereNotNull('tgl_faktur')
+            ->where('tgl_faktur', '!=', '')
+            ->orderBy('id')
+            ->get(['area', 'brand', 'no_faktur', 'tgl_faktur', 'ppn'])
+            ->keyBy(fn (ProgramSubmission $invoice): string => "{$invoice->area}|{$invoice->brand}|{$invoice->no_faktur}");
+
+        foreach ($items as $item) {
+            $invoice = $invoices->get("{$item->area}|{$item->brand}|{$item->no_faktur_pajak}");
+            $item->tgl_fp = $invoice && $this->reconciliationService->isPkp($item, $invoice)
+                ? $invoice->tgl_faktur
+                : null;
+        }
 
         // Filter options for dropdowns (cached briefly or fetched distinctly)
         $regionOptions = DataProgram::whereNotNull('region')

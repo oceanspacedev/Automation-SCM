@@ -69,6 +69,28 @@ class DataProgramTest extends TestCase
         $this->assertEquals(342646, $response->json('summary.total_net_pay'));
     }
 
+    public function test_invoice_date_is_shown_only_for_pkp_rows_with_a_matching_invoice(): void
+    {
+        ProgramSubmission::create([
+            'row_hash' => 'invoice-submission',
+            'no_faktur' => '04002600506475112',
+            'tgl_faktur' => '30/11/2026',
+        ]);
+
+        foreach (['PKP', 'NON PKP', 'BADAN'] as $status) {
+            DataProgram::create([
+                'row_hash' => $status,
+                'wajib_pajak' => $status,
+                'no_faktur_pajak' => $status === 'BADAN' ? 'another-invoice' : '04002600506475112',
+            ]);
+        }
+
+        $this->getJson('/api/data-program?sort_dir=asc')->assertOk()
+            ->assertJsonPath('items.0.tgl_fp', '30/11/2026')
+            ->assertJsonPath('items.1.tgl_fp', null)
+            ->assertJsonPath('items.2.tgl_fp', null);
+    }
+
     public function test_can_filter_data_program_by_search_and_region(): void
     {
         DataProgram::create([
