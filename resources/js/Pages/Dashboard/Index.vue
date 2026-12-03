@@ -5,7 +5,19 @@
       <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Dashboard</h1>
 
       <div class="flex items-center gap-2">
-        <div class="inline-flex flex-1 sm:flex-none rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-xs">
+        <div v-if="!HAS_MULTI_AREA" class="relative flex-1 sm:flex-none sm:w-52">
+          <select
+            :value="selectedRegion"
+            @change="selectRegion($event.target.value)"
+            class="h-9 w-full rounded-lg border border-gray-300 bg-white px-3 pr-8 text-xs font-medium text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer shadow-2xs"
+          >
+            <option value="">Semua region</option>
+            <option v-for="region in regionOptions" :key="region" :value="region">
+              {{ region }}
+            </option>
+          </select>
+        </div>
+        <div v-else class="inline-flex flex-1 sm:flex-none rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-xs">
           <button
             v-for="option in AREA_OPTIONS"
             :key="option.value"
@@ -200,13 +212,12 @@ import { ref, computed, onMounted } from 'vue';
 import axios from 'axios';
 import { RefreshCw as RefreshCwIcon } from 'lucide-vue-next';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
-import { AREAS } from '@/composables/useArea';
+import { AREAS, HAS_MULTI_AREA } from '@/composables/useArea';
 import PieChart3D from '@/components/PieChart3D.vue';
 
 const AREA_OPTIONS = [
   { value: '', label: 'Semua area' },
-  { value: 'jabar', label: 'Jawa Barat' },
-  { value: 'jateng', label: 'Jawa Tengah' },
+  ...AREAS.map((area) => ({ value: area.value, label: area.label })),
 ];
 
 const VIEW_OPTIONS = [
@@ -229,6 +240,8 @@ const STATUSES = [
 const metrics = ref({});
 const loading = ref(true);
 const selectedArea = ref('');
+const selectedRegion = ref('');
+const regionOptions = ref([]);
 // Area dari data yang sedang tampil (berganti setelah data area baru selesai dimuat)
 const loadedArea = ref('');
 const tip = ref(null);
@@ -344,9 +357,13 @@ const hideTip = () => {
 const fetchMetrics = async ({ silent = false } = {}) => {
   if (!silent) loading.value = true;
   const area = selectedArea.value;
+  const region = selectedRegion.value;
   try {
-    const res = await axios.get('/api/dashboard', { params: area ? { area } : {} });
-    if (area !== selectedArea.value) {
+    const params = {};
+    if (area) params.area = area;
+    if (region) params.region = region;
+    const res = await axios.get('/api/dashboard', { params });
+    if (area !== selectedArea.value || region !== selectedRegion.value) {
       return;
     }
     metrics.value = res.data;
@@ -354,7 +371,7 @@ const fetchMetrics = async ({ silent = false } = {}) => {
   } catch (err) {
     console.error('Error fetching dashboard metrics', err);
   } finally {
-    if (!silent && area === selectedArea.value) loading.value = false;
+    if (!silent && area === selectedArea.value && region === selectedRegion.value) loading.value = false;
   }
 };
 
@@ -364,11 +381,28 @@ const selectArea = (value) => {
   fetchMetrics();
 };
 
+const selectRegion = (value) => {
+  if (selectedRegion.value === value) return;
+  selectedRegion.value = value;
+  fetchMetrics();
+};
+
+const fetchRegionOptions = async () => {
+  if (HAS_MULTI_AREA) return;
+  try {
+    const res = await axios.get('/api/regions/options');
+    regionOptions.value = res.data?.data || [];
+  } catch {
+    // Ignore error
+  }
+};
+
 useAutoRefresh(() => fetchMetrics({ silent: true }), {
   isPaused: () => loading.value || tip.value !== null,
 });
 
 onMounted(() => {
+  fetchRegionOptions();
   fetchMetrics();
 });
 </script>

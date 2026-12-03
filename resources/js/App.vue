@@ -3,16 +3,51 @@
     <!-- Header & Active Company Bar (Hidden on Login Page & Standalone Public Pages) -->
     <header
       v-if="!isStandalonePage"
-      class="border-b border-gray-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md sticky top-0 z-30 transition-colors"
+      class="border-b border-gray-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md sticky top-0 z-40 transition-colors"
     >
-      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-gray-100 bg-gray-50 px-4 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-950 sm:px-6">
-        <span class="font-semibold text-gray-800 dark:text-slate-100 truncate">{{ companyName }}</span>
-        <label v-if="canSwitchCompany" class="flex items-center gap-2 text-gray-500 dark:text-slate-400 shrink-0 ml-auto">
-          <span class="hidden sm:inline">Perusahaan</span>
-          <select :value="companySlug" @change="switchCompany($event.target.value)" class="rounded-md border border-gray-200 bg-white px-2 py-0.5 text-xs text-gray-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer" aria-label="Pilih perusahaan">
-            <option v-for="company in companyOptions" :key="company.slug" :value="company.slug">{{ company.name }}</option>
-          </select>
-        </label>
+      <div class="flex items-center border-b border-gray-100 bg-white px-4 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900 sm:px-6">
+        <Popover v-if="canSwitchCompany" v-model:open="isCompanySwitcherOpen">
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="inline-flex items-center gap-2 rounded-md px-1.5 py-0.5 -ml-1.5 hover:bg-gray-100/80 dark:hover:bg-slate-800/80 transition cursor-pointer min-w-0"
+              :title="`${companyName} — klik untuk ganti perusahaan`"
+              aria-label="Pilih perusahaan"
+            >
+              <span class="inline-flex items-center justify-center shrink-0 dark:bg-white/95 dark:rounded dark:px-1.5 dark:py-0.5">
+                <img :src="companyLogo" :alt="companyName" class="h-5 w-auto max-w-[76px] object-contain" />
+              </span>
+              <span class="font-semibold text-gray-800 dark:text-slate-100 truncate">{{ companyName }}</span>
+              <ChevronDownIcon
+                class="w-3.5 h-3.5 text-gray-400 shrink-0 transition-transform duration-150"
+                :class="isCompanySwitcherOpen && 'rotate-180'"
+              />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" :side-offset="6" class="w-64 p-1.5 rounded-xl border border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-lg text-xs space-y-0.5">
+            <button
+              v-for="option in companyOptions"
+              :key="option.slug"
+              type="button"
+              @click="handleHeaderCompanySwitch(option.slug)"
+              class="w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-left transition cursor-pointer"
+              :class="option.slug === companySlug ? 'bg-gray-100 dark:bg-slate-800 text-gray-950 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-50 dark:hover:bg-slate-800/70'"
+            >
+              <span class="w-9 h-6 shrink-0 flex items-center justify-center dark:bg-white/95 dark:rounded dark:px-1">
+                <img :src="option.logo" :alt="option.name" class="max-h-5 max-w-full w-auto object-contain" />
+              </span>
+              <span class="min-w-0 flex-1 truncate">{{ option.name }}</span>
+              <CheckIcon v-if="option.slug === companySlug" class="w-3.5 h-3.5 text-gray-700 dark:text-slate-200 shrink-0" />
+            </button>
+          </PopoverContent>
+        </Popover>
+
+        <div v-else class="flex items-center gap-2.5 min-w-0">
+          <span class="inline-flex items-center justify-center shrink-0 dark:bg-white/95 dark:rounded dark:px-1.5 dark:py-0.5">
+            <img :src="companyLogo" :alt="companyName" class="h-5 w-auto max-w-[76px] object-contain" />
+          </span>
+          <span class="font-semibold text-gray-800 dark:text-slate-100 truncate">{{ companyName }}</span>
+        </div>
       </div>
       <div class="w-full mx-auto px-4 sm:px-6">
         <div class="flex justify-between items-center h-16">
@@ -60,30 +95,54 @@
                         ]"
                       >
                         <span>{{ menu.label }}</span>
-                        <span v-if="isActive(menu.path) && route.params.area" class="text-[10px] font-semibold text-gray-500 dark:text-slate-400 uppercase">{{ activeBrandName }} · {{ activeAreaShort }}</span>
+                        <span v-if="isActive(menu.path) && route.params.brand" class="text-[10px] font-semibold text-gray-500 dark:text-slate-400 uppercase">{{ activeAreaShort ? `${activeBrandName} · ${activeAreaShort}` : activeBrandName }}</span>
                         <ChevronDownIcon
                           class="w-3.5 h-3.5 text-gray-500 dark:text-slate-400 transition-transform duration-200"
                           :class="openAreaMenu === menu.path && 'rotate-180'"
                         />
                       </button>
                     </PopoverTrigger>
-                    <PopoverContent align="start" class="w-52 max-h-[70vh] overflow-y-auto p-1.5 rounded-xl border border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl text-xs">
-                      <!-- Brand dari Master Brand; tiap brand punya Jawa Barat & Jawa Tengah -->
-                      <div v-for="(brand, index) in navBrands" :key="brand.slug" :class="index > 0 && 'mt-1 pt-1 border-t border-gray-100 dark:border-slate-800'">
-                        <p class="px-3 pt-1.5 pb-1 text-[11px] font-semibold text-gray-400 dark:text-slate-500">{{ brand.name }}</p>
+                    <PopoverContent
+                      align="start"
+                      :class="[
+                        HAS_MULTI_AREA ? 'w-52' : 'w-44',
+                        'max-h-[70vh] overflow-y-auto p-1.5 rounded-xl border border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl text-xs',
+                      ]"
+                    >
+                      <!-- MSI (1 area nasional): daftar ringkas cukup per Brand -->
+                      <div v-if="!HAS_MULTI_AREA" class="space-y-0.5">
                         <router-link
-                          v-for="area in AREAS"
-                          :key="area.value"
-                          :to="`${menu.path}/${brand.slug}/${area.value}`"
+                          v-for="brand in navBrands"
+                          :key="brand.slug"
+                          :to="`${menu.path}/${brand.slug}/${AREAS[0].value}`"
                           @click="openAreaMenu = null"
                           :class="[
-                            'block px-3 py-2 rounded-lg transition-colors text-xs font-medium',
-                            isActive(`${menu.path}/${brand.slug}/${area.value}`) ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
+                            'block px-3 py-2 rounded-lg transition-colors text-xs font-medium truncate',
+                            isActive(`${menu.path}/${brand.slug}`) ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
                           ]"
                         >
-                          {{ area.label }}
+                          {{ brand.name }}
                         </router-link>
                       </div>
+
+                      <!-- CV TOP (2 area): Brand dari Master Brand, masing-masing Jawa Barat & Jawa Tengah -->
+                      <template v-else>
+                        <div v-for="(brand, index) in navBrands" :key="brand.slug" :class="index > 0 && 'mt-1.5 pt-1.5 border-t border-gray-100 dark:border-slate-800'">
+                          <p class="px-3 pt-1 pb-1 text-[11px] font-semibold text-gray-400 dark:text-slate-500">{{ brand.name }}</p>
+                          <router-link
+                            v-for="area in AREAS"
+                            :key="area.value"
+                            :to="`${menu.path}/${brand.slug}/${area.value}`"
+                            @click="openAreaMenu = null"
+                            :class="[
+                              'block px-3 py-1.5 rounded-lg transition-colors text-xs font-medium truncate',
+                              isActive(`${menu.path}/${brand.slug}/${area.value}`) ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
+                            ]"
+                          >
+                            {{ area.label }}
+                          </router-link>
+                        </div>
+                      </template>
                     </PopoverContent>
                   </Popover>
                 </NavigationMenuItem>
@@ -237,7 +296,7 @@
           </div>
 
           <!-- Right: AI Running Indicator & User Profile -->
-          <div v-if="user" class="flex items-center gap-3">
+          <div v-if="user" class="flex items-center shrink-0 gap-3">
             <!-- Persistent AI Background Running Indicator (Visible Across All Menus) -->
             <div v-if="aiStatus.isRunning || aiRecentlyCompleted" class="relative flex items-center">
               <Popover>
@@ -409,15 +468,37 @@
             v-if="isMobileNavOpen"
             class="lg:hidden fixed inset-y-0 left-0 z-50 w-72 max-w-[80%] bg-white dark:bg-slate-900 shadow-xl flex flex-col"
           >
-            <div class="h-16 px-4 border-b border-gray-200 dark:border-slate-800 flex items-center justify-between shrink-0">
-              <span class="text-sm font-semibold text-gray-900 dark:text-slate-100">Menu</span>
+            <div class="h-16 px-4 border-b border-gray-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="inline-flex items-center justify-center shrink-0 dark:bg-white/95 dark:rounded dark:px-1.5 dark:py-0.5">
+                  <img :src="companyLogo" :alt="companyName" class="h-5 w-auto max-w-[76px] object-contain" />
+                </span>
+                <span class="text-xs font-semibold text-gray-900 dark:text-slate-100 truncate">{{ companyName }}</span>
+              </div>
               <button
                 type="button"
                 @click="isMobileNavOpen = false"
-                class="w-9 h-9 -mr-1.5 rounded-lg flex items-center justify-center text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-800 cursor-pointer"
+                class="w-9 h-9 -mr-1.5 rounded-lg flex items-center justify-center text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 title="Tutup menu"
               >
                 <XIcon class="w-5 h-5" />
+              </button>
+            </div>
+            <!-- Ganti perusahaan cepat di drawer mobile -->
+            <div v-if="canSwitchCompany" class="px-3 py-2 border-b border-gray-100 dark:border-slate-800 space-y-1">
+              <button
+                v-for="option in companyOptions"
+                :key="option.slug"
+                type="button"
+                @click="isMobileNavOpen = false; handleHeaderCompanySwitch(option.slug)"
+                class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs transition cursor-pointer"
+                :class="option.slug === companySlug ? 'bg-gray-100 dark:bg-slate-800 text-gray-950 dark:text-white font-semibold' : 'text-gray-600 dark:text-slate-400 hover:bg-gray-50 dark:hover:bg-slate-800/70'"
+              >
+                <span class="w-8 h-5 shrink-0 flex items-center justify-center dark:bg-white/95 dark:rounded dark:px-1">
+                  <img :src="option.logo" :alt="option.name" class="max-h-4 max-w-full w-auto object-contain" />
+                </span>
+                <span class="min-w-0 flex-1 truncate">{{ option.name }}</span>
+                <CheckIcon v-if="option.slug === companySlug" class="w-3.5 h-3.5 shrink-0" />
               </button>
             </div>
       <nav class="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
@@ -495,19 +576,44 @@
 
     <!-- Notifikasi & konfirmasi untuk semua halaman (pengganti alert/confirm browser) -->
     <NotificationHost />
+
+    <!-- Transisi halus saat berpindah perusahaan dari header -->
+    <Teleport to="body">
+      <Transition
+        enter-active-class="transition-opacity duration-200 ease-out"
+        enter-from-class="opacity-0"
+        leave-active-class="transition-opacity duration-150 ease-in"
+        leave-to-class="opacity-0"
+      >
+        <div
+          v-if="switchingTargetCompany"
+          class="fixed inset-0 z-[70] bg-white/92 dark:bg-[#0B1120]/92 backdrop-blur-xs flex items-center justify-center p-6"
+        >
+          <div class="flex flex-col items-center text-center gap-3.5">
+            <span class="inline-flex items-center justify-center dark:bg-white/95 dark:rounded-xl dark:px-4 dark:py-3">
+              <img :src="switchingTargetCompany.logo" :alt="switchingTargetCompany.name" class="h-12 w-auto max-w-[180px] object-contain" />
+            </span>
+            <div class="flex items-center gap-2 text-xs text-gray-500 dark:text-slate-400">
+              <span class="h-3 w-3 border-2 border-gray-300 border-t-gray-700 dark:border-slate-600 dark:border-t-slate-200 rounded-full animate-spin"></span>
+              <span>{{ switchingTargetCompany.name }}</span>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
 <script setup>
 import { useCompany } from './composables/useCompany';
-const { companySlug, companyName, switchCompany } = useCompany();
+const { companySlug, companyName, companyLogo, getCompanyMeta, switchCompany } = useCompany();
 import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
 import { useAuth } from '@/composables/useAuth';
 import { canAccess as canAccessFeature } from '@/lib/access';
 import { useTheme } from '@/composables/useTheme';
-import { AREAS, findArea } from '@/composables/useArea';
+import { AREAS, HAS_MULTI_AREA, findArea } from '@/composables/useArea';
 import { DEFAULT_BRAND, brandName, useBrands } from '@/composables/useBrands';
 import {
   NavigationMenu,
@@ -520,6 +626,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import NotificationHost from '@/components/NotificationHost.vue';
 import {
   Bot as BotIcon,
+  Check as CheckIcon,
   CheckCircle2 as CheckCircle2Icon,
   Loader2 as Loader2Icon,
   ExternalLink as ExternalLinkIcon,
@@ -537,6 +644,8 @@ const { isDark, toggleDarkMode, initTheme } = useTheme();
 const isRiwayatOpen = ref(false);
 const isMasterOpen = ref(false);
 const isPengaturanOpen = ref(false);
+const isCompanySwitcherOpen = ref(false);
+const switchingTargetCompany = ref(null);
 
 // Menu yang datanya dipisah per area: dropdown Jawa Barat / Jawa Tengah
 const areaMenus = computed(() => [
@@ -557,17 +666,34 @@ const activeBrandName = computed(() => brandName(route.params.brand));
 // Huruf pertama nama akun untuk tombol menu profil
 const userInitial = computed(() => (user.value?.name || user.value?.email || 'A').trim().charAt(0).toUpperCase());
 
-const COMPANY_LABELS = {
-  top: 'CV TOP SELULAR',
-  msi: 'PT MEDIA SELULAR INDONESIA',
-};
 const companyOptions = computed(() => {
   const slugs = Array.isArray(user.value?.accessible_companies) && user.value.accessible_companies.length
     ? user.value.accessible_companies
     : [companySlug];
-  return slugs.map((slug) => ({ slug, name: COMPANY_LABELS[slug] || slug.toUpperCase() }));
+  return slugs.map((slug) => getCompanyMeta(slug));
 });
 const canSwitchCompany = computed(() => companyOptions.value.length > 1);
+
+const handleHeaderCompanySwitch = (slug) => {
+  isCompanySwitcherOpen.value = false;
+  if (!slug || slug === companySlug || switchingTargetCompany.value) return;
+  switchingTargetCompany.value = getCompanyMeta(slug);
+  setTimeout(() => {
+    switchCompany(slug);
+  }, 260);
+};
+
+const syncBrowserBranding = () => {
+  if (route.path === '/login') {
+    document.title = 'SCM · Masuk';
+    return;
+  }
+  document.title = `SCM · ${companyName.value}`;
+  const link = document.querySelector("link[rel~='icon']");
+  if (link && companyLogo.value) {
+    link.setAttribute('href', companyLogo.value);
+  }
+};
 
 const isLoginPage = computed(() => route.path === '/login');
 const isStandalonePage = computed(() => {
@@ -617,10 +743,15 @@ const isMobileNavOpen = ref(false);
 const openMobileGroup = ref(null);
 
 const mobileNavGroups = computed(() => {
-  const areaLinks = (path) => navBrands.value.flatMap((brand) => AREAS.map((area) => ({
-    label: `${brand.name} · ${area.label}`,
-    to: `${path}/${brand.slug}/${area.value}`,
-  })));
+  const areaLinks = (path) => HAS_MULTI_AREA
+    ? navBrands.value.flatMap((brand) => AREAS.map((area) => ({
+        label: `${brand.name} · ${area.label}`,
+        to: `${path}/${brand.slug}/${area.value}`,
+      })))
+    : navBrands.value.map((brand) => ({
+        label: brand.name,
+        to: `${path}/${brand.slug}/${AREAS[0].value}`,
+      }));
 
   return [
     ...areaMenus.value.map((menu) => ({ title: menu.label, path: menu.path, links: areaLinks(menu.path) })),
@@ -655,7 +786,8 @@ const currentPageLabel = computed(() => {
 watch(() => route.fullPath, () => {
   isMobileNavOpen.value = false;
   openMobileGroup.value = null;
-});
+  syncBrowserBranding();
+}, { immediate: true });
 
 // Halaman di belakang laci menu tidak ikut ter-scroll
 watch(isMobileNavOpen, (open) => {

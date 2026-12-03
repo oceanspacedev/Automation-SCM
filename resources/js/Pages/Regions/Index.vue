@@ -12,9 +12,11 @@
     <!-- Header Page -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
-        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Master Region {{ area.label }}</h1>
+        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">{{ isMsi ? 'Master Region' : `Master Region ${area.label}` }}</h1>
         <p class="text-xs text-gray-500 mt-0.5">
-          Daftar region {{ area.label }} yang muncul di form pengajuan program dan Master Dealer.
+          {{ isMsi
+            ? 'Daftar region PT MEDIA SELULAR INDONESIA yang muncul di form pengajuan program dan Master Dealer.'
+            : `Daftar region ${area.label} yang muncul di form pengajuan program dan Master Dealer.` }}
         </p>
       </div>
 
@@ -60,7 +62,7 @@
       <div class="md:hidden">
         <p v-if="isLoading" class="py-8 text-center text-xs text-gray-500">Memuat data...</p>
         <p v-else-if="filteredRegions.length === 0" class="py-8 px-4 text-center text-xs text-gray-500">
-          Belum ada region untuk {{ area.label }}.<template v-if="canEdit"> Klik "Tambah Region" untuk menambahkan.</template>
+          Belum ada region{{ isMsi ? '' : ` untuk ${area.label}` }}.<template v-if="canEdit"> Klik "Tambah Region" untuk menambahkan.</template>
         </p>
         <ul v-else class="divide-y divide-gray-100">
           <li v-for="r in filteredRegions" :key="r.id" class="p-4 space-y-2 text-xs text-gray-700">
@@ -123,7 +125,7 @@
             </tr>
             <tr v-else-if="filteredRegions.length === 0">
               <td :colspan="(canEdit || canDelete) ? 4 : 3" class="py-8 text-center text-gray-500">
-                Belum ada region untuk {{ area.label }}.<template v-if="canEdit"> Klik "Tambah Region" untuk menambahkan.</template>
+                Belum ada region{{ isMsi ? '' : ` untuk ${area.label}` }}.<template v-if="canEdit"> Klik "Tambah Region" untuk menambahkan.</template>
               </td>
             </tr>
             <tr v-else v-for="(r, index) in filteredRegions" :key="r.id" class="hover:bg-gray-50/80 transition">
@@ -180,7 +182,7 @@
       <div class="bg-white rounded-xl max-w-sm w-full p-5 shadow-xl border border-gray-200 space-y-4">
         <div class="flex items-center justify-between border-b border-gray-200 pb-2.5">
           <h3 class="text-sm font-bold text-gray-950">
-            {{ formData.id ? 'Edit Region' : 'Tambah Region' }} {{ area.label }}
+            {{ formData.id ? 'Edit Region' : 'Tambah Region' }}{{ isMsi ? '' : ` ${area.label}` }}
           </h3>
           <button type="button" @click="isModalOpen = false" class="text-gray-400 hover:text-gray-600 cursor-pointer">
             <XIcon class="w-4 h-4" />
@@ -194,7 +196,7 @@
               type="text"
               v-model="formData.name"
               required
-              placeholder="cth: BIG SEMARANG"
+              :placeholder="isMsi ? 'cth: RIAU' : 'cth: BIG SEMARANG'"
               class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900 uppercase"
             />
           </div>
@@ -238,7 +240,7 @@
       <div class="bg-white rounded-xl max-w-sm w-full p-5 shadow-lg border border-gray-200 space-y-3">
         <h3 class="text-sm font-bold text-gray-950">Hapus Region</h3>
         <p class="text-xs text-gray-600">
-          Hapus region <strong class="text-gray-900">{{ regionToDelete.name }}</strong> dari {{ area.label }}?
+          Hapus region <strong class="text-gray-900">{{ regionToDelete.name }}</strong>{{ isMsi ? '' : ` dari ${area.label}` }}?
         </p>
         <div class="flex items-center justify-end gap-2 pt-2">
           <button v-if="canDelete"
@@ -268,6 +270,7 @@ import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import AreaTabs from '@/components/AreaTabs.vue';
 import { useArea } from '@/composables/useArea';
+import { companySlug } from '@/composables/useCompany';
 import { useAuth } from '@/composables/useAuth';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
 import { downloadExport } from '@/lib/download';
@@ -280,6 +283,7 @@ import {
 } from 'lucide-vue-next';
 
 const { area } = useArea();
+const isMsi = companySlug === 'msi';
 const { canEdit , canCreate, canDelete } = useAuth();
 
 const regions = ref([]);

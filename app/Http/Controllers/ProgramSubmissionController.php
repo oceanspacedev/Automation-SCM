@@ -14,6 +14,7 @@ use App\Models\Region;
 use App\Services\AreaContext;
 use App\Services\BrandContext;
 use App\Services\CompanyCache as Cache;
+use App\Services\CompanyContext;
 use App\Services\DataProgramSyncService;
 use App\Services\DocumentAnalysisService;
 use App\Services\ProgramDocumentStorage;
@@ -145,6 +146,17 @@ class ProgramSubmissionController extends Controller
             $regions = $regions->values()->all();
         } elseif (! is_array($regions)) {
             $regions = [];
+        }
+
+        if (! app(CompanyContext::class)->isLegacy()) {
+            $regions = Region::where('is_active', true)
+                ->orderBy('name')
+                ->pluck('name')
+                ->merge($regions)
+                ->unique()
+                ->sort()
+                ->values()
+                ->all();
         }
 
         if ($programs instanceof Collection) {

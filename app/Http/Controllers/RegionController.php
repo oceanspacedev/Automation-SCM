@@ -33,10 +33,11 @@ class RegionController extends Controller
     public function export(Request $request, SpreadsheetExport $export): StreamedResponse
     {
         $area = $this->areaContext->resolve();
+        $isLegacy = app(CompanyContext::class)->isLegacy();
 
         return $export->download(
-            'master_region_'.$area->value.'_'.now()->format('Ymd_His').'.xlsx',
-            'Master Region '.$area->label(),
+            ($isLegacy ? 'master_region_'.$area->value : 'master_region_msi').'_'.now()->format('Ymd_His').'.xlsx',
+            $isLegacy ? 'Master Region '.$area->label() : 'Master Region MSI',
             ['REGION', 'STATUS'],
             $this->filteredQuery($request)->orderBy('name')->get()->map(fn (Region $region) => [
                 $region->name,

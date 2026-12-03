@@ -774,7 +774,7 @@
 
         <!-- Google Form bottom footer notes -->
         <div class="pt-6 text-center space-y-1 text-xs text-gray-500">
-          <p>Formulir Pengajuan Program {{ brandLabel }} {{ area.label }}</p>
+          <p>Formulir Pengajuan Program {{ brandLabel }}{{ hasMultiArea ? ` ${area.label}` : '' }}</p>
           <p class="text-[11px] text-gray-400">Jangan pernah mengirimkan sandi melalui formulir ini.</p>
         </div>
       </form>
@@ -879,14 +879,14 @@ const pickerListClass = 'overflow-y-auto max-h-64 py-1 [scrollbar-width:thin]';
 const pickerOptionClass = 'w-full px-3.5 py-2 flex items-center gap-3 text-left text-xs sm:text-sm hover:bg-gray-50 transition cursor-pointer';
 
 // Area form diambil dari URL (/form/realme/jabar, /form/realme/jateng)
-const { area } = useArea();
+const { area, hasMultiArea } = useArea();
 
 // Brand form diambil dari URL (/form/realme/jabar); nama tampilannya dari Master Brand
 const { brand, loadBrands } = useBrands();
 const brandLabel = computed(() => brand.value.name.toUpperCase());
 loadBrands();
 
-const regionOptions = ref(area.value.value === 'jabar' ? [
+const regionOptions = ref(hasMultiArea && area.value.value === 'jabar' ? [
   'BIG BANDUNG',
   'BIG KCPS',
   'BIG TASIK',

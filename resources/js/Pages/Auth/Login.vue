@@ -12,26 +12,33 @@
       <Moon v-else class="w-4 h-4" />
     </button>
 
-    <div class="w-full max-w-sm space-y-4 transition duration-200 ease-out" :class="isLoginSuccess && 'opacity-0 -translate-y-1'">
-      <div class="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm p-6 sm:p-7">
-        <!-- Judul -->
-        <div class="mb-6 text-center">
-          <!-- Logo: huruf S (Supply) sebagai jalur barang: titik pemasok → titik gudang/hub → panah ke toko -->
-          <div class="w-12 h-12 mx-auto mb-5 rounded-[14px] bg-[#1769e0] flex items-center justify-center" role="img" aria-label="SCM">
-            <svg viewBox="0 0 48 48" class="w-10 h-10 text-white" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M35 11H19.5a7 7 0 0 0 0 14h9a7 7 0 0 1 0 14H14" stroke-width="4.5" />
-              <path d="M19 33.5 13.5 39l5.5 5.5" stroke-width="4.5" />
-              <circle cx="35" cy="11" r="4.5" fill="currentColor" stroke="none" />
-              <circle cx="24" cy="25" r="4.5" fill="currentColor" stroke="#1769e0" stroke-width="2.5" />
-            </svg>
+    <Transition name="auth-stage" mode="out-in">
+      <!-- =================== LANGKAH 1: FORM LOGIN =================== -->
+      <div
+        v-if="!showCompanyChooser"
+        key="login-form"
+        class="w-full max-w-sm space-y-4 transition duration-200 ease-out"
+        :class="isLoginSuccess && 'opacity-0 -translate-y-1'"
+      >
+        <div class="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm p-6 sm:p-7">
+          <!-- Judul -->
+          <div class="mb-6 text-center">
+            <!-- Logo: huruf S (Supply) sebagai jalur barang: titik pemasok → titik gudang/hub → panah ke toko -->
+            <div class="w-12 h-12 mx-auto mb-5 rounded-[14px] bg-[#1769e0] flex items-center justify-center" role="img" aria-label="SCM">
+              <svg viewBox="0 0 48 48" class="w-10 h-10 text-white" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M35 11H19.5a7 7 0 0 0 0 14h9a7 7 0 0 1 0 14H14" stroke-width="4.5" />
+                <path d="M19 33.5 13.5 39l5.5 5.5" stroke-width="4.5" />
+                <circle cx="35" cy="11" r="4.5" fill="currentColor" stroke="none" />
+                <circle cx="24" cy="25" r="4.5" fill="currentColor" stroke="#1769e0" stroke-width="2.5" />
+              </svg>
+            </div>
+            <h1 class="text-lg font-semibold tracking-tight text-gray-950 dark:text-white">
+              {{ loginMode === 'email' ? 'Supply Chain Management' : (otpStep === 'phone' ? 'Masuk dengan WhatsApp' : 'Verifikasi kode OTP') }}
+            </h1>
+            <p class="mt-1 text-sm text-gray-500 dark:text-slate-400">
+              {{ loginMode === 'email' ? 'Masuk ke akun Anda.' : (otpStep === 'phone' ? 'Masukkan nomor WhatsApp yang terdaftar.' : `Kode OTP dikirim ke ${waPhone}.`) }}
+            </p>
           </div>
-          <h1 class="text-lg font-semibold tracking-tight text-gray-950 dark:text-white">
-            {{ loginMode === 'email' ? 'Supply Chain Management' : (otpStep === 'phone' ? 'Masuk dengan WhatsApp' : 'Verifikasi kode OTP') }}
-          </h1>
-          <p class="mt-1 text-sm text-gray-500 dark:text-slate-400">
-            {{ loginMode === 'email' ? 'Masuk ke akun Anda.' : (otpStep === 'phone' ? 'Masukkan nomor WhatsApp yang terdaftar.' : `Kode OTP dikirim ke ${waPhone}.`) }}
-          </p>
-        </div>
 
         <!-- Pesan -->
         <div
@@ -207,6 +214,80 @@
         </div>
       </div>
     </div>
+
+      <!-- =================== LANGKAH 2: PILIH PERUSAHAAN =================== -->
+      <div
+        v-else
+        key="company-chooser"
+        class="w-full max-w-md transition-all duration-200 ease-out"
+        :class="isExitingChooser && 'opacity-0 -translate-y-1.5'"
+      >
+        <div class="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm p-6 sm:p-7">
+          <div class="mb-5 chooser-item" style="--item-delay: 0ms">
+            <h1 class="text-lg font-semibold tracking-tight text-gray-950 dark:text-white">
+              Pilih Perusahaan
+            </h1>
+            <p class="mt-1 text-sm text-gray-500 dark:text-slate-400">
+              {{ loggedInUser?.name ? `Masuk sebagai ${loggedInUser.name}.` : 'Pilih badan usaha yang ingin dikelola.' }}
+            </p>
+          </div>
+
+          <div class="space-y-2.5">
+            <button
+              v-for="(company, index) in availableCompanies"
+              :key="company.slug"
+              type="button"
+              :disabled="Boolean(enteringCompany)"
+              @click="selectCompany(company.slug)"
+              class="chooser-item group w-full flex items-center gap-4 rounded-xl border px-4 py-3.5 text-left transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1769e0]/30"
+              :class="[
+                enteringCompany === company.slug
+                  ? 'border-gray-900 dark:border-slate-300 bg-gray-50 dark:bg-slate-800/80'
+                  : enteringCompany
+                    ? 'border-gray-200 dark:border-slate-800 opacity-40 pointer-events-none'
+                    : 'border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-gray-400 dark:hover:border-slate-600 hover:bg-gray-50/70 dark:hover:bg-slate-800/50',
+              ]"
+              :style="{ '--item-delay': `${60 + index * 60}ms` }"
+            >
+              <span class="w-16 h-11 shrink-0 flex items-center justify-center dark:bg-white/95 dark:rounded-lg dark:px-2 dark:py-1">
+                <img
+                  :src="company.logo"
+                  :alt="company.name"
+                  class="max-h-9 max-w-full w-auto object-contain transition-transform duration-200 ease-out group-hover:scale-[1.04]"
+                />
+              </span>
+
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-semibold text-gray-950 dark:text-white truncate">
+                  {{ company.name }}
+                </span>
+              </span>
+
+              <span
+                v-if="enteringCompany === company.slug"
+                class="h-4 w-4 shrink-0 border-2 border-gray-300 border-t-gray-900 dark:border-slate-600 dark:border-t-white rounded-full animate-spin"
+              ></span>
+              <ChevronRight
+                v-else
+                class="w-4 h-4 shrink-0 text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white transition-transform duration-200 group-hover:translate-x-0.5"
+              />
+            </button>
+          </div>
+
+          <div class="mt-5 pt-4 border-t border-gray-100 dark:border-slate-800 flex items-center justify-between text-xs chooser-item" style="--item-delay: 180ms">
+            <span class="text-gray-400 dark:text-slate-500">Dapat diganti kapan saja di header</span>
+            <button
+              type="button"
+              :disabled="Boolean(enteringCompany)"
+              @click="cancelCompanySelection"
+              class="font-medium text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white transition cursor-pointer disabled:opacity-40"
+            >
+              Ganti akun
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -214,16 +295,16 @@
 import { ref, reactive, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuth } from '@/composables/useAuth';
-import { companySlug } from '@/composables/useCompany';
+import { companySlug, getCompanyMeta, switchCompany } from '@/composables/useCompany';
 import { HOME_PATH } from '@/lib/access';
 import { useTheme } from '@/composables/useTheme';
 import WhatsAppIcon from '@/components/WhatsAppIcon.vue';
-import { Eye, EyeOff, Moon, Sun } from 'lucide-vue-next';
+import { ChevronRight, Eye, EyeOff, Moon, Sun } from 'lucide-vue-next';
 import axios from 'axios';
 
 const route = useRoute();
 const router = useRouter();
-const { login, verifyWaOtp, checkAuth } = useAuth();
+const { login, verifyWaOtp, checkAuth, logout } = useAuth();
 const { isDark, toggleDarkMode, initTheme } = useTheme();
 
 // Login mode: 'email' (standard) or 'wa' (WhatsApp OTP)
@@ -242,6 +323,12 @@ const waOtp = ref('');
 
 const loading = ref(false);
 const isLoginSuccess = ref(false);
+const showCompanyChooser = ref(false);
+const loggedInUser = ref(null);
+const availableCompanies = ref([]);
+const enteringCompany = ref(null);
+const isExitingChooser = ref(false);
+const pendingTarget = ref(HOME_PATH);
 const errorMessage = ref('');
 const successMessage = ref('');
 const showPassword = ref(false);
@@ -281,8 +368,8 @@ function onOtpInput(event) {
   }
 }
 
-// Berhasil masuk: tombol tetap "Memproses...", kartu memudar singkat lalu pindah ke halaman tujuan
-// (halaman yang tadi diminta sebelum diarahkan ke login, atau dashboard)
+// Berhasil masuk: bila akun punya akses lebih dari satu perusahaan (CV TOP & MSI),
+// tampilkan pemilih perusahaan beranimasi halus; bila hanya satu, langsung arahkan ke tujuan.
 async function triggerSuccessRedirect() {
   errorMessage.value = '';
   successMessage.value = '';
@@ -294,7 +381,6 @@ async function triggerSuccessRedirect() {
     // proceed anyway
   }
 
-  isLoginSuccess.value = true;
   const allowedCompanies = Array.isArray(loggedUser?.accessible_companies) && loggedUser.accessible_companies.length
     ? loggedUser.accessible_companies
     : ['top'];
@@ -302,13 +388,21 @@ async function triggerSuccessRedirect() {
   const redirect = route.query.redirect;
   const target = typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : HOME_PATH;
 
+  if (allowedCompanies.length > 1) {
+    loggedInUser.value = loggedUser;
+    pendingTarget.value = target;
+    availableCompanies.value = allowedCompanies.map((slug) => getCompanyMeta(slug));
+    loading.value = false;
+    showCompanyChooser.value = true;
+    return;
+  }
+
+  isLoginSuccess.value = true;
+
   if (!allowedCompanies.includes(companySlug)) {
     const nextCompany = allowedCompanies[0];
-    sessionStorage.setItem('scm-company', nextCompany);
-    const nextUrl = new URL(target, window.location.origin);
-    nextUrl.searchParams.set('company', nextCompany);
     setTimeout(() => {
-      window.location.replace(nextUrl.pathname + nextUrl.search + nextUrl.hash);
+      switchCompany(nextCompany, target);
     }, 200);
     return;
   }
@@ -316,6 +410,27 @@ async function triggerSuccessRedirect() {
   setTimeout(() => {
     router.replace(target);
   }, 200);
+}
+
+function selectCompany(slug) {
+  if (enteringCompany.value) return;
+  enteringCompany.value = slug;
+  setTimeout(() => {
+    isExitingChooser.value = true;
+  }, 160);
+  setTimeout(() => {
+    switchCompany(slug, pendingTarget.value);
+  }, 300);
+}
+
+async function cancelCompanySelection() {
+  if (enteringCompany.value) return;
+  await logout();
+  showCompanyChooser.value = false;
+  loggedInUser.value = null;
+  availableCompanies.value = [];
+  form.password = '';
+  waOtp.value = '';
 }
 
 // ===== 1. EMAIL & PASSWORD SUBMIT =====
@@ -425,3 +540,47 @@ function startResendCooldown(seconds = 60) {
   }, 1000);
 }
 </script>
+
+<style scoped>
+.auth-stage-enter-active {
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1), transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.auth-stage-leave-active {
+  transition: opacity 180ms cubic-bezier(0.4, 0, 1, 1), transform 180ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.auth-stage-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.auth-stage-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.chooser-item {
+  animation: chooser-fade-up 340ms cubic-bezier(0.22, 1, 0.36, 1) var(--item-delay, 0ms) backwards;
+}
+
+@keyframes chooser-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-stage-enter-active,
+  .auth-stage-leave-active,
+  .chooser-item {
+    animation: none;
+    transition: none;
+  }
+}
+</style>

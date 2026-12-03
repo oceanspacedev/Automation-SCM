@@ -20,8 +20,8 @@
 
     <section v-else class="max-w-3xl rounded-xl border border-gray-200 bg-white shadow-xs">
       <div class="divide-y divide-gray-100">
-        <!-- Area -->
-        <div :class="rowClass">
+        <!-- Area (khusus CV TOP yang memisah Jawa Barat & Jawa Tengah) -->
+        <div v-if="AREAS.length > 1" :class="rowClass">
           <p :class="rowLabelClass">Area</p>
           <div class="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg border border-gray-200 bg-gray-50 text-xs w-fit">
             <button

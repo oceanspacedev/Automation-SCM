@@ -32,6 +32,17 @@ class DealerEmailImportService
         'email' => ['email', 'e-mail', 'email dealer', 'email toko', 'email customer', 'alamat email', 'email address'],
     ];
 
+    /**
+     * Tambahan alias header khusus PT MEDIA SELULAR INDONESIA (MSI).
+     *
+     * @var array<string, list<string>>
+     */
+    private const MSI_EXTRA_HEADERS = [
+        'kode_bt' => ['kode cust'],
+        'id_realme' => ['ide dcr', 'id dcr'],
+        'dealer_name' => ['dealer name dcr', 'alias name'],
+    ];
+
     /** Fits the dealers.email column. */
     private const MAX_LENGTH = 255;
 
@@ -227,8 +238,10 @@ class DealerEmailImportService
             $headers = array_map(fn ($cell) => trim(preg_replace('/\s+/', ' ', str_replace(['.', '_'], ' ', strtolower((string) $cell)))), $row);
 
             $columns = [];
+            $isMsi = ! app(CompanyContext::class)->isLegacy();
             foreach (self::HEADERS as $field => $aliases) {
-                foreach ($aliases as $alias) {
+                $fieldAliases = $isMsi ? [...$aliases, ...(self::MSI_EXTRA_HEADERS[$field] ?? [])] : $aliases;
+                foreach ($fieldAliases as $alias) {
                     $column = array_search(str_replace('_', ' ', $alias), $headers, true);
                     if ($column !== false && ! in_array($column, $columns, true)) {
                         $columns[$field] = $column;
@@ -314,7 +327,7 @@ class DealerEmailImportService
      */
     private function dealerLookup(): array
     {
-        $dealers = Dealer::withoutGlobalScope('area')->get(['id', 'area', 'kode_bt', 'id_realme', 'dealer_name', 'alias', 'gs_name', 'region', 'email']);
+        $dealers = Dealer::withoutGlobalScope('area')->get(['id', 'company_id', 'area', 'kode_bt', 'id_realme', 'dealer_name', 'alias', 'gs_name', 'region', 'email']);
 
         $names = [];
         $byName = [];

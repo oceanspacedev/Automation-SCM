@@ -9,7 +9,9 @@ use App\Models\Draft;
 use App\Models\MasterProgram;
 use App\Models\Region;
 use App\Models\User;
+use App\Services\CompanyContext;
 use App\Services\DataProgramSyncService;
+use App\Services\DealerImportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -331,5 +333,228 @@ class DealerImportTest extends TestCase
         $this->assertSame('087778888837', $dataProgram->telemarketing_phone);
         // Sales kosong di dealer dibiarkan kosong (Master Program tidak lagi menyimpan sales)
         $this->assertNull($dataProgram->sales_person);
+    }
+
+    public function test_msi_company_can_import_msi_master_dealer_csv_without_affecting_cv_top(): void
+    {
+        Dealer::create(['area' => 'jabar', 'kode_bt' => 'BT99999', 'dealer_name' => 'CV TOP EXISTING', 'region' => 'BIG BANDUNG']);
+
+        $csv = "\xEF\xBB\xBF".<<<'CSV'
+,KODE CUST,ALIAS NAME,SALES,ASM,REGION,STATUS,KATEGORI DEALER,PROMOTOR,JUMLAH PROMOTOR,DEALER NAME,KOTA,AREA,IDE DCR,DEALER NAME DCR,R NOTE,TELEMARKETING,DEALER TYPE
+ID4023897,007.002,PT ARTHA MULIA ENERGI (AK PHONE),AZWAR,AZWAR,JAMBI,DEALER AKTIF,RKA,PROMOTOR,2,PT ARTHA MULIA ENERGI,JAMBI,JAMBI,ID4023897,PT. ARTHA MULIA ENERGI, T-JAMBI ,  TRIA LESTARI  ,PKP
+0,321.141,CV. CENTRAL JAYA TEKNOLOGI,MUKHLIS,EKI HERDIYAN,RIAU,DEALER AKTIF,IR DEALER,0,0,0,BENGKALIS,RIAU,,,,,PKP
+0,320.959,NOVRI PONSEL,MUHAMMAD DZAKY,VACANT BENGKULU,BENGKULU,DEALER PASIF,IR DEALER,0,0,`,KAUR,BENGKULU,0,0, T-BENGKULU ,0,NON PKP
+ID400373,022.010,JC MY PHONE,0,0,0,0,0,0,1,JIMMY CHEN,-,RIAU,ID400373,JC MY PHONE, T-PEKANBARU ,  DEA LESTARI  ,NON PKP
+0,BT10312,ASIA PONSEL AIR MOLEK,0,0,0,0,0,0,0,0,0,0,0,0, T-PEKANBARU ,0,NON PKP
+0,321.279,BOLANG CELL TUNGKAL JAYA,ARMA JAILANI,A DESWAN FIRNANDO,SUMATERA SELATAN,DEALER NOO,IR DEALER,0,0,0,MUSI BANYUASIN,SULSEL,,,,,
+ID401844,RISM1,PT RETAIL INDONESIA SELALU MAJU CS,0,0,0,0,0,0,0,PT RETAIL INDONESIA SELALU MAJU CS,JAKARTA UTARA,JABO,ID401844,PT. RETAIL INDONESIA SELALU MAJU, T-JABODETABEK ,0,PKP
+ID401844,RISM2,PT RETAIL INDONESIA SELALU MAJU JB,0,0,0,0,0,0,0,PT RETAIL INDONESIA SELALU MAJU JB,JAKARTA UTARA,JABO,ID401844,PT. RETAIL INDONESIA SELALU MAJU, T-JABODETABEK ,0,PKP
+ID410953,003.019,"DAHSYAT CELL
+",WANDITO,A DESWAN FIRNANDO,KEPULAUAN BANGKA BELITUNG,DEALER AKTIF,RKA,PROMOTOR,3,DAHSYAT CELL,PANGKAL PINANG,BANGKA,ID410953,DAHSYAT CELL, T-PALEMBANG ,  LINSI TRI OSI BILKIS  ,PKP
+CSV;
+
+        $path = tempnam(sys_get_temp_dir(), 'msi_dealers').'.csv';
+        file_put_contents($path, $csv);
+
+        try {
+            $this->post('/api/dealers/import', [
+                'file' => new UploadedFile($path, 'Master Dealer MSI.csv', 'text/csv', null, true),
+                'replace_existing' => '1',
+                'type' => 'dealers',
+            ], ['Accept' => 'application/json', 'X-Company' => 'msi'])
+                ->assertAccepted()
+                ->assertJsonPath('status.message', null)
+                ->assertJsonPath('status.state', 'done')
+                ->assertJsonPath('status.result.imported', 9)
+                ->assertJsonPath('status.result.skipped', []);
+
+            // CV TOP data remains untouched
+            $this->assertDatabaseHas('dealers', ['company_id' => 1, 'kode_bt' => 'BT99999', 'dealer_name' => 'CV TOP EXISTING']);
+            $this->assertSame(1, Dealer::where('company_id', 1)->count());
+
+            // MSI rows are cleanly parsed, cleaned, and normalized into MSI's unified national area with region filters
+            $this->assertDatabaseHas('dealers', [
+                'company_id' => 2,
+                'area' => 'jabar',
+                'kode_bt' => '007.002',
+                'id_realme' => 'ID4023897',
+                'dealer_name' => 'PT ARTHA MULIA ENERGI',
+                'alias' => 'PT ARTHA MULIA ENERGI (AK PHONE)',
+                'gs_name' => 'PT. ARTHA MULIA ENERGI',
+                'region' => 'JAMBI',
+                'address' => null,
+                'reffnote' => 'T-JAMBI',
+                'telemarketing' => 'TRIA LESTARI',
+                'sales_person' => 'AZWAR',
+                'asm' => 'AZWAR',
+                'npwp_type' => 'PKP',
+                'is_active' => true,
+            ]);
+
+            $this->assertDatabaseHas('dealers', [
+                'company_id' => 2,
+                'area' => 'jabar',
+                'kode_bt' => '321.141',
+                'id_realme' => null,
+                'dealer_name' => 'CV. CENTRAL JAYA TEKNOLOGI',
+                'region' => 'RIAU',
+                'address' => null,
+                'sales_person' => 'MUKHLIS',
+                'asm' => 'EKI HERDIYAN',
+                'npwp_type' => 'PKP',
+            ]);
+
+            $this->assertDatabaseHas('dealers', [
+                'company_id' => 2,
+                'area' => 'jabar',
+                'kode_bt' => '320.959',
+                'dealer_name' => 'NOVRI PONSEL',
+                'region' => 'BENGKULU',
+                'telemarketing' => null,
+                'asm' => 'VACANT BENGKULU',
+                'npwp_type' => 'NON PKP',
+                'is_active' => true,
+            ]);
+
+            // Fallback REGION=0 -> AREA=RIAU and REGION=0/AREA=0 -> R NOTE=T-PEKANBARU
+            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => '022.010', 'dealer_name' => 'JIMMY CHEN', 'region' => 'RIAU', 'asm' => null]);
+            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => 'BT10312', 'dealer_name' => 'ASIA PONSEL AIR MOLEK', 'region' => 'RIAU']);
+
+            // REGION takes precedence over typo AREA=SULSEL
+            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => '321.279', 'dealer_name' => 'BOLANG CELL TUNGKAL JAYA', 'region' => 'SUMATERA SELATAN', 'asm' => 'A DESWAN FIRNANDO']);
+
+            // MSI lists all 9 dealers nationally and supports filtering by region & ASM search
+            $this->getJson('/api/dealers', ['X-Company' => 'msi'])
+                ->assertOk()
+                ->assertJsonPath('data.total', 9);
+            $this->getJson('/api/dealers?search=EKI+HERDIYAN', ['X-Company' => 'msi'])
+                ->assertOk()
+                ->assertJsonPath('data.total', 1)
+                ->assertJsonPath('data.data.0.kode_bt', '321.141')
+                ->assertJsonPath('data.data.0.asm', 'EKI HERDIYAN');
+            $this->getJson('/api/dealers?region=RIAU', ['X-Company' => 'msi'])
+                ->assertOk()
+                ->assertJsonPath('data.total', 3);
+            $this->getJson('/api/dealers?region=SUMATERA+SELATAN', ['X-Company' => 'msi'])
+                ->assertOk()
+                ->assertJsonPath('data.total', 1)
+                ->assertJsonPath('data.data.0.kode_bt', '321.279');
+
+            // Shared IDE DCR across multiple KODE CUST branches
+            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => 'RISM1', 'id_realme' => 'ID401844', 'region' => 'JABODETABEK']);
+            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => 'RISM2', 'id_realme' => 'ID401844', 'region' => 'JABODETABEK']);
+
+            // Multiline alias collapsed cleanly
+            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => '003.019', 'alias' => 'DAHSYAT CELL', 'region' => 'KEPULAUAN BANGKA BELITUNG']);
+
+            // MSI regions registered under company_id = 2 only
+            $this->assertTrue(Region::withoutGlobalScopes()->where(['company_id' => 2, 'area' => 'jabar', 'name' => 'SUMATERA SELATAN'])->exists());
+            $this->assertFalse(Region::withoutGlobalScopes()->where(['company_id' => 1, 'name' => 'SUMATERA SELATAN'])->exists());
+
+            // PKP check works natively from DEALER TYPE
+            $pkpDealer = app(CompanyContext::class)->run(2, fn () => Dealer::withoutGlobalScope('area')->where('kode_bt', '007.002')->firstOrFail());
+            $nonPkpDealer = app(CompanyContext::class)->run(2, fn () => Dealer::withoutGlobalScope('area')->where('kode_bt', '320.959')->firstOrFail());
+            $this->assertTrue($pkpDealer->isPkp());
+            $this->assertFalse($nonPkpDealer->isPkp());
+
+            // CV TOP still strictly rejects MSI format headers
+            $this->expectException(\Exception::class);
+            $this->expectExceptionMessage('Kolom "ID CUSTOMER" tidak ditemukan di baris header file.');
+            app(DealerImportService::class)->import($path, false);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function test_msi_export_uses_msi_layout_while_cv_top_keeps_cv_top_layout(): void
+    {
+        Dealer::create(['area' => 'jabar', 'kode_bt' => 'BT01001', 'dealer_name' => 'TOP STORE', 'region' => 'BIG BANDUNG']);
+        app(CompanyContext::class)->run(2, fn () => Dealer::create([
+            'area' => 'jabar',
+            'kode_bt' => '007.002',
+            'id_realme' => 'ID4023897',
+            'dealer_name' => 'PT ARTHA MULIA ENERGI',
+            'alias' => 'PT ARTHA MULIA ENERGI (AK PHONE)',
+            'sales_person' => 'AZWAR',
+            'asm' => 'EKI HERDIYAN',
+            'region' => 'JAMBI',
+            'npwp_type' => 'PKP',
+        ]));
+
+        $msiRes = $this->get('/api/dealers/export', ['X-Company' => 'msi'])->assertOk();
+        $msiPath = tempnam(sys_get_temp_dir(), 'msi_export').'.xlsx';
+        $topRes = $this->get('/api/dealers/export')->assertOk();
+        $topPath = tempnam(sys_get_temp_dir(), 'top_export').'.xlsx';
+
+        try {
+            file_put_contents($msiPath, $msiRes->streamedContent());
+            file_put_contents($topPath, $topRes->streamedContent());
+
+            $msiRows = IOFactory::load($msiPath)->getActiveSheet()->toArray();
+            $msiHeaders = $msiRows[0];
+            $topHeaders = IOFactory::load($topPath)->getActiveSheet()->toArray()[0];
+
+            $this->assertSame('KODE CUST', $msiHeaders[0]);
+            $this->assertSame('SALES AREA', $msiHeaders[2]);
+            $this->assertSame('ASM', $msiHeaders[3]);
+            $this->assertSame('EKI HERDIYAN', $msiRows[1][3]);
+            $this->assertNotContains('KOTA', $msiHeaders);
+            $this->assertContains('IDE DCR', $msiHeaders);
+            $this->assertContains('DEALER TYPE', $msiHeaders);
+
+            $this->assertSame('ID Customer', $topHeaders[0]);
+            $this->assertNotContains('ASM', $topHeaders);
+            $this->assertContains('ID GS', $topHeaders);
+            $this->assertContains('Big Area', $topHeaders);
+        } finally {
+            @unlink($msiPath);
+            @unlink($topPath);
+        }
+    }
+
+    public function test_msi_xlsx_import_loads_only_master_dealer_sheet_and_ignores_extra_sheets(): void
+    {
+        $spreadsheet = new Spreadsheet;
+        $sheet1 = $spreadsheet->getActiveSheet();
+        $sheet1->setTitle('Sheet1');
+        $sheet1->fromArray([
+            ['', 'KODE CUST', 'ALIAS NAME', 'SALES', 'ASM', 'REGION', 'STATUS', 'DEALER NAME', 'KOTA', 'AREA', 'IDE DCR', 'DEALER NAME DCR', 'R NOTE', 'TELEMARKETING', 'DEALER TYPE'],
+            ['=K2', '007.002', 'ARTHA PHONE', 'AZWAR', 'EKI HERDIYAN', 'JAMBI', 'DEALER AKTIF', 'PT ARTHA MULIA', 'JAMBI', 'JAMBI', 'ID4023897', 'PT. ARTHA MULIA', 'T-JAMBI', 'TRIA', 'PKP'],
+        ]);
+
+        $extraSheet = $spreadsheet->createSheet();
+        $extraSheet->setTitle('Sheet2');
+        $extraSheet->fromArray([
+            ['Kolom Lain', 'Data Besar'],
+            ['X', 'Y'],
+        ]);
+
+        $path = tempnam(sys_get_temp_dir(), 'msi_multisheet').'.xlsx';
+        (new Xlsx($spreadsheet))->save($path);
+
+        try {
+            $this->post('/api/dealers/import', [
+                'file' => new UploadedFile($path, 'DATA MASTER MSI.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true),
+                'replace_existing' => '1',
+                'type' => 'dealers',
+            ], ['Accept' => 'application/json', 'X-Company' => 'msi'])
+                ->assertAccepted()
+                ->assertJsonPath('status.state', 'done')
+                ->assertJsonPath('status.result.imported', 1)
+                ->assertJsonPath('status.result.skipped', []);
+
+            $this->assertDatabaseHas('dealers', [
+                'company_id' => 2,
+                'kode_bt' => '007.002',
+                'id_realme' => 'ID4023897',
+                'dealer_name' => 'PT ARTHA MULIA',
+                'sales_person' => 'AZWAR',
+                'asm' => 'EKI HERDIYAN',
+                'region' => 'JAMBI',
+                'npwp_type' => 'PKP',
+            ]);
+        } finally {
+            @unlink($path);
+        }
     }
 }

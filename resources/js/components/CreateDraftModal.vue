@@ -546,14 +546,16 @@ let searchDebounceTimeout = null;
 
 const customerOptions = ref([]);
 
-const regionOptions = [
-  'BIG BANDUNG',
-  'BIG KCPS',
-  'BIG TASIK',
-  'BIG CIREBON',
-  'JABODETABEK',
-  'JAWA BARAT',
-];
+const regionOptions = ref([]);
+
+const fetchRegionOptions = async () => {
+  try {
+    const res = await axios.get('/api/regions/options');
+    regionOptions.value = res.data?.data || [];
+  } catch (e) {
+    regionOptions.value = [];
+  }
+};
 
 const programOptions = ref([]);
 
@@ -872,6 +874,7 @@ watch(
     if (open) {
       resetForm();
       fetchMasterCustomers();
+      fetchRegionOptions();
       fetchProgramOptions();
     }
   }
@@ -879,6 +882,7 @@ watch(
 
 onMounted(() => {
   document.addEventListener('click', handleClickOutside);
+  fetchRegionOptions();
   fetchProgramOptions();
 });
 

@@ -3,8 +3,10 @@
     <!-- Breadcrumbs -->
     <div class="flex items-center gap-1.5 text-xs text-gray-500 font-medium">
       <span>Form Program</span>
-      <ChevronRightIcon class="w-3.5 h-3.5 text-gray-400" />
-      <span>{{ area.label }}</span>
+      <template v-if="hasMultiArea">
+        <ChevronRightIcon class="w-3.5 h-3.5 text-gray-400" />
+        <span>{{ area.label }}</span>
+      </template>
       <ChevronRightIcon class="w-3.5 h-3.5 text-gray-400" />
       <span class="text-gray-800">Hasil Input Form</span>
     </div>
@@ -14,9 +16,9 @@
     <!-- Header Page -->
     <div class="flex items-start sm:items-center justify-between gap-3">
       <div class="min-w-0">
-        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Form Program {{ area.label }}</h1>
+        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Form Program{{ hasMultiArea ? ` ${area.label}` : '' }}</h1>
         <p class="text-xs text-gray-500 mt-0.5">
-          Daftar hasil inputan pengajuan program {{ area.label }} dari formulir web.
+          Daftar hasil inputan pengajuan program{{ hasMultiArea ? ` ${area.label}` : '' }} dari formulir web.
         </p>
       </div>
 
@@ -577,13 +579,13 @@ import { useBrands } from '@/composables/useBrands';
 import { useAutoRefresh, createRequestTracker } from '@/composables/useAutoRefresh';
 import { useAuth } from '@/composables/useAuth';
 
-// ===== AREA (Jabar/Jateng) =====
-const { area } = useArea();
+// ===== AREA (Jabar/Jateng untuk CV TOP; Nasional untuk MSI) =====
+const { area, hasMultiArea } = useArea();
 const { brand } = useBrands();
 const { canEdit } = useAuth();
 const isDefaultArea = area.value.value === DEFAULT_AREA;
-// Form publik per brand & area: /form/realme/jabar, /form/realme/jateng (link lama /form/jabar diarahkan ke Realme)
-const publicFormUrl = companyUrl(`/form/${brand.value.slug}/${area.value.value}`);
+// Form publik: CV TOP per brand & area (/form/realme/jabar), MSI cukup 1 link per brand (/form/itel?company=msi)
+const publicFormUrl = companyUrl(hasMultiArea ? `/form/${brand.value.slug}/${area.value.value}` : `/form/${brand.value.slug}`);
 
 // ===== FINANCIAL COLUMNS & MODAL =====
 const showFinancialColumns = ref(false);

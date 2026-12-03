@@ -7,6 +7,7 @@ use App\Models\DataProgram;
 use App\Models\Draft;
 use App\Models\Invoice;
 use App\Models\ProgramSubmission;
+use App\Services\CompanyContext;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,10 +22,18 @@ class DashboardController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $validated = $request->validate(['area' => ['nullable', Rule::enum(Area::class)]]);
+        $validated = $request->validate([
+            'area' => ['nullable', Rule::in(array_column(Area::forCompany(), 'value'))],
+            'region' => ['nullable', 'string', 'max:100'],
+        ]);
         $area = $validated['area'] ?? null;
+        $region = isset($validated['region']) && trim($validated['region']) !== '' ? strtoupper(trim($validated['region'])) : null;
 
-        $query = fn (string $model): Builder => $model::withoutGlobalScopes(['area', 'brand'])->when($area, fn (Builder $q) => $q->where('area', $area));
+        $query = fn (string $model): Builder => $model::withoutGlobalScopes(['area', 'brand'])
+            ->when($area, fn (Builder $q) => $q->where('area', $area))
+            ->when($region, fn (Builder $q) => $model === Invoice::class
+                ? $q->whereHas('draft', fn (Builder $draft) => $draft->withoutGlobalScopes(['area', 'brand'])->where('region', $region))
+                : $q->where('region', $region));
 
         return response()->json([
             'program' => $this->programStats($query(DataProgram::class), $query(ProgramSubmission::class)),
@@ -52,12 +61,13 @@ class DashboardController extends Controller
      */
     private function programStats(Builder $dataPrograms, Builder $submissions): array
     {
+        $isLegacy = app(CompanyContext::class)->isLegacy();
         $regions = [];
-        $row = function (string $area, ?string $region) use (&$regions): string {
+        $row = function (string $area, ?string $region) use (&$regions, $isLegacy): string {
             $name = strtoupper(trim((string) $region));
             $name = $name === '' || $name === '-' ? 'TANPA REGION' : $name;
             $key = "{$area}|{$name}";
-            $regions[$key] ??= ['area' => Area::from($area)->label(), 'region' => $name, 'data_program' => 0, 'form_program' => 0, 'bisa_potong' => 0, 'sudah_potong' => 0, 'done_transfer' => 0, 'belum_potong' => 0];
+            $regions[$key] ??= ['area' => $isLegacy ? Area::from($area)->label() : '', 'region' => $name, 'data_program' => 0, 'form_program' => 0, 'bisa_potong' => 0, 'sudah_potong' => 0, 'done_transfer' => 0, 'belum_potong' => 0];
 
             return $key;
         };

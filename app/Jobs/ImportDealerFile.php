@@ -205,7 +205,9 @@ class ImportDealerFile implements ShouldQueue
 
             $this->report(['state' => 'done', 'result' => [
                 'imported' => $result['imported'],
-                'per_area' => collect($result['per_area'])->mapWithKeys(fn (int $count, string $area) => [Area::from($area)->label() => $count])->all(),
+                'per_area' => app(CompanyContext::class)->isLegacy()
+                    ? collect($result['per_area'])->mapWithKeys(fn (int $count, string $area) => [Area::from($area)->label() => $count])->all()
+                    : [],
                 'regions_created' => $result['regions_created'],
                 'duplicates' => count($result['duplicates']),
                 'normalized_kode_bt' => $result['normalized_kode_bt'],

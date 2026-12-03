@@ -25,6 +25,10 @@ class SetAreaContext
             ?? Area::fromInput($request->query('area'))
             ?? Area::fromInput($request->input('area'));
 
+        if ($area !== null && ! in_array($area, Area::forCompany(), true)) {
+            $area = null;
+        }
+
         app(AreaContext::class)->set($area);
 
         return $next($request);

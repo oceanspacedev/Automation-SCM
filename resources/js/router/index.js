@@ -29,7 +29,7 @@ import LaravelLogsIndex from '../Pages/LaravelLogs/Index.vue';
 import DataResetIndex from '../Pages/DataReset/Index.vue';
 import { useAuth } from '../composables/useAuth';
 import { canOpenRoute, HOME_PATH } from '../lib/access';
-import { AREA_ROUTE_PATTERN, DEFAULT_AREA } from '../composables/useArea';
+import { AREA_ROUTE_PATTERN, AREAS, DEFAULT_AREA } from '../composables/useArea';
 import { BRAND_ROUTE_PATTERN, DEFAULT_BRAND } from '../composables/useBrands';
 
 /**
@@ -72,6 +72,8 @@ const routes = [
   { path: '/form-realme', redirect: to => ({ path: `/form/${DEFAULT_BRAND}/${DEFAULT_AREA}`, query: to.query }) },
   { path: '/form', redirect: to => ({ path: `/form/${DEFAULT_BRAND}/${DEFAULT_AREA}`, query: to.query }) },
   { path: `/form/:area(${AREA_ROUTE_PATTERN})`, redirect: to => ({ path: `/form/${DEFAULT_BRAND}/${to.params.area}`, query: to.query }) },
+  // Form publik per brand (untuk MSI nasional, mis. /form/itel?company=msi)
+  { path: `/form/:brand(${BRAND_ROUTE_PATTERN})`, name: 'program-brand.public-form', component: ProgramPublicForm, meta: { requiresAuth: false, isStandalone: true } },
   // Form publik per brand & area, contoh: /form/realme/jateng
   { path: `/form/:brand(${BRAND_ROUTE_PATTERN})/:area(${AREA_ROUTE_PATTERN})`, name: 'program-area.public-form', component: ProgramPublicForm, meta: { requiresAuth: false, isStandalone: true } },
   // Halaman per brand & area (mis. /data-program/realme/jabar); link lama diarahkan ke Realme
@@ -113,6 +115,9 @@ const router = createRouter({
 
 router.beforeEach(async (to, from, next) => {
   if (to.meta.requiresAuth && !to.query.company) return next({ ...to, query: { ...to.query, company: companySlug }, replace: true });
+  if (to.meta.requiresAuth && to.params.area && !AREAS.some((a) => a.value === to.params.area)) {
+    return next({ ...to, params: { ...to.params, area: DEFAULT_AREA }, replace: true });
+  }
   // Public standalone routes (like customer/sales form) must proceed immediately without auth checks
   if (to.meta.requiresAuth === false && !to.meta.guestOnly) {
     return next();

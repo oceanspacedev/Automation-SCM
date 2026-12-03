@@ -53,8 +53,15 @@ class Brand extends Model
     public static function documentUploadUrl(?string $slug, Area $area): string
     {
         $slug ??= self::DEFAULT_SLUG;
+        $base = rtrim((string) config('services.program_form.url'), '/');
 
-        return rtrim((string) config('services.program_form.url'), '/')."/form/{$slug}/{$area->value}".(app(CompanyContext::class)->isLegacy() ? '' : '?company='.Company::findOrFail(app(CompanyContext::class)->id())->slug);
+        if (! app(CompanyContext::class)->isLegacy()) {
+            $companySlug = Company::findOrFail(app(CompanyContext::class)->id())->slug;
+
+            return "{$base}/form/{$slug}?company={$companySlug}";
+        }
+
+        return "{$base}/form/{$slug}/{$area->value}";
     }
 
     protected $casts = [

@@ -339,7 +339,7 @@
         <button @click="resetFilters" class="text-[11px] text-rose-500 hover:text-rose-700 hover:underline cursor-pointer ml-1">Reset semua</button>
       </div>
 
-      <Table container-class="max-h-[calc(100vh-240px)]">
+      <Table container-class="isolate max-h-[calc(100vh-330px)] min-h-[280px]">
         <TableHeader>
           <TableRow class="border-b border-gray-200 text-xs hover:bg-transparent bg-white">
               <TableHead class="w-[44px] text-center font-semibold text-gray-950">No</TableHead>

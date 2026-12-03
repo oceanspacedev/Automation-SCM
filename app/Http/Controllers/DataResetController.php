@@ -42,7 +42,7 @@ class DataResetController extends Controller
         $request->validate([
             'datasets' => ['required', 'array', 'min:1'],
             'datasets.*' => ['string', Rule::in(array_keys(DataResetService::DATASETS))],
-            'area' => ['nullable', 'string', Rule::in(['all', ...array_column(Area::cases(), 'value')])],
+            'area' => ['nullable', 'string', Rule::in(['all', ...array_column(Area::forCompany(), 'value')])],
             'brand' => ['nullable', 'string', Rule::in(['all', ...Brand::query()->pluck('slug')->all()])],
             'password' => ['required', 'string', $this->resetPasswordRule()],
         ], [

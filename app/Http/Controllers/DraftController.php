@@ -134,7 +134,7 @@ class DraftController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'area' => ['nullable', Rule::enum(Area::class)],
+            'area' => ['nullable', Rule::in(array_column(Area::forCompany(), 'value'))],
             'dealer_name' => ['required', 'string', 'max:255'],
             'dealer_code' => ['nullable', 'string', 'max:100'],
             'customer_name' => ['nullable', 'string', 'max:255'],
