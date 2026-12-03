@@ -69,6 +69,28 @@ class DataProgramTest extends TestCase
         $this->assertEquals(342646, $response->json('summary.total_net_pay'));
     }
 
+    public function test_invoice_date_is_shown_only_for_pkp_rows_with_a_matching_invoice(): void
+    {
+        ProgramSubmission::create([
+            'row_hash' => 'invoice-submission',
+            'no_faktur' => '04002600506475112',
+            'tgl_faktur' => '30/11/2026',
+        ]);
+
+        foreach (['PKP', 'NON PKP', 'BADAN'] as $status) {
+            DataProgram::create([
+                'row_hash' => $status,
+                'wajib_pajak' => $status,
+                'no_faktur_pajak' => $status === 'BADAN' ? 'another-invoice' : '04002600506475112',
+            ]);
+        }
+
+        $this->getJson('/api/data-program?sort_dir=asc')->assertOk()
+            ->assertJsonPath('items.0.tgl_fp', '30/11/2026')
+            ->assertJsonPath('items.1.tgl_fp', null)
+            ->assertJsonPath('items.2.tgl_fp', null);
+    }
+
     public function test_can_filter_data_program_by_search_and_region(): void
     {
         DataProgram::create([
@@ -1731,5 +1753,117 @@ class DataProgramTest extends TestCase
             'lama_pending' => '20',
             'keterangan' => 'KURANG DARI 30 HARI',
         ]);
+    }
+
+    public function test_reconcile_pkp_rejects_faktur_pajak_with_nominal_mismatch_even_when_cn_matches(): void
+    {
+        $dp = DataProgram::create([
+            'row_hash' => 'dp_fp_mismatch_1',
+            'dealer_name' => 'CV BINTANG CELL',
+            'kode_bt' => 'BT10001',
+            'program_name' => 'MARKETING SERVICE FEE PROGRAM PEAKSEASON SEPTEMBER 2026',
+            'region' => 'BIG BANDUNG',
+            'incentive' => 560593,
+            'dpp' => 505039,
+            'dpp_lain' => 462952,
+            'ppn' => 55554,
+            'nilai_pph' => 10101,
+            'net_pay' => 550492,
+            'status_potong_purchase' => 'BELUM POTONG',
+            'status_potong_ar' => 'BELUM POTONG',
+        ]);
+
+        $submission = ProgramSubmission::create([
+            'submission_timestamp' => now()->format('d/m/Y H:i:s'),
+            'region' => 'BIG BANDUNG',
+            'id_real' => 'BT10001',
+            'dealer_name' => 'CV BINTANG CELL',
+            'program_name' => 'MARKETING SERVICE FEE PROGRAM PEAKSEASON SEPTEMBER 2026',
+            'sales_name' => 'SALES TEST',
+            'is_pkp' => true,
+            'dpp' => 505039,
+            'dpp_lain' => 462952,
+            'ppn' => 55554,
+            'net_pay' => 550492,
+            'credit_note_url' => 'https://example.com/cn.pdf',
+            'agreement_url' => 'https://example.com/agreement.pdf',
+            'tax_invoice_url' => 'https://example.com/faktur.pdf',
+            'status' => 'approved',
+            'row_hash' => 'sub_fp_mismatch_1',
+            'raw_data' => [
+                'faktur_amounts' => [
+                    'dpp' => 454990.09,
+                    'dpp_lain' => 417074.00,
+                    'ppn' => 50049.00,
+                ],
+            ],
+        ]);
+
+        $res = $this->postJson("/api/data-program/{$dp->id}/reconcile");
+        $res->assertOk();
+        $res->assertJsonPath('details.is_faktur_match', false);
+        $res->assertJsonPath('details.criteria_match.faktur_financial', false);
+        $res->assertJsonPath('details.faktur_comparison.matches', false);
+
+        $dp->refresh();
+
+        $this->assertSame('BELUM BISA POTONG', $dp->status_potong_purchase);
+        $this->assertSame('FP TIDAK SESUAI', $dp->ket_faktur_pajak);
+    }
+
+    public function test_reconcile_pkp_accepts_faktur_pajak_with_small_rounding_difference(): void
+    {
+        $dp = DataProgram::create([
+            'row_hash' => 'dp_fp_rounding_1',
+            'dealer_name' => 'CV CAHAYA CELL',
+            'kode_bt' => 'BT20002',
+            'program_name' => 'MARKETING SERVICE FEE PROGRAM PEAKSEASON SEPTEMBER 2026',
+            'region' => 'BIG BANDUNG',
+            'incentive' => 505039,
+            'dpp' => 454990,
+            'dpp_lain' => 417074,
+            'ppn' => 50049,
+            'nilai_pph' => 9100,
+            'net_pay' => 495939,
+            'status_potong_purchase' => 'BELUM POTONG',
+            'status_potong_ar' => 'BELUM POTONG',
+        ]);
+
+        $submission = ProgramSubmission::create([
+            'submission_timestamp' => now()->format('d/m/Y H:i:s'),
+            'region' => 'BIG BANDUNG',
+            'id_real' => 'BT20002',
+            'dealer_name' => 'CV CAHAYA CELL',
+            'program_name' => 'MARKETING SERVICE FEE PROGRAM PEAKSEASON SEPTEMBER 2026',
+            'sales_name' => 'SALES TEST',
+            'is_pkp' => true,
+            'dpp' => 454990,
+            'dpp_lain' => 417074,
+            'ppn' => 50049,
+            'net_pay' => 495939,
+            'credit_note_url' => 'https://example.com/cn2.pdf',
+            'agreement_url' => 'https://example.com/agreement2.pdf',
+            'tax_invoice_url' => 'https://example.com/faktur2.pdf',
+            'status' => 'approved',
+            'row_hash' => 'sub_fp_rounding_1',
+            'raw_data' => [
+                'faktur_amounts' => [
+                    'dpp' => 454990.09,
+                    'dpp_lain' => 417074.80,
+                    'ppn' => 50050.00,
+                ],
+            ],
+        ]);
+
+        $res = $this->postJson("/api/data-program/{$dp->id}/reconcile");
+        $res->assertOk();
+        $res->assertJsonPath('details.is_faktur_match', true);
+        $res->assertJsonPath('details.criteria_match.faktur_financial', true);
+        $res->assertJsonPath('details.faktur_comparison.matches', true);
+
+        $dp->refresh();
+
+        $this->assertSame('BISA DI POTONG', $dp->status_potong_purchase);
+        $this->assertSame('FP SESUAI', $dp->ket_faktur_pajak);
     }
 }

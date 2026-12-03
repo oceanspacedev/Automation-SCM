@@ -131,7 +131,7 @@
       :invoice-number="invoice.invoice_number"
       :dealer-name="invoice.dealer_name"
       :customer-name="invoice.customer_name"
-      :default-email="invoice.email || invoice.draft?.email"
+      :default-email="invoice.recipient_email || invoice.email || invoice.draft?.email"
       :default-whatsapp="invoice.whatsapp || invoice.draft?.whatsapp"
       @sent="onEmailSent"
     />
@@ -168,7 +168,7 @@
               </tr>
               <tr>
                 <td class="py-1 text-gray-500">Email</td>
-                <td class="py-1 text-gray-900 font-medium break-all">{{ invoice.email || invoice.draft?.email || '-' }}</td>
+                <td class="py-1 text-gray-900 font-medium break-all">{{ invoice.recipient_email || invoice.email || invoice.draft?.email || '-' }}</td>
               </tr>
               <tr>
                 <td class="py-1 text-gray-500">WhatsApp</td>

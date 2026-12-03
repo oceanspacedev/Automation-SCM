@@ -52,7 +52,7 @@
 </head>
 <body>
     <div class="content">
-        <p>Kepada Yth.<br>{{ $invoice->customer_name ?? $invoice->dealer_name }},</p>
+        <p>Kepada Yth.<br>{{ $invoice->dealer_name ?: $invoice->customer_name }},</p>
 
         @if (! empty($customMessage))
             <p style="white-space: pre-line;">{{ $customMessage }}</p>
@@ -77,7 +77,7 @@
         </table>
 
         <p>
-            Mohon segera tanda tangan dan cap maksimal 30 hari sejak tanggal terbit.<br>
+            Saldo program dapat digunakan maksimal 30 hari sejak tanggal terbit.<br>
             Untuk Dealer PKP, mohon bantu terbitkan Faktur Pajak sesuai tanggal berjalan apabila sudah lewat dari tanggal 5.
         </p>
 

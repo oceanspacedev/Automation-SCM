@@ -731,7 +731,7 @@
                 <p class="text-sm text-gray-900">{{ row.label }}</p>
 
                 <dl v-if="!row.ok && row.isComparison" class="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-                  <dt class="text-gray-500 whitespace-nowrap">Formulir</dt>
+                  <dt class="text-gray-500 whitespace-nowrap">{{ row.formLabel || 'Formulir' }}</dt>
                   <dd class="text-gray-700 break-words">{{ row.formValue || '—' }}</dd>
                   <dt class="text-gray-500 whitespace-nowrap">{{ row.sourceLabel || 'Dokumen' }}</dt>
                   <dd class="text-gray-900 font-medium break-words">{{ row.docValue || '—' }}</dd>
@@ -1029,6 +1029,8 @@ const aiAnalysis = reactive({
   // CN tanpa nama program: program di Data Program yang nominalnya sama, bila berbeda dengan pilihan formulir
   dpProgramName: '',
   dpProgramMismatch: false,
+  fakturMismatch: false,
+  fakturComparison: null,
   errorMsg: '',
 });
 
@@ -1069,8 +1071,10 @@ function documentProblem(docKey) {
   if (result.status === 'swapped') {
     if (docKey === 'cn') return 'Terdeteksi sebagai Agreement, bukan Credit Note.';
   }
-  const hasNameMismatch = docKey === 'cn' && (aiAnalysis.dealerMismatch || aiAnalysis.cnProgramMismatch);
-  return hasNameMismatch ? '' : (result.message || 'File tidak sesuai.');
+  const hasDedicatedRow =
+    (docKey === 'cn' && (aiAnalysis.dealerMismatch || aiAnalysis.cnProgramMismatch)) ||
+    (docKey === 'faktur' && aiAnalysis.fakturMismatch);
+  return hasDedicatedRow ? '' : (result.message || 'File tidak sesuai.');
 }
 
 const analysisRows = computed(() => {
@@ -1101,6 +1105,20 @@ const analysisRows = computed(() => {
       isComparison: true,
       apply: defaultProgramsList.value.includes(aiAnalysis.dpProgramName) ? applyProgramFromDataProgram : null,
       applyLabel: 'Pakai dari Data Program',
+    });
+  }
+
+  if (aiAnalysis.fakturMismatch && aiAnalysis.fakturComparison) {
+    rows.push({
+      key: 'faktur_nominal',
+      doc: 'faktur',
+      label: 'Nominal Faktur Pajak sesuai Data Program',
+      formLabel: 'Faktur Pajak',
+      formValue: aiAnalysis.fakturComparison.faktur_summary || '',
+      docValue: aiAnalysis.fakturComparison.dp_summary || '',
+      sourceLabel: 'Data Program',
+      ok: false,
+      isComparison: true,
     });
   }
 
@@ -1155,6 +1173,10 @@ function clearDocumentAnalysis(docKey) {
     aiAnalysis.cnProgramMismatch = false;
     aiAnalysis.dpProgramName = '';
     aiAnalysis.dpProgramMismatch = false;
+  }
+  if (docKey === 'faktur') {
+    aiAnalysis.fakturMismatch = false;
+    aiAnalysis.fakturComparison = null;
   }
 }
 
@@ -1605,6 +1627,8 @@ async function handleSubmit() {
       aiAnalysis.cnProgramMismatch = !!preValResult.cn_program_mismatch;
       aiAnalysis.dpProgramName = preValResult.dp_program_name || '';
       aiAnalysis.dpProgramMismatch = !!preValResult.dp_program_mismatch;
+      aiAnalysis.fakturMismatch = !!preValResult.faktur_mismatch;
+      aiAnalysis.fakturComparison = preValResult.faktur_comparison || null;
 
       // Auto-adopt dealer name if user entered '-'
       if (preValResult.dealer_name && (!form.dealer_name.trim() || form.dealer_name.trim() === '-')) {
@@ -1714,6 +1738,10 @@ async function handleClearForm() {
     aiAnalysis.hasInvalid = false;
     aiAnalysis.dealerMismatch = false;
     aiAnalysis.extractedDealerName = '';
+    aiAnalysis.dpProgramName = '';
+    aiAnalysis.dpProgramMismatch = false;
+    aiAnalysis.fakturMismatch = false;
+    aiAnalysis.fakturComparison = null;
     isScanningDoc.credit_note = false;
     isScanningDoc.agreement = false;
     isScanningDoc.tax_invoice = false;

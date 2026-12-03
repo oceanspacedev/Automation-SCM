@@ -18,6 +18,11 @@ class AppSetting extends Model
      */
     public const DATA_RESET_PASSWORD = 'data_reset_password';
 
+    /**
+     * Timestamp of the latest Laravel scheduler tick, persisted outside Cache so optimize:clear does not erase it.
+     */
+    public const SCHEDULER_HEARTBEAT = 'scheduler_heartbeat';
+
     protected $guarded = ['id'];
 
     public static function read(string $key): ?string

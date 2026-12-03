@@ -6,6 +6,7 @@ use App\Models\Concerns\BelongsToArea;
 use App\Models\Concerns\BelongsToBrand;
 use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -56,6 +57,42 @@ class Invoice extends Model
     {
         return Dealer::findByIdReal($this->draft?->kode_bt, $this->dealer_name)
             ?? Dealer::findByIdReal($this->dealer_code ?: $this->draft?->dealer_code, $this->dealer_name);
+    }
+
+    /**
+     * Where the invoice is emailed: the Email from its draft (kept on the invoice), or the store's email in Master
+     * Dealer when the draft has none. Null when neither holds a valid address.
+     */
+    public function dealerEmail(): ?string
+    {
+        foreach ([fn () => $this->email, fn () => $this->draft?->email, fn () => $this->dealer()?->email] as $source) {
+            if ($addresses = self::emailAddresses($source())) {
+                return implode(', ', $addresses);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The valid addresses in an email field, which may hold several ("toko@contoh.com, owner@contoh.com").
+     *
+     * @return list<string>
+     */
+    public static function emailAddresses(?string $emails): array
+    {
+        return array_values(array_filter(
+            preg_split('/[,;\s]+/', strtolower(trim((string) $emails)), -1, PREG_SPLIT_NO_EMPTY),
+            fn (string $email) => filter_var($email, FILTER_VALIDATE_EMAIL) !== false,
+        ));
+    }
+
+    /**
+     * The address the invoice will be emailed to (see dealerEmail()), for the send dialog and detail view.
+     */
+    protected function recipientEmail(): Attribute
+    {
+        return Attribute::get(fn () => $this->dealerEmail());
     }
 
     /**

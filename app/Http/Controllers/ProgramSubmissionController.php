@@ -1160,6 +1160,25 @@ class ProgramSubmissionController extends Controller
     }
 
     /**
+     * Validate uploaded Faktur Pajak amounts (DPP, DPP Lain-lain, PPN) against matching PKP Data Program rows.
+     *
+     * @param  array<string, mixed>  $formData
+     * @param  array<string, mixed>  $inspection
+     * @return array<string, mixed>
+     */
+    private function applyFakturDataProgramValidation(Request $request, array $formData, array $inspection): array
+    {
+        return app(ProgramReconciliationService::class)->applyFakturDataProgramValidation(
+            $this->areaContext->resolve(),
+            app(BrandContext::class)->resolve(),
+            [$formData['id_real'], $request->input('kode_bt')],
+            $formData['dealer_name'],
+            $formData['program_name'],
+            $inspection,
+        );
+    }
+
+    /**
      * Pre-validate uploaded files with AI before final form submission.
      */
     public function preValidateForm(Request $request): JsonResponse
@@ -1190,6 +1209,7 @@ class ProgramSubmissionController extends Controller
             $inspection = $this->aiService->inspectDocumentFiles($formData, $files);
             $inspection['dp_program_name'] = $this->dataProgramOfAmounts($request, $formData, $inspection);
             $inspection['dp_program_mismatch'] = $inspection['dp_program_name'] !== null;
+            $inspection = $this->applyFakturDataProgramValidation($request, $formData, $inspection);
 
             return response()->json([
                 'success' => true,
@@ -1367,6 +1387,8 @@ class ProgramSubmissionController extends Controller
             ], 422);
         }
 
+        $inspection = $this->applyFakturDataProgramValidation($request, $formData, $inspection);
+
         // 2. Strictly block submission if documents are swapped or invalid
         if (! empty($inspection['has_swapped'])) {
             return response()->json([
@@ -1420,6 +1442,7 @@ class ProgramSubmissionController extends Controller
         $rowHash = sha1($hashString);
 
         $financial = $inspection['financial'];
+        $fakturAmounts = app(ProgramReconciliationService::class)->fakturAmountsFromFinancial($financial);
 
         $submission = ProgramSubmission::create([
             'submission_timestamp' => $timestamp,
@@ -1450,12 +1473,13 @@ class ProgramSubmissionController extends Controller
             'no_faktur' => $financial['no_faktur'] ?? null,
             'tgl_faktur' => $financial['tgl_faktur'] ?? null,
             'note_pph' => $inspection['audit']['note_pph'] ?? 'ok',
-            'raw_data' => [
+            'raw_data' => array_filter([
                 'source' => 'web_form',
+                'faktur_amounts' => ($fakturAmounts['dpp'] !== null || $fakturAmounts['dpp_lain'] !== null || $fakturAmounts['ppn'] !== null) ? $fakturAmounts : null,
                 'inspection' => $inspection,
                 'client_ip' => $request->ip(),
                 'user_agent' => $request->userAgent(),
-            ],
+            ], static fn ($value): bool => $value !== null),
         ]);
 
         // Agreement yang baru diunggah menjadi agreement toko di Master Dealer (menggantikan yang lama)

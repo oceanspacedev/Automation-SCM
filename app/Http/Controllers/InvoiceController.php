@@ -206,6 +206,9 @@ class InvoiceController extends Controller
             });
         }
 
+        // Email tujuan untuk dialog kirim: email draft, atau email toko di Master Dealer bila draft kosong
+        $invoices->getCollection()->each->append('recipient_email');
+
         return response()->json($invoices);
     }
 
@@ -214,7 +217,7 @@ class InvoiceController extends Controller
      */
     public function show($id): JsonResponse
     {
-        $invoice = Invoice::with('draft')->findOrFail($id);
+        $invoice = Invoice::with('draft')->findOrFail($id)->append('recipient_email');
 
         return response()->json($invoice);
     }
@@ -519,11 +522,13 @@ class InvoiceController extends Controller
             $sender = $this->resolveSender();
         }
 
-        $email = $request->input('email') ?: ($invoice->email ?? $invoice->draft?->email);
+        // Email dari draft dulu; bila kosong, ambil email toko dari Master Dealer
+        $emails = Invoice::emailAddresses($request->input('email') ?: $invoice->dealerEmail());
+        $email = implode(', ', $emails);
         $rawWhatsapp = $request->input('whatsapp') ?: ($invoice->whatsapp ?? $invoice->draft?->whatsapp);
         $whatsapp = $this->whatsAppService->formatPhone($rawWhatsapp);
 
-        $hasValidEmail = ! empty($email) && filter_var($email, FILTER_VALIDATE_EMAIL);
+        $hasValidEmail = $emails !== [];
         $hasValidWhatsapp = ! empty($whatsapp);
 
         if (! $hasValidEmail && ! $hasValidWhatsapp) {
@@ -554,7 +559,7 @@ class InvoiceController extends Controller
                         customMessage: $customMessage
                     );
                 } else {
-                    Mail::to($email)->send(new InvoiceMail(
+                    Mail::to($emails)->send(new InvoiceMail(
                         invoice: $invoice,
                         senderEmail: $sender->email,
                         senderName: $sender->name,
@@ -710,14 +715,14 @@ class InvoiceController extends Controller
 
         $emailInvoices = $resend ? $invoices : $invoices->whereNull('email_sent_at');
         foreach ($emailInvoices as $invoice) {
-            $email = $invoice->email ?: $invoice->draft?->email;
+            $emails = Invoice::emailAddresses($invoice->dealerEmail());
 
-            if (! $email || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            if ($emails === []) {
                 continue;
             }
 
-            if ($this->emailInvoice($invoice, $sender, $email)) {
-                $updates[$invoice->id] = ['email_sent_at' => now(), 'email' => $email];
+            if ($this->emailInvoice($invoice, $sender, $emails)) {
+                $updates[$invoice->id] = ['email_sent_at' => now(), 'email' => implode(', ', $emails)];
             } else {
                 $emailFailed[] = $invoice->invoice_number;
             }
@@ -887,14 +892,18 @@ class InvoiceController extends Controller
 
     /**
      * Email an invoice to its dealer (via Gmail API when connected), recorded in the email history.
+     *
+     * @param  list<string>  $emails
      */
-    private function emailInvoice(Invoice $invoice, EmailAccount $sender, string $email): bool
+    private function emailInvoice(Invoice $invoice, EmailAccount $sender, array $emails): bool
     {
+        $email = implode(', ', $emails);
+
         try {
             if ($this->googleMailService->isConnected()) {
                 $this->googleMailService->sendInvoiceMail(invoice: $invoice, sender: $sender, to: $email);
             } else {
-                Mail::to($email)->send(new InvoiceMail(invoice: $invoice, senderEmail: $sender->email, senderName: $sender->name));
+                Mail::to($emails)->send(new InvoiceMail(invoice: $invoice, senderEmail: $sender->email, senderName: $sender->name));
             }
 
             $error = null;

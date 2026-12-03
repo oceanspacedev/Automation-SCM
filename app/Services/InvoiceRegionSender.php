@@ -134,7 +134,6 @@ class InvoiceRegionSender
      */
     private function dealerOf(Invoice $invoice): ?Dealer
     {
-        return Dealer::findByIdReal($invoice->draft?->kode_bt, $invoice->dealer_name)
-            ?? Dealer::findByIdReal($invoice->dealer_code ?: $invoice->draft?->dealer_code, $invoice->dealer_name);
+        return $invoice->dealer();
     }
 }

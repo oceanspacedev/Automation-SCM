@@ -688,7 +688,7 @@
       :invoice-number="selectedInvoice?.invoice_number"
       :dealer-name="selectedInvoice?.dealer_name"
       :customer-name="selectedInvoice?.customer_name"
-      :default-email="selectedInvoice?.email || selectedInvoice?.draft?.email"
+      :default-email="selectedInvoice?.recipient_email || selectedInvoice?.email || selectedInvoice?.draft?.email"
       :default-whatsapp="selectedInvoice?.whatsapp || selectedInvoice?.draft?.whatsapp"
       :is-resend="selectedInvoice ? isAlreadySent(selectedInvoice) : false"
       @sent="onEmailSent"

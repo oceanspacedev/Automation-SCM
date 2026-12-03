@@ -2708,4 +2708,176 @@ class ProgramSubmissionTest extends TestCase
         $this->assertSame('BISA DI POTONG', $result['status_potong_purchase']);
         $this->assertSame('valid', $result['doc_validation']['faktur']['status']);
     }
+
+    public function test_extract_faktur_amounts_from_coretax_pdf_text(): void
+    {
+        $coretaxText = <<<'TEXT'
+Faktur Pajak
+No. Kode Barang/Jasa Nama Barang Kena Pajak / Jasa Kena Pajak Harga Jual / Penggantian / Uang Muka / Termin
+(Rp)
+1 000000 MARKETING SERVICE FEE PROGRAM PEAKSEASON SEPTEMBER 2026 Rp 454.990,09 x 1,00 Lainnya 454.990,09
+Harga Jual / Penggantian / Uang Muka / Termin 454.990,00
+Dikurangi Potongan Harga 0,00
+Dikurangi Uang Muka yang telah diterima
+Dasar Pengenaan Pajak 417.074,00
+Jumlah PPN (Pajak Pertambahan Nilai) 50.049,00
+Jumlah PPnBM (Pajak Penjualan atas Barang Mewah) 0,00
+TEXT;
+
+        $service = app(DocumentAnalysisService::class);
+        $amounts = $service->extractFakturAmountsFromInfo(['text' => $coretaxText]);
+
+        $this->assertSame(454990.0, $amounts['dpp']);
+        $this->assertSame(417074.0, $amounts['dpp_lain']);
+        $this->assertSame(50049.0, $amounts['ppn']);
+    }
+
+    public function test_pre_validate_and_submit_form_reject_faktur_pajak_with_nominal_mismatch(): void
+    {
+        Storage::fake('s3');
+
+        DataProgram::create([
+            'row_hash' => 'dp_preval_fp_mismatch',
+            'dealer_name' => 'CV BINTANG CELL',
+            'kode_bt' => 'BT10001',
+            'program_name' => 'PROGRAM PEAKSEASON SEPTEMBER 2026',
+            'region' => 'BIG BANDUNG',
+            'incentive' => 560593,
+            'dpp' => 505039,
+            'dpp_lain' => 462952,
+            'ppn' => 55554,
+            'nilai_pph' => 10101,
+            'net_pay' => 550492,
+            'status_potong_purchase' => 'BELUM POTONG',
+            'status_potong_ar' => 'BELUM POTONG',
+        ]);
+
+        $this->partialMock(DocumentAnalysisService::class, function ($mock): void {
+            $mock->shouldReceive('inspectDocumentFiles')->andReturn([
+                'is_clean' => true,
+                'has_swapped' => false,
+                'has_merged' => false,
+                'has_invalid' => false,
+                'swap_details' => [],
+                'cek_dokumen' => 'LENGKAP',
+                'status_potong_purchase' => 'BISA DI POTONG',
+                'keterangan' => '',
+                'dealer_name' => 'CV BINTANG CELL',
+                'dealer_mismatch' => false,
+                'cn_program_name' => 'PROGRAM PEAKSEASON SEPTEMBER 2026',
+                'cn_program_mismatch' => false,
+                'doc_validation' => [
+                    'cn' => ['status' => 'valid', 'message' => 'OK'],
+                    'agreement' => ['status' => 'valid', 'message' => 'OK'],
+                    'faktur' => ['status' => 'valid', 'message' => 'OK'],
+                ],
+                'financial' => [
+                    'dpp' => 505039.0,
+                    'dpp_lain' => 462952.0,
+                    'ppn' => 55554.0,
+                    'net_pay' => 550492.0,
+                    'faktur_dpp' => 454990.09,
+                    'faktur_dpp_lain' => 417074.00,
+                    'faktur_ppn' => 50049.00,
+                ],
+            ]);
+        });
+
+        $payload = [
+            'program_name' => 'PROGRAM PEAKSEASON SEPTEMBER 2026',
+            'region' => 'BIG BANDUNG',
+            'id_real' => 'BT10001',
+            'kode_bt' => 'BT10001',
+            'dealer_name' => 'CV BINTANG CELL',
+            'sales_name' => 'SALES TEST',
+            'whatsapp' => '081234567890',
+            'email' => 'dealer@example.com',
+            'is_pkp' => '1',
+            'credit_note_file' => UploadedFile::fake()->create('cn.pdf', 50, 'application/pdf'),
+            'agreement_file' => UploadedFile::fake()->create('agreement.pdf', 50, 'application/pdf'),
+            'tax_invoice_file' => UploadedFile::fake()->create('faktur.pdf', 50, 'application/pdf'),
+        ];
+
+        $preRes = $this->postJson('/api/program-submissions/pre-validate', $payload);
+        $preRes->assertOk();
+        $preRes->assertJsonPath('data.faktur_mismatch', true);
+        $preRes->assertJsonPath('data.is_clean', false);
+        $preRes->assertJsonPath('data.doc_validation.faktur.status', 'invalid');
+
+        $submitRes = $this->postJson('/api/program-submissions/submit-form', [
+            ...$payload,
+            'credit_note_file' => UploadedFile::fake()->create('cn.pdf', 50, 'application/pdf'),
+            'agreement_file' => UploadedFile::fake()->create('agreement.pdf', 50, 'application/pdf'),
+            'tax_invoice_file' => UploadedFile::fake()->create('faktur.pdf', 50, 'application/pdf'),
+        ]);
+        $submitRes->assertUnprocessable();
+        $submitRes->assertJsonPath('error_type', 'DOC_INVALID');
+    }
+
+    public function test_pre_validate_accepts_faktur_pajak_with_small_rounding_difference(): void
+    {
+        DataProgram::create([
+            'row_hash' => 'dp_preval_fp_rounding',
+            'dealer_name' => 'CV CAHAYA CELL',
+            'kode_bt' => 'BT20002',
+            'program_name' => 'PROGRAM PEAKSEASON SEPTEMBER 2026',
+            'region' => 'BIG BANDUNG',
+            'incentive' => 505039,
+            'dpp' => 454990,
+            'dpp_lain' => 417074,
+            'ppn' => 50049,
+            'nilai_pph' => 9100,
+            'net_pay' => 495939,
+            'status_potong_purchase' => 'BELUM POTONG',
+            'status_potong_ar' => 'BELUM POTONG',
+        ]);
+
+        $this->partialMock(DocumentAnalysisService::class, function ($mock): void {
+            $mock->shouldReceive('inspectDocumentFiles')->andReturn([
+                'is_clean' => true,
+                'has_swapped' => false,
+                'has_merged' => false,
+                'has_invalid' => false,
+                'swap_details' => [],
+                'cek_dokumen' => 'LENGKAP',
+                'status_potong_purchase' => 'BISA DI POTONG',
+                'keterangan' => '',
+                'dealer_name' => 'CV CAHAYA CELL',
+                'dealer_mismatch' => false,
+                'cn_program_name' => 'PROGRAM PEAKSEASON SEPTEMBER 2026',
+                'cn_program_mismatch' => false,
+                'doc_validation' => [
+                    'cn' => ['status' => 'valid', 'message' => 'OK'],
+                    'agreement' => ['status' => 'valid', 'message' => 'OK'],
+                    'faktur' => ['status' => 'valid', 'message' => 'OK'],
+                ],
+                'financial' => [
+                    'dpp' => 454990.0,
+                    'dpp_lain' => 417074.0,
+                    'ppn' => 50049.0,
+                    'net_pay' => 495939.0,
+                    'faktur_dpp' => 454990.09,
+                    'faktur_dpp_lain' => 417074.50,
+                    'faktur_ppn' => 50050.00,
+                ],
+            ]);
+        });
+
+        $preRes = $this->postJson('/api/program-submissions/pre-validate', [
+            'program_name' => 'PROGRAM PEAKSEASON SEPTEMBER 2026',
+            'region' => 'BIG BANDUNG',
+            'id_real' => 'BT20002',
+            'dealer_name' => 'CV CAHAYA CELL',
+            'sales_name' => 'SALES TEST',
+            'is_pkp' => '1',
+            'credit_note_file' => UploadedFile::fake()->create('cn.pdf', 50, 'application/pdf'),
+            'agreement_file' => UploadedFile::fake()->create('agreement.pdf', 50, 'application/pdf'),
+            'tax_invoice_file' => UploadedFile::fake()->create('faktur.pdf', 50, 'application/pdf'),
+        ]);
+
+        $preRes->assertOk();
+        $preRes->assertJsonPath('data.faktur_mismatch', false);
+        $preRes->assertJsonPath('data.is_clean', true);
+        $preRes->assertJsonPath('data.doc_validation.faktur.status', 'valid');
+    }
 }

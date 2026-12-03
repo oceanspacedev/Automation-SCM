@@ -137,6 +137,21 @@ class DataProgramController extends Controller
 
         $perPage = min(100, max(10, (int) $request->input('per_page', 50)));
         $items = $query->paginate($perPage);
+        $invoiceNumbers = $items->getCollection()->pluck('no_faktur_pajak')
+            ->filter(fn (?string $number): bool => filled($number) && $number !== '-')->unique();
+        $invoices = ProgramSubmission::whereIn('no_faktur', $invoiceNumbers)
+            ->whereNotNull('tgl_faktur')
+            ->where('tgl_faktur', '!=', '')
+            ->orderBy('id')
+            ->get(['area', 'brand', 'no_faktur', 'tgl_faktur', 'ppn'])
+            ->keyBy(fn (ProgramSubmission $invoice): string => "{$invoice->area}|{$invoice->brand}|{$invoice->no_faktur}");
+
+        foreach ($items as $item) {
+            $invoice = $invoices->get("{$item->area}|{$item->brand}|{$item->no_faktur_pajak}");
+            $item->tgl_fp = $invoice && $this->reconciliationService->isPkp($item, $invoice)
+                ? $invoice->tgl_faktur
+                : null;
+        }
 
         // Filter options for dropdowns (cached briefly or fetched distinctly)
         $regionOptions = DataProgram::whereNotNull('region')
@@ -538,6 +553,7 @@ class DataProgramController extends Controller
                 'dealer' => $matchedSubmission ? ($this->reconciliationService->normalizeDealerName($matchedSubmission->dealer_name) === $this->reconciliationService->normalizeDealerName($dp->dealer_name)) : false,
                 'program' => $matchedSubmission ? $this->reconciliationService->isProgramMatch($matchedSubmission->program_name, $dp->program_name, $dp->periode, $dp->program) : false,
                 'financial' => $result['is_financial_match'],
+                'faktur_financial' => $result['is_faktur_match'] ?? true,
             ];
 
             if ($result['success']) {
@@ -567,6 +583,8 @@ class DataProgramController extends Controller
                     'drive_transferred' => $result['drive_transferred'],
                     'selisih' => $result['selisih'],
                     'is_financial_match' => $result['is_financial_match'],
+                    'is_faktur_match' => $result['is_faktur_match'] ?? true,
+                    'faktur_comparison' => $result['faktur_comparison'] ?? null,
                     'criteria_match' => $criteriaMatch,
                     'sheet_push' => $sheetPushResult,
                 ],
