@@ -584,4 +584,29 @@ class ProgramApprovalHistoryTest extends TestCase
             'actor' => 'Tim Pajak (link WA)',
         ]);
     }
+
+    public function test_can_filter_approval_history_by_region(): void
+    {
+        $bandung = $this->dataProgram([
+            'row_hash' => 'row_region_1',
+            'dealer_name' => 'TOKO BANDUNG',
+            'kode_bt' => 'BT10001',
+            'region' => 'BIG BANDUNG',
+        ]);
+        $cirebon = $this->dataProgram([
+            'row_hash' => 'row_region_2',
+            'dealer_name' => 'TOKO CIREBON',
+            'kode_bt' => 'BT10002',
+            'region' => 'BIG CIREBON',
+        ]);
+
+        $this->postJson("/api/data-program/{$bandung->id}/send-wa-telemarketing", [], self::HEADERS)->assertOk();
+        $this->postJson("/api/data-program/{$cirebon->id}/send-wa-telemarketing", [], self::HEADERS)->assertOk();
+
+        $this->history(['region' => 'BIG BANDUNG'])
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.dealer_name', 'TOKO BANDUNG')
+            ->assertJsonPath('counts.all', 1)
+            ->assertJsonPath('regions', ['BIG BANDUNG', 'BIG CIREBON']);
+    }
 }

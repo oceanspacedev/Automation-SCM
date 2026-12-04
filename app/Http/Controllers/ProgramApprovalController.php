@@ -56,16 +56,29 @@ class ProgramApprovalController extends Controller
     {
         $request->validate([
             'stage' => ['nullable', Rule::in(['all', ...array_keys(ProgramApprovalFlow::STAGES)])],
+            'region' => ['nullable', 'string', 'max:100'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
         $search = trim((string) $request->input('search'));
-        $rowsInFlow = fn (): Builder => $this->flow->inFlow(DataProgram::query())
+        $region = trim((string) $request->input('region'));
+        $baseFlow = fn (): Builder => $this->flow->inFlow(DataProgram::query());
+        $rowsInFlow = fn (): Builder => $baseFlow()
+            ->when($region !== '', fn (Builder $query) => $query->where('region', $region))
             ->when($search !== '', fn (Builder $query) => $query->where(fn (Builder $q) => $q->where('dealer_name', 'like', "%{$search}%")
                 ->orWhere('kode_bt', 'like', "%{$search}%")
                 ->orWhere('program', 'like', "%{$search}%")
                 ->orWhere('program_name', 'like', "%{$search}%")
                 ->orWhere('telemarketing', 'like', "%{$search}%")));
+
+        $regions = $baseFlow()
+            ->whereNotNull('region')
+            ->where('region', '!=', '')
+            ->distinct()
+            ->orderBy('region')
+            ->pluck('region')
+            ->values()
+            ->all();
 
         $rows = $this->flow->whereStage($rowsInFlow(), (string) $request->input('stage', 'all'))
             ->with('approvalLogs')
@@ -84,6 +97,7 @@ class ProgramApprovalController extends Controller
                 'per_page' => $rows->perPage(),
                 'total' => $rows->total(),
             ],
+            'regions' => $regions,
             'stages' => ProgramApprovalFlow::STAGES,
             'counts' => ['all' => $rowsInFlow()->count()]
                 + collect(ProgramApprovalFlow::STAGES)->map(fn (string $label, string $stage) => $this->flow->whereStage($rowsInFlow(), $stage)->count())->all(),

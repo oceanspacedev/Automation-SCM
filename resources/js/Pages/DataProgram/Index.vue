@@ -104,7 +104,21 @@
     <!-- Filament Table Card -->
     <div class="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
       <!-- Toolbar (Search & Filter like Filament); daftar tetap diperbarui otomatis tanpa kontrol yang tampil -->
-      <div class="p-3 sm:px-4 sm:py-3.5 border-b border-gray-100 grid grid-cols-[1fr_auto] items-center sm:flex sm:flex-row sm:justify-end gap-3">
+      <div class="p-3 sm:px-4 sm:py-3.5 border-b border-gray-100 grid grid-cols-[1fr_auto] items-center sm:flex sm:flex-row sm:justify-end gap-2">
+        <!-- Region Filter (tampil langsung di luar agar mudah terlihat) -->
+        <div class="col-span-2 sm:col-span-1 relative sm:w-44">
+          <select
+            v-model="filters.region"
+            @change="fetchData(1)"
+            aria-label="Filter region"
+            class="h-9 w-full rounded-lg border border-gray-300 bg-white px-3 pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
+          >
+            <option value="">Semua Region</option>
+            <option v-for="reg in filterOptions.regions" :key="reg" :value="reg">{{ reg }}</option>
+          </select>
+          <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+        </div>
+
         <!-- Search Box & Filter Popover -->
         <div class="contents sm:flex items-center gap-2 sm:self-auto sm:w-auto">
           <!-- Search box with Magnifying glass -->
@@ -153,19 +167,6 @@
                 >
                   Reset
                 </button>
-              </div>
-
-              <!-- Region Filter -->
-              <div class="space-y-1">
-                <label class="text-[11px] font-medium text-gray-700">Region</label>
-                <select
-                  v-model="filters.region"
-                  @change="fetchData(1)"
-                  class="h-8 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-black cursor-pointer"
-                >
-                  <option value="">Semua Region</option>
-                  <option v-for="reg in filterOptions.regions" :key="reg" :value="reg">{{ reg }}</option>
-                </select>
               </div>
 
               <!-- Program & Dealer Filter (pilihan yang bisa dicari) -->
@@ -1433,7 +1434,6 @@ const isFilterOpen = ref(false);
 
 const activeFilterCount = computed(() => {
   let count = 0;
-  if (filters.region) count++;
   if (filters.program) count++;
   if (filters.dealer) count++;
   if (filters.status_purchase) count++;
