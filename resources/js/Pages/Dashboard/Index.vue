@@ -1,5 +1,5 @@
 <template>
-  <div class="dashboard-viz space-y-4 font-sans">
+  <div :class="['dashboard-viz space-y-4 font-sans', isMsi && 'dashboard-msi']">
     <!-- Header & filter area (berlaku untuk semua kartu dan grafik di bawahnya) -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Dashboard</h1>
@@ -51,7 +51,7 @@
         <div
           v-for="card in cards"
           :key="card.label"
-          class="rounded-xl border border-gray-200 bg-white shadow-xs p-4"
+          :class="[cardSurfaceClass, 'p-4']"
         >
           <div class="flex items-center gap-1.5 text-xs text-gray-500">
             <span v-if="card.color" class="w-2.5 h-2.5 rounded-sm shrink-0" :style="{ background: card.color }"></span>
@@ -65,7 +65,7 @@
       </div>
 
       <!-- Per region: bar = Data Program per status potong, kolom kanan = Form Program -->
-      <div class="rounded-xl border border-gray-200 bg-white shadow-xs">
+      <div :class="cardSurfaceClass">
         <div class="px-4 pt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <h2 class="text-sm font-semibold text-gray-950">Per region</h2>
           <div class="flex flex-wrap items-center gap-3">
@@ -136,6 +136,83 @@
             />
           </div>
 
+          <!-- Diagram vertikal (ke atas) khusus MSI -->
+          <div v-else-if="isMsi" key="msi-vertical-chart" class="px-4 pt-4 pb-4">
+            <div class="relative flex gap-3">
+              <!-- Skala sumbu Y -->
+              <div class="hidden sm:flex flex-col justify-between items-end h-64 pt-6 pb-0 text-[10px] text-gray-400 tabular-nums select-none shrink-0 pr-1">
+                <span v-for="tick in yAxisTicks" :key="tick">{{ formatNumber(tick) }}</span>
+              </div>
+
+              <!-- Area plot & scroll horizontal untuk banyak region -->
+              <div class="flex-1 min-w-0 overflow-x-auto pb-1">
+                <div class="relative min-w-full w-max">
+                  <!-- Garis bantu horizontal + bar tumbuh ke atas -->
+                  <div class="relative h-64 pt-6 border-b border-gray-200 dark:border-slate-700">
+                    <div aria-hidden="true" class="pointer-events-none absolute inset-x-0 top-6 bottom-0 flex flex-col justify-between">
+                      <div
+                        v-for="tick in yAxisTicks"
+                        :key="tick"
+                        class="w-full border-t border-dashed border-gray-100 dark:border-slate-800/80"
+                      ></div>
+                    </div>
+
+                    <div class="relative z-10 h-full flex items-end justify-between gap-3 px-2">
+                      <div
+                        v-for="(row, rowIndex) in rows"
+                        :key="row.key"
+                        class="col-item flex-1 min-w-[3.75rem] h-full flex flex-col items-center justify-end"
+                        :style="{ '--bar-delay': barDelay(rowIndex) }"
+                      >
+                        <div class="flex-1 w-full min-h-0 flex flex-col items-center justify-end">
+                          <div
+                            class="relative w-7 sm:w-9 col-stack flex flex-col-reverse gap-[1.5px] col-chart"
+                            :style="{ height: `${barHeight(row.data_program, maxDataProgram)}%` }"
+                          >
+                            <span class="col-value absolute -top-5 left-1/2 -translate-x-1/2 text-[11px] font-semibold text-gray-700 dark:text-slate-200 tabular-nums whitespace-nowrap">
+                              {{ row.data_program }}
+                            </span>
+                            <span
+                              v-for="segment in segmentsOf(row)"
+                              :key="segment.key"
+                              tabindex="0"
+                              class="col-mark w-full outline-none focus-visible:ring-2 focus-visible:ring-gray-900/30 cursor-default"
+                              :style="{ flex: `${segment.value} 1 0`, background: segment.color }"
+                              @mouseenter="showTip($event, regionTitle(row), [segment])"
+                              @mousemove="moveTip($event)"
+                              @mouseleave="hideTip"
+                              @focus="showTip($event, regionTitle(row), [segment])"
+                              @blur="hideTip"
+                            ></span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Label region + jumlah Form Program di sumbu X -->
+                  <div class="flex items-start justify-between gap-3 px-2 pt-2">
+                    <div
+                      v-for="row in rows"
+                      :key="`${row.key}-label`"
+                      class="flex-1 min-w-[3.75rem] text-center"
+                    >
+                      <p
+                        class="text-[11px] font-medium leading-tight text-gray-700 dark:text-slate-300 line-clamp-2 break-words"
+                        :title="regionTitle(row)"
+                      >
+                        {{ row.region }}
+                      </p>
+                      <p class="mt-0.5 text-[10px] tabular-nums" :class="row.form_program > 0 ? 'text-gray-500 dark:text-slate-400 font-medium' : 'text-gray-300 dark:text-slate-600'">
+                        Form: {{ row.form_program }}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div v-else key="chart" class="px-4 pt-3 pb-4">
             <!-- Judul kolom -->
             <div class="flex items-center gap-3 pb-2 text-xs text-gray-400">
@@ -176,7 +253,7 @@
       </div>
       <!-- Draft & Invoice -->
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div v-for="item in invoiceItems" :key="item.label" class="rounded-xl border border-gray-200 bg-white shadow-xs p-4">
+        <div v-for="item in invoiceItems" :key="item.label" :class="[cardSurfaceClass, 'p-4']">
           <p class="text-xs text-gray-500">{{ item.label }}</p>
           <p v-if="item.parts" class="mt-1 flex flex-wrap gap-x-3 text-sm">
             <span v-for="part in item.parts" :key="part.label">
@@ -213,7 +290,13 @@ import axios from 'axios';
 import { RefreshCw as RefreshCwIcon } from 'lucide-vue-next';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
 import { AREAS, HAS_MULTI_AREA } from '@/composables/useArea';
+import { companySlug } from '@/composables/useCompany';
 import PieChart3D from '@/components/PieChart3D.vue';
+
+const isMsi = companySlug === 'msi';
+const cardSurfaceClass = isMsi
+  ? 'rounded-none border border-gray-200 bg-white shadow-2xs'
+  : 'rounded-xl border border-gray-200 bg-white shadow-xs';
 
 const AREA_OPTIONS = [
   { value: '', label: 'Semua area' },
@@ -280,6 +363,12 @@ const rows = computed(() => (metrics.value.program?.regions || [])
 const maxDataProgram = computed(() => Math.max(1, ...rows.value.map((row) => row.data_program)));
 
 const barWidth = (value, max) => (value > 0 ? Math.max(2, (value / max) * 100) : 0);
+const barHeight = (value, max) => (value > 0 ? Math.max(3, (value / max) * 100) : 0);
+const yAxisTicks = computed(() => {
+  const max = maxDataProgram.value;
+
+  return [max, Math.round(max * 0.75), Math.round(max * 0.5), Math.round(max * 0.25), 0];
+});
 // Bar muncul berurutan dari atas; jeda dibatasi supaya baris bawah tidak menunggu lama
 const barDelay = (rowIndex) => `${Math.min(rowIndex, 10) * 40}ms`;
 const segmentsOf = (row) => STATUSES.filter((status) => row[status.key] > 0).map((status) => ({ ...status, value: row[status.key] }));
@@ -426,6 +515,21 @@ onMounted(() => {
   --stage-belum: #184f95;
 }
 
+/* Palet warna khusus MSI: gradasi Amber/Oranye khas MSI + Teal untuk Done transfer (harmonis seperti CV TOP namun berbeda hue) */
+.dashboard-viz.dashboard-msi {
+  --stage-sudah: #b45309;
+  --stage-transfer: #0d9488;
+  --stage-bisa: #ea580c;
+  --stage-belum: #fdba74;
+}
+
+.dashboard-viz.dashboard-msi:is(.dark *) {
+  --stage-sudah: #fed7aa;
+  --stage-transfer: #2dd4bf;
+  --stage-bisa: #fb923c;
+  --stage-belum: #9a3412;
+}
+
 /* Bar tumbuh dari kiri saat muncul (angkanya ikut di ujung bar), lalu bergeser halus saat datanya berubah */
 .bar {
   animation: bar-grow 800ms var(--ease-smooth) var(--bar-delay, 0ms) backwards;
@@ -438,6 +542,35 @@ onMounted(() => {
 
 .bar-value {
   animation: bar-value-in 500ms ease var(--bar-delay, 0ms) backwards;
+}
+
+/* Diagram kolom vertikal (MSI) tumbuh ke atas dari sumbu X */
+.col-stack {
+  transform-origin: bottom center;
+  animation: col-grow 750ms var(--ease-smooth) var(--bar-delay, 0ms) backwards;
+}
+
+.col-mark {
+  transition: flex-grow 600ms var(--ease-smooth), opacity 200ms ease;
+}
+
+.col-value {
+  animation: bar-value-in 500ms ease var(--bar-delay, 0ms) backwards;
+}
+
+.dashboard-viz:has(.col-mark:hover, .col-mark:focus-visible) .col-mark:not(:hover, :focus-visible) {
+  opacity: 0.35;
+}
+
+@keyframes col-grow {
+  from {
+    transform: scaleY(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
 }
 
 /* Arahkan kursor ke satu bagian bar: bagian lain meredup */
@@ -503,6 +636,9 @@ onMounted(() => {
   .bar,
   .bar-mark,
   .bar-value,
+  .col-stack,
+  .col-mark,
+  .col-value,
   .bar-row-move,
   .bar-row-enter-active,
   .bar-row-leave-active,
