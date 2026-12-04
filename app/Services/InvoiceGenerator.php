@@ -68,6 +68,9 @@ class InvoiceGenerator
             }
 
             // Customer lookup for Bill To information
+            if (! app(CompanyContext::class)->isLegacy() && ! CustomerLookupService::getBillTo($billTo)) {
+                throw new Exception('Pilih Bill To dari Master Badan Usaha perusahaan ini terlebih dahulu.');
+            }
             if (! empty($billTo) && ($selectedBillTo = CustomerLookupService::getBillTo($billTo))) {
                 $customerName = $selectedBillTo['name'];
                 $customerAddress = ! empty($selectedBillTo['address']) && $selectedBillTo['address'] !== '-'
@@ -75,6 +78,9 @@ class InvoiceGenerator
                     : null;
                 $customerNpwp = ! empty($selectedBillTo['npwp']) && $selectedBillTo['npwp'] !== '-'
                     ? $selectedBillTo['npwp']
+                    : null;
+                $customerPhone = ! empty($selectedBillTo['phone']) && $selectedBillTo['phone'] !== '-'
+                    ? $selectedBillTo['phone']
                     : null;
             } else {
                 $customerInfo = CustomerLookupService::lookup($lockedDraft->customer_name);
@@ -84,6 +90,9 @@ class InvoiceGenerator
                     : null;
                 $customerNpwp = ! empty($customerInfo['npwp']) && $customerInfo['npwp'] !== '-'
                     ? $customerInfo['npwp']
+                    : null;
+                $customerPhone = ! empty($customerInfo['phone']) && $customerInfo['phone'] !== '-'
+                    ? $customerInfo['phone']
                     : null;
             }
 
@@ -109,6 +118,7 @@ class InvoiceGenerator
                 'customer_name' => $customerName,
                 'customer_address' => $customerAddress,
                 'customer_npwp' => $customerNpwp,
+                'customer_phone' => $customerPhone,
                 'npwp' => $lockedDraft->npwp,
                 'npwp_name' => $lockedDraft->npwp_name,
                 'npwp_type' => $lockedDraft->npwp_type,
@@ -150,7 +160,7 @@ class InvoiceGenerator
      */
     public function renderAndSavePdf(Invoice $invoice): string
     {
-        $filename = "invoices/{$invoice->invoice_number}.pdf";
+        $filename = "invoices/{$invoice->company_id}/{$invoice->id}.pdf";
         Storage::disk('public')->put($filename, $this->renderPdf($invoice));
 
         return $filename;
@@ -224,10 +234,6 @@ class InvoiceGenerator
      */
     private function viewName(Invoice $invoice): string
     {
-        return match ($invoice->invoice_type) {
-            'DSA' => 'invoices.dsa',
-            'REGULAR', 'REGULER' => 'invoices.regular',
-            default => 'invoices.nps-fl',
-        };
+        return $invoice->templateView();
     }
 }

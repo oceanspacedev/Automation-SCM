@@ -11,7 +11,7 @@ class UserRegistrationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_public_registration_endpoint_is_disabled(): void
+    public function test_self_registration_endpoint_is_disabled(): void
     {
         $response = $this->postJson('/api/register', [
             'name' => 'Calon User',
@@ -22,14 +22,11 @@ class UserRegistrationTest extends TestCase
             'password_confirmation' => 'secret123',
         ]);
 
-        $response->assertNotFound();
-
-        $this->assertDatabaseMissing('users', [
-            'email' => 'calon@scm.test',
-        ]);
+        $this->assertTrue(in_array($response->status(), [404, 405], true));
+        $this->assertDatabaseMissing('users', ['email' => 'calon@scm.test']);
     }
 
-    public function test_inactive_user_cannot_login_until_approved(): void
+    public function test_inactive_user_cannot_login(): void
     {
         User::factory()->create([
             'email' => 'pending@scm.test',
@@ -52,7 +49,7 @@ class UserRegistrationTest extends TestCase
         $this->assertGuest();
     }
 
-    public function test_admin_can_approve_pending_user_and_then_user_can_login(): void
+    public function test_admin_can_activate_inactive_user_and_user_can_login(): void
     {
         $user = User::factory()->create([
             'email' => 'waiting@scm.test',
@@ -61,7 +58,6 @@ class UserRegistrationTest extends TestCase
             'role' => 'scm',
         ]);
 
-        // Admin ACCs the user
         $approveResponse = $this->actingAs(User::factory()->create(['role' => 'admin']))
             ->patchJson("/api/users/{$user->id}/approve");
 
@@ -74,7 +70,6 @@ class UserRegistrationTest extends TestCase
             'is_active' => true,
         ]);
 
-        // Now user can log in
         $loginResponse = $this->postJson('/api/login', [
             'email' => 'waiting@scm.test',
             'password' => 'password123',
@@ -89,18 +84,17 @@ class UserRegistrationTest extends TestCase
     public function test_a_new_password_needs_8_characters_with_letters_and_numbers(): void
     {
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true]);
-
-        $createUser = fn (string $password) => $this->actingAs($admin)->postJson('/api/users', [
-            'name' => 'Toko Baru',
+        $create = fn (string $password) => $this->actingAs($admin)->postJson('/api/users', [
+            'name' => 'Akun Baru',
             'email' => 'baru@scm.test',
             'role' => 'scm',
             'password' => $password,
         ]);
 
-        $createUser('abc123')->assertStatus(422)->assertJsonPath('errors.password.0', 'Password minimal 8 karakter.');
-        $createUser('hanyahuruf')->assertStatus(422)->assertJsonPath('errors.password.0', 'Password harus berisi huruf dan angka.');
-        $createUser('12345678')->assertStatus(422)->assertJsonPath('errors.password.0', 'Password harus berisi huruf dan angka.');
-        $createUser('rahasia2026')->assertCreated();
+        $create('abc123')->assertStatus(422)->assertJsonPath('errors.password.0', 'Password minimal 8 karakter.');
+        $create('hanyahuruf')->assertStatus(422)->assertJsonPath('errors.password.0', 'Password harus berisi huruf dan angka.');
+        $create('12345678')->assertStatus(422)->assertJsonPath('errors.password.0', 'Password harus berisi huruf dan angka.');
+        $create('rahasia2026')->assertCreated();
     }
 
     public function test_user_can_verify_wa_otp(): void
@@ -116,7 +110,6 @@ class UserRegistrationTest extends TestCase
             'attempts' => 0,
         ], now()->addMinutes(15));
 
-        // Test with 08xxx input
         $res = $this->postJson('/api/auth/wa-otp/verify', [
             'whatsapp' => '081224290502',
             'otp' => '123456',

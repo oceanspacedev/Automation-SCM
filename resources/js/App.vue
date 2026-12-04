@@ -3,12 +3,12 @@
     <!-- Header (Hidden on Login Page & Standalone Public Pages) -->
     <header
       v-if="!isStandalonePage"
-      class="border-b border-gray-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md sticky top-0 z-30 transition-colors"
+      class="border-b border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 z-40 transition-colors"
     >
-      <div class="w-full mx-auto px-4 sm:px-6">
-        <div class="flex justify-between items-center h-16">
+      <div class="mx-auto w-full px-4 sm:px-6">
+        <div class="flex h-14 items-center gap-3 xl:h-16">
           <!-- Layar kecil: tombol menu + nama halaman yang sedang dibuka -->
-          <div class="flex lg:hidden items-center gap-2 min-w-0">
+          <div class="flex xl:hidden items-center gap-2 min-w-0">
             <button
               type="button"
               @click="isMobileNavOpen = true"
@@ -20,7 +20,7 @@
             <span class="text-sm font-semibold text-gray-900 dark:text-slate-100 truncate">{{ currentPageLabel }}</span>
           </div>
 
-          <div class="hidden lg:flex items-center">
+          <div class="hidden min-w-0 flex-1 items-center justify-start xl:flex">
             <!-- Menu utama (layar lebar) -->
             <NavigationMenu>
               <NavigationMenuList class="flex items-center gap-1">
@@ -29,9 +29,8 @@
                   <router-link
                     to="/dashboard"
                     :class="[
-                      navigationMenuTriggerStyle(),
-                      isActive('/dashboard') && 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold',
-                      'dark:text-slate-200 dark:hover:bg-slate-800'
+                      headerMenuStyle,
+                      isActive('/dashboard') && 'header-menu-active',
                     ]"
                   >
                     Dashboard
@@ -45,36 +44,60 @@
                       <button
                         type="button"
                         :class="[
-                          navigationMenuTriggerStyle(),
-                          isActive(menu.path) && 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold',
-                          'gap-1.5 dark:text-slate-200 dark:hover:bg-slate-800'
+                          headerMenuStyle,
+                          isActive(menu.path) && 'header-menu-active',
+                          'gap-1.5'
                         ]"
                       >
                         <span>{{ menu.label }}</span>
-                        <span v-if="isActive(menu.path) && route.params.area" class="text-[10px] font-semibold text-gray-500 dark:text-slate-400 uppercase">{{ activeBrandName }} · {{ activeAreaShort }}</span>
+                        <span v-if="isActive(menu.path) && route.params.brand" class="text-[10px] font-semibold text-gray-500 dark:text-slate-400 uppercase">{{ activeAreaShort ? `${activeBrandName} · ${activeAreaShort}` : activeBrandName }}</span>
                         <ChevronDownIcon
                           class="w-3.5 h-3.5 text-gray-500 dark:text-slate-400 transition-transform duration-200"
                           :class="openAreaMenu === menu.path && 'rotate-180'"
                         />
                       </button>
                     </PopoverTrigger>
-                    <PopoverContent align="start" class="w-52 max-h-[70vh] overflow-y-auto p-1.5 rounded-xl border border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl text-xs">
-                      <!-- Brand dari Master Brand; tiap brand punya Jawa Barat & Jawa Tengah -->
-                      <div v-for="(brand, index) in navBrands" :key="brand.slug" :class="index > 0 && 'mt-1 pt-1 border-t border-gray-100 dark:border-slate-800'">
-                        <p class="px-3 pt-1.5 pb-1 text-[11px] font-semibold text-gray-400 dark:text-slate-500">{{ brand.name }}</p>
+                    <PopoverContent
+                      align="start"
+                      :class="[
+                        HAS_MULTI_AREA ? 'w-52' : 'w-44',
+                        'max-h-[70vh] overflow-y-auto p-1.5 rounded-xl border border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl text-xs',
+                      ]"
+                    >
+                      <!-- MSI (1 area nasional): daftar ringkas cukup per Brand -->
+                      <div v-if="!HAS_MULTI_AREA" class="space-y-0.5">
                         <router-link
-                          v-for="area in AREAS"
-                          :key="area.value"
-                          :to="`${menu.path}/${brand.slug}/${area.value}`"
+                          v-for="brand in navBrands"
+                          :key="brand.slug"
+                          :to="`${menu.path}/${brand.slug}/${AREAS[0].value}`"
                           @click="openAreaMenu = null"
                           :class="[
-                            'block px-3 py-2 rounded-lg transition-colors text-xs font-medium',
-                            isActive(`${menu.path}/${brand.slug}/${area.value}`) ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
+                            'block px-3 py-2 rounded-lg transition-colors text-xs font-medium truncate',
+                            isActive(`${menu.path}/${brand.slug}`) ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
                           ]"
                         >
-                          {{ area.label }}
+                          {{ brand.name }}
                         </router-link>
                       </div>
+
+                      <!-- CV TOP (2 area): Brand dari Master Brand, masing-masing Jawa Barat & Jawa Tengah -->
+                      <template v-else>
+                        <div v-for="(brand, index) in navBrands" :key="brand.slug" :class="index > 0 && 'mt-1.5 pt-1.5 border-t border-gray-100 dark:border-slate-800'">
+                          <p class="px-3 pt-1 pb-1 text-[11px] font-semibold text-gray-400 dark:text-slate-500">{{ brand.name }}</p>
+                          <router-link
+                            v-for="area in AREAS"
+                            :key="area.value"
+                            :to="`${menu.path}/${brand.slug}/${area.value}`"
+                            @click="openAreaMenu = null"
+                            :class="[
+                              'block px-3 py-1.5 rounded-lg transition-colors text-xs font-medium truncate',
+                              isActive(`${menu.path}/${brand.slug}/${area.value}`) ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
+                            ]"
+                          >
+                            {{ area.label }}
+                          </router-link>
+                        </div>
+                      </template>
                     </PopoverContent>
                   </Popover>
                 </NavigationMenuItem>
@@ -86,9 +109,9 @@
                       <button
                         type="button"
                         :class="[
-                          navigationMenuTriggerStyle(),
-                          (isActive('/riwayat-program') || isActive('/riwayat-approval') || isActive('/email-logs')) && 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold',
-                          'gap-1.5 dark:text-slate-200 dark:hover:bg-slate-800'
+                          headerMenuStyle,
+                          (isActive('/riwayat-program') || isActive('/riwayat-approval') || isActive('/email-logs')) && 'header-menu-active',
+                          'gap-1.5'
                         ]"
                       >
                         <span>Riwayat</span>
@@ -141,15 +164,15 @@
                 </NavigationMenuItem>
 
                 <!-- 6. Dropdown Master Data -->
-                <NavigationMenuItem v-if="canAccess('master')">
+                <NavigationMenuItem v-if="masterColumns.length > 0">
                   <Popover v-model:open="isMasterOpen">
                     <PopoverTrigger as-child>
                       <button
                         type="button"
                         :class="[
-                          navigationMenuTriggerStyle(),
-                          masterColumns.some((column) => column.some((link) => isActive(link.to))) && 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold',
-                          'gap-1.5 dark:text-slate-200 dark:hover:bg-slate-800'
+                          headerMenuStyle,
+                          masterColumns.some((column) => column.some((link) => isActive(link.to))) && 'header-menu-active',
+                          'gap-1.5'
                         ]"
                       >
                         <span>Master</span>
@@ -180,12 +203,55 @@
                     </PopoverContent>
                   </Popover>
                 </NavigationMenuItem>
+
+                <!-- 7. Dropdown Pengaturan & Sistem -->
+                <NavigationMenuItem v-if="pengaturanLinks.length > 0">
+                  <Popover v-model:open="isPengaturanOpen">
+                    <PopoverTrigger as-child>
+                      <button
+                        type="button"
+                        :class="[
+                          headerMenuStyle,
+                          pengaturanLinks.some((link) => isActive(link.to)) && 'header-menu-active',
+                          'gap-1.5'
+                        ]"
+                      >
+                        <span>Pengaturan</span>
+                        <ChevronDownIcon
+                          class="w-3.5 h-3.5 text-gray-500 dark:text-slate-400 transition-transform duration-200"
+                          :class="isPengaturanOpen && 'rotate-180'"
+                        />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" class="w-48 p-1.5 rounded-xl border border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl text-xs space-y-0.5">
+                      <template v-for="(link, index) in pengaturanLinks" :key="link.to">
+                        <div v-if="link.danger && index > 0" class="my-1 border-t border-gray-100 dark:border-slate-800"></div>
+                        <router-link
+                          :to="link.to"
+                          @click="isPengaturanOpen = false"
+                          :class="[
+                            'block px-3 py-2 rounded-lg transition-colors text-xs font-medium',
+                            link.danger
+                              ? isActive(link.to)
+                                ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 font-semibold'
+                                : 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30'
+                              : isActive(link.to)
+                                ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold'
+                                : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
+                          ]"
+                        >
+                          {{ link.label }}
+                        </router-link>
+                      </template>
+                    </PopoverContent>
+                  </Popover>
+                </NavigationMenuItem>
               </NavigationMenuList>
             </NavigationMenu>
           </div>
 
           <!-- Right: AI Running Indicator & User Profile -->
-          <div v-if="user" class="flex items-center gap-3">
+          <div v-if="user" class="ml-auto flex shrink-0 items-center gap-2">
             <!-- Persistent AI Background Running Indicator (Visible Across All Menus) -->
             <div v-if="aiStatus.isRunning || aiRecentlyCompleted" class="relative flex items-center">
               <Popover>
@@ -284,8 +350,8 @@
               </Popover>
             </div>
 
-            <!-- Profile Popover: inisial nama, isi akun, mode gelap & keluar -->
-            <Popover>
+            <!-- Menu akun -->
+            <Popover v-model:open="isProfileOpen">
               <PopoverTrigger as-child>
                 <button
                   type="button"
@@ -296,14 +362,15 @@
                   <span v-else>{{ userInitial }}</span>
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="end" class="w-56 p-1.5 rounded-xl border border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl text-sm">
-                <div class="px-3 py-2 mb-1 border-b border-gray-100 dark:border-slate-800">
+              <PopoverContent align="end" :side-offset="8" class="w-80 max-w-[calc(100vw-1.5rem)] p-2 rounded-xl border border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl text-sm">
+                <div class="px-3 pt-2 pb-3 mb-1 border-b border-gray-100 dark:border-slate-800">
                   <p class="font-medium text-gray-900 dark:text-slate-100 truncate">{{ user.name || 'Admin SCM' }}</p>
                   <p class="text-xs text-gray-500 dark:text-slate-400 truncate mt-0.5">{{ user.email || '-' }}</p>
                 </div>
 
                 <router-link
                   to="/profile"
+                  @click="isProfileOpen = false"
                   :class="[
                     'block px-3 py-2 rounded-lg transition-colors',
                     isActive('/profile') ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-medium' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
@@ -312,7 +379,28 @@
                   Profil
                 </router-link>
 
+                <div v-if="canSwitchCompany" class="my-1 border-y border-gray-100 py-2 dark:border-slate-800 space-y-0.5">
+                  <p class="px-3 pb-1 text-xs font-medium text-gray-500 dark:text-slate-400">Perusahaan</p>
+                  <button
+                    v-for="option in companyOptions"
+                    :key="option.slug"
+                    type="button"
+                    :aria-pressed="option.slug === companySlug"
+                    @click="handleCompanySwitch(option.slug)"
+                    class="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left text-xs transition cursor-pointer"
+                    :class="option.slug === companySlug ? 'bg-gray-100 dark:bg-slate-800 text-gray-950 dark:text-white font-semibold' : 'text-gray-600 dark:text-slate-400 hover:bg-gray-50 dark:hover:bg-slate-800/70'"
+                  >
+                    <span class="w-8 h-5 shrink-0 flex items-center justify-center">
+                      <img :src="option.logo" alt="" class="company-mark max-h-4 max-w-full w-auto object-contain" />
+                    </span>
+                    <span class="min-w-0 flex-1 whitespace-normal break-words leading-5">{{ option.name }}</span>
+                    <CheckIcon v-if="option.slug === companySlug" class="w-3.5 h-3.5 shrink-0" />
+                  </button>
+                </div>
+
                 <button
+                  role="switch"
+                  :aria-checked="isDark"
                   @click="toggleDarkMode"
                   type="button"
                   class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors cursor-pointer select-none"
@@ -326,10 +414,10 @@
                 <button
                   @click="handleLogout"
                   type="button"
-                  class="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
+                  class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
-                  <LogOutIcon class="w-4 h-4 text-red-500 shrink-0" />
                   <span>Keluar dari Akun</span>
+                  <LogOutIcon class="w-4 h-4 text-gray-500 dark:text-slate-400 shrink-0" />
                 </button>
               </PopoverContent>
             </Popover>
@@ -345,7 +433,7 @@
           leave-active-class="transition-opacity duration-150"
           leave-to-class="opacity-0"
         >
-          <div v-if="isMobileNavOpen" class="lg:hidden fixed inset-0 z-50 bg-black/30" @click="isMobileNavOpen = false"></div>
+          <div v-if="isMobileNavOpen" class="xl:hidden fixed inset-0 z-50 bg-black/30" @click="isMobileNavOpen = false"></div>
         </Transition>
         <Transition
           enter-active-class="transition-transform duration-200 ease-out"
@@ -355,14 +443,19 @@
         >
           <aside
             v-if="isMobileNavOpen"
-            class="lg:hidden fixed inset-y-0 left-0 z-50 w-72 max-w-[80%] bg-white dark:bg-slate-900 shadow-xl flex flex-col"
+            class="xl:hidden fixed inset-y-0 left-0 z-50 w-72 max-w-[80%] bg-white dark:bg-slate-900 shadow-xl flex flex-col"
           >
-            <div class="h-16 px-4 border-b border-gray-200 dark:border-slate-800 flex items-center justify-between shrink-0">
-              <span class="text-sm font-semibold text-gray-900 dark:text-slate-100">Menu</span>
+            <div class="h-16 px-4 border-b border-gray-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="inline-flex items-center justify-center shrink-0">
+                  <img :src="companyLogo" :alt="companyName" class="company-mark h-5 w-auto max-w-[76px] object-contain" />
+                </span>
+                <span class="text-xs font-semibold text-gray-900 dark:text-slate-100 truncate">{{ companyName }}</span>
+              </div>
               <button
                 type="button"
                 @click="isMobileNavOpen = false"
-                class="w-9 h-9 -mr-1.5 rounded-lg flex items-center justify-center text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-800 cursor-pointer"
+                class="w-9 h-9 -mr-1.5 rounded-lg flex items-center justify-center text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 title="Tutup menu"
               >
                 <XIcon class="w-5 h-5" />
@@ -443,29 +536,58 @@
 
     <!-- Notifikasi & konfirmasi untuk semua halaman (pengganti alert/confirm browser) -->
     <NotificationHost />
+
+    <!-- Transisi halus saat berpindah perusahaan dari header -->
+    <Teleport to="body">
+      <Transition
+        enter-active-class="transition-opacity duration-200 ease-out"
+        enter-from-class="opacity-0"
+        leave-active-class="transition-opacity duration-150 ease-in"
+        leave-to-class="opacity-0"
+      >
+        <div
+          v-if="switchingTargetCompany"
+          class="fixed inset-0 z-[70] bg-white/92 dark:bg-[#0B1120]/92 backdrop-blur-xs flex items-center justify-center p-6"
+        >
+          <div class="flex flex-col items-center text-center gap-3.5">
+            <span class="inline-flex items-center justify-center">
+              <img :src="switchingTargetCompany.logo" :alt="switchingTargetCompany.name" class="company-mark h-12 w-auto max-w-[180px] object-contain" />
+            </span>
+            <div class="flex items-center gap-2 text-xs text-gray-500 dark:text-slate-400">
+              <span class="h-3 w-3 border-2 border-gray-300 border-t-gray-700 dark:border-slate-600 dark:border-t-slate-200 rounded-full animate-spin"></span>
+              <span>{{ switchingTargetCompany.name }}</span>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
 <script setup>
+import { useCompany } from './composables/useCompany';
+const headerMenuStyle = 'inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-3 text-sm font-medium text-slate-600 transition-colors hover:bg-gray-100 hover:text-gray-950 focus-visible:outline-gray-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer';
+
+const { companySlug, companyName, companyLogo, getCompanyMeta, switchCompany } = useCompany();
 import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
 import { useAuth } from '@/composables/useAuth';
 import { canAccess as canAccessFeature } from '@/lib/access';
 import { useTheme } from '@/composables/useTheme';
-import { AREAS, findArea } from '@/composables/useArea';
+import { AREAS, HAS_MULTI_AREA, findArea } from '@/composables/useArea';
 import { DEFAULT_BRAND, brandName, useBrands } from '@/composables/useBrands';
 import {
   NavigationMenu,
   NavigationMenuItem,
   NavigationMenuLink,
   NavigationMenuList,
-  navigationMenuTriggerStyle,
 } from '@/components/ui/navigation-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import NotificationHost from '@/components/NotificationHost.vue';
 import {
   Bot as BotIcon,
+  Check as CheckIcon,
   CheckCircle2 as CheckCircle2Icon,
   Loader2 as Loader2Icon,
   ExternalLink as ExternalLinkIcon,
@@ -482,6 +604,9 @@ const { isDark, toggleDarkMode, initTheme } = useTheme();
 
 const isRiwayatOpen = ref(false);
 const isMasterOpen = ref(false);
+const isPengaturanOpen = ref(false);
+const isProfileOpen = ref(false);
+const switchingTargetCompany = ref(null);
 
 // Menu yang datanya dipisah per area: dropdown Jawa Barat / Jawa Tengah
 const areaMenus = computed(() => [
@@ -502,6 +627,35 @@ const activeBrandName = computed(() => brandName(route.params.brand));
 // Huruf pertama nama akun untuk tombol menu profil
 const userInitial = computed(() => (user.value?.name || user.value?.email || 'A').trim().charAt(0).toUpperCase());
 
+const companyOptions = computed(() => {
+  const slugs = Array.isArray(user.value?.accessible_companies) && user.value.accessible_companies.length
+    ? user.value.accessible_companies
+    : [companySlug];
+  return slugs.map((slug) => getCompanyMeta(slug));
+});
+const canSwitchCompany = computed(() => companyOptions.value.length > 1);
+
+const handleCompanySwitch = (slug) => {
+  isProfileOpen.value = false;
+  if (!slug || slug === companySlug || switchingTargetCompany.value) return;
+  switchingTargetCompany.value = getCompanyMeta(slug);
+  setTimeout(() => {
+    switchCompany(slug);
+  }, 260);
+};
+
+const syncBrowserBranding = () => {
+  if (route.path === '/login') {
+    document.title = 'SCM · Masuk';
+    return;
+  }
+  document.title = `SCM · ${companyName.value}`;
+  const link = document.querySelector("link[rel~='icon']");
+  if (link && companyLogo.value) {
+    link.setAttribute('href', companyLogo.value);
+  }
+};
+
 const isLoginPage = computed(() => route.path === '/login');
 const isStandalonePage = computed(() => {
   return (
@@ -520,36 +674,44 @@ const isActive = (path) => {
 // Role & Permission Access Control (sama dengan yang dipakai router)
 const canAccess = (feature) => canAccessFeature(user.value, feature);
 
-// Menu Master dibagi dua kolom: program & wilayah, lalu toko, badan usaha & akun
+// Menu Master hanya berisi data referensi bisnis, seimbang 2 kolom
 const masterColumns = computed(() => [
   [
     canAccess('master_program') && { label: 'Brand', to: '/brands' },
     canAccess('master_program') && { label: 'Program', to: '/programs' },
     canAccess('master_program') && { label: 'Region', to: '/regions' },
     canAccess('master_program') && { label: 'AR', to: '/ar' },
-    canAccess('master_program') && { label: 'Tim Pajak, SCM & AP', to: '/tim-pajak-scm' },
   ],
   [
     canAccess('master_dealer') && { label: 'Dealer', to: '/dealers' },
     canAccess('master_customer') && { label: 'Badan Usaha', to: '/badan-usaha' },
-    canAccess('master_user') && { label: 'User', to: '/users' },
-    user.value?.role === 'admin' && { label: 'Role Permission', to: '/role-permissions' },
-    canAccess('master_user') && { label: 'Jadwal Otomatis', to: '/jadwal-otomatis' },
-    // Log aplikasi & reset data khusus Admin
-    user.value?.role === 'admin' && { label: 'Laravel Logs', to: '/laravel-logs' },
-    user.value?.role === 'admin' && { label: 'Reset Data', to: '/reset-data' },
+    canAccess('master_program') && { label: 'Tim Pajak, SCM & AP', to: '/tim-pajak-scm' },
   ],
 ].map((column) => column.filter(Boolean)).filter((column) => column.length > 0));
+
+// Menu Pengaturan khusus pengelolaan akun, hak akses, jadwal, dan pemeliharaan sistem
+const pengaturanLinks = computed(() => [
+  canAccess('master_user') && { label: 'User', to: '/users' },
+  user.value?.role === 'admin' && { label: 'Role Permission', to: '/role-permissions' },
+  canAccess('master_user') && { label: 'Jadwal Otomatis', to: '/jadwal-otomatis' },
+  user.value?.role === 'admin' && { label: 'Laravel Logs', to: '/laravel-logs' },
+  user.value?.role === 'admin' && { label: 'Reset Data', to: '/reset-data', danger: true },
+].filter(Boolean));
 
 // Menu layar kecil: semua menu navigasi atas, dikelompokkan seperti dropdown desktop
 const isMobileNavOpen = ref(false);
 const openMobileGroup = ref(null);
 
 const mobileNavGroups = computed(() => {
-  const areaLinks = (path) => navBrands.value.flatMap((brand) => AREAS.map((area) => ({
-    label: `${brand.name} · ${area.label}`,
-    to: `${path}/${brand.slug}/${area.value}`,
-  })));
+  const areaLinks = (path) => HAS_MULTI_AREA
+    ? navBrands.value.flatMap((brand) => AREAS.map((area) => ({
+        label: `${brand.name} · ${area.label}`,
+        to: `${path}/${brand.slug}/${area.value}`,
+      })))
+    : navBrands.value.map((brand) => ({
+        label: brand.name,
+        to: `${path}/${brand.slug}/${AREAS[0].value}`,
+      }));
 
   return [
     ...areaMenus.value.map((menu) => ({ title: menu.label, path: menu.path, links: areaLinks(menu.path) })),
@@ -561,7 +723,8 @@ const mobileNavGroups = computed(() => {
         canAccess('email_logs') && { label: 'Riwayat Email', to: '/email-logs' },
       ],
     },
-    canAccess('master') && { title: 'Master', links: masterColumns.value.flat() },
+    masterColumns.value.length > 0 && { title: 'Master', links: masterColumns.value.flat() },
+    pengaturanLinks.value.length > 0 && { title: 'Pengaturan', links: pengaturanLinks.value },
   ]
     .filter(Boolean)
     .map((group) => ({ ...group, links: group.links.filter(Boolean) }))
@@ -583,7 +746,8 @@ const currentPageLabel = computed(() => {
 watch(() => route.fullPath, () => {
   isMobileNavOpen.value = false;
   openMobileGroup.value = null;
-});
+  syncBrowserBranding();
+}, { immediate: true });
 
 // Halaman di belakang laci menu tidak ikut ter-scroll
 watch(isMobileNavOpen, (open) => {
@@ -662,3 +826,19 @@ onUnmounted(() => {
   if (completedTimer) clearTimeout(completedTimer);
 });
 </script>
+
+<style scoped>
+.company-mark:is(.dark *) {
+  filter: brightness(1.2) contrast(0.72) brightness(1.24);
+}
+
+.header-menu-active {
+  background-color: #f3f4f6;
+  color: #111827;
+}
+
+.header-menu-active:is(.dark *) {
+  background-color: #27272a;
+  color: #fafafa;
+}
+</style>

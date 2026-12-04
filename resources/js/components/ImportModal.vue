@@ -39,7 +39,9 @@
                 <p class="text-xs text-gray-500 mt-0.5">
                   {{ preview && !result
                     ? 'Cek dulu baris yang akan masuk ke draft sebelum diimport.'
-                    : 'Unggah berkas Excel DSA atau NPS FL untuk diproses ke draft invoice.' }}
+                    : (isMsi
+                      ? 'Unggah berkas Excel template MSI (INV TECNO / Sell Through) untuk diproses ke draft invoice.'
+                      : 'Unggah berkas Excel DSA atau NPS FL untuk diproses ke draft invoice.') }}
                 </p>
               </div>
             </div>
@@ -137,6 +139,27 @@
                   <Trash2Icon class="w-4 h-4" />
                 </button>
               </div>
+            </div>
+
+            <!-- Info & Download Template MSI (khusus PT MEDIA SELULAR INDONESIA) -->
+            <div
+              v-if="isMsi"
+              class="rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/80 px-4 py-3 flex items-center justify-between gap-3"
+            >
+              <div class="text-xs leading-relaxed">
+                <div class="font-semibold text-gray-900 dark:text-slate-100">Format Upload MSI (INV TECNO)</div>
+                <div class="text-[11px] text-gray-600 dark:text-slate-300 mt-0.5">
+                  Kolom: Shop Code, Shop Name, Sales, ASM, UFP, Region Code, DPP, Remark, Remark I, Remark II, No. CN, Tanggal Invoice, Alamat.
+                </div>
+              </div>
+              <button
+                type="button"
+                @click="downloadMsiTemplate"
+                class="shrink-0 h-8 px-3 rounded-lg bg-white border border-gray-200 hover:border-blue-400 text-xs font-medium text-gray-800 hover:text-blue-600 dark:bg-slate-900 dark:border-slate-600 dark:text-slate-100 dark:hover:border-blue-400 dark:hover:text-blue-300 inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              >
+                <DownloadIcon class="w-3.5 h-3.5" />
+                <span>Template (.xlsx)</span>
+              </button>
             </div>
 
             <!-- Tipe Invoice Selector -->
@@ -406,8 +429,11 @@ import {
   Trash2 as Trash2Icon,
   AlertCircle as AlertCircleIcon,
   Eye as EyeIcon,
+  Download as DownloadIcon,
 } from 'lucide-vue-next';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug } from '@/composables/useCompany';
+import { downloadExport } from '@/lib/download';
 import {
   Table,
   TableHeader,
@@ -425,6 +451,11 @@ const emit = defineEmits(['close', 'imported']);
 
 // Hanya Admin & SCM yang boleh mengimport draft
 const { canEdit, canCreate } = useAuth();
+const isMsi = computed(() => companySlug === 'msi');
+
+const downloadMsiTemplate = () => {
+  downloadExport('/api/drafts/import/template', { company: companySlug });
+};
 
 const fileInput = ref(null);
 const selectedFile = ref(null);

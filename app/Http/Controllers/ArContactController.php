@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Area;
 use App\Models\ArContact;
+use App\Services\CompanyContext;
 use App\Services\SpreadsheetExport;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -37,7 +38,7 @@ class ArContactController extends Controller
             'Master AR',
             ['AREA', 'NAMA AR', 'NO WHATSAPP', 'STATUS'],
             $this->filteredQuery($request)->orderBy('area')->get()->map(fn (ArContact $arContact) => [
-                Area::from($arContact->area)->label(),
+                Area::from($arContact->area)->companyLabel(),
                 $arContact->name,
                 $arContact->whatsapp,
                 $arContact->is_active ? 'Aktif' : 'Nonaktif',
@@ -55,7 +56,7 @@ class ArContactController extends Controller
         $query = ArContact::withoutGlobalScope('area');
 
         if ($search = trim((string) $request->input('search'))) {
-            $areas = collect(Area::cases())->filter(fn (Area $area) => str_contains(strtolower($area->label()), strtolower($search)))->map->value;
+            $areas = collect(Area::forCompany())->filter(fn (Area $area) => str_contains(strtolower($area->companyLabel()), strtolower($search)))->map->value;
 
             $query->where(fn ($q) => $q->where('name', 'like', "%{$search}%")
                 ->orWhere('whatsapp', 'like', "%{$search}%")
@@ -122,7 +123,7 @@ class ArContactController extends Controller
         ]);
 
         return $request->validate([
-            'area' => ['required', Rule::enum(Area::class), Rule::unique('ar_contacts', 'area')->ignore($ignoreId)],
+            'area' => ['required', Rule::in(array_column(Area::forCompany(), 'value')), Rule::unique('ar_contacts', 'area')->where('company_id', app(CompanyContext::class)->id())->ignore($ignoreId)],
             'name' => ['required', 'string', 'max:255'],
             'whatsapp' => ['required', 'string', 'max:30', 'regex:/^\+?[\d\s\-]{8,}$/'],
             'is_active' => ['boolean'],

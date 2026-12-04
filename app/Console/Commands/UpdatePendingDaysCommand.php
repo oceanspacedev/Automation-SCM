@@ -15,7 +15,7 @@ class UpdatePendingDaysCommand extends Command
     public function handle(): int
     {
         $dpUpdated = 0;
-        DataProgram::withoutGlobalScopes()
+        DataProgram::withoutGlobalScopes(['area', 'brand'])
             ->select(['id', 'tgl_share_cn', 'lama_pending', 'keterangan'])
             ->whereNotNull('tgl_share_cn')
             ->where('tgl_share_cn', '!=', '')
@@ -47,7 +47,7 @@ class UpdatePendingDaysCommand extends Command
             });
 
         $subUpdated = 0;
-        ProgramSubmission::withoutGlobalScopes()
+        ProgramSubmission::withoutGlobalScopes(['area', 'brand'])
             ->select(['id', 'tgl_share_cn', 'lama_pending', 'keterangan'])
             ->whereNotNull('tgl_share_cn')
             ->where('tgl_share_cn', '!=', '')

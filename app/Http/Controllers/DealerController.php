@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Jobs\ImportDealerFile;
 use App\Models\Dealer;
 use App\Services\AreaContext;
+use App\Services\CompanyContext;
 use App\Services\DealerEmailImportService;
 use App\Services\DealerImportService;
 use App\Services\SpreadsheetExport;
@@ -124,6 +125,32 @@ class DealerController extends Controller
     {
         $area = $areaContext->resolve();
 
+        if (! app(CompanyContext::class)->isLegacy()) {
+            $rows = $this->filteredQuery($request)->orderBy('dealer_name')->lazy()->map(fn (Dealer $dealer) => [
+                $dealer->kode_bt,
+                $dealer->alias,
+                $dealer->sales_person,
+                $dealer->asm,
+                $dealer->region,
+                $dealer->is_active ? 'DEALER AKTIF' : 'NONAKTIF',
+                $dealer->dealer_name,
+                $dealer->id_realme,
+                $dealer->gs_name,
+                $dealer->reffnote,
+                $dealer->telemarketing,
+                $dealer->npwp_type,
+                $dealer->email,
+                $dealer->agreement_url ? SpreadsheetExport::link($dealer->agreement_url, 'Link AGR') : null,
+            ]);
+
+            return $export->download(
+                'master_dealer_msi_'.now()->format('Ymd_His').'.xlsx',
+                'Master Dealer MSI',
+                ['KODE CUST', 'ALIAS NAME', 'SALES AREA', 'ASM', 'REGION', 'STATUS', 'DEALER NAME', 'IDE DCR', 'DEALER NAME DCR', 'R NOTE', 'TELEMARKETING', 'DEALER TYPE', 'EMAIL', 'AGREEMENT'],
+                $rows
+            );
+        }
+
         $rows = $this->filteredQuery($request)->orderBy('dealer_name')->lazy()->map(fn (Dealer $dealer) => [
             $dealer->kode_bt,
             $dealer->dealer_name,
@@ -170,6 +197,7 @@ class DealerController extends Controller
                     ->orWhere('gs_name', 'like', "%{$search}%")
                     ->orWhere('telemarketing', 'like', "%{$search}%")
                     ->orWhere('sales_person', 'like', "%{$search}%")
+                    ->when(! app(CompanyContext::class)->isLegacy(), fn ($sub) => $sub->orWhere('asm', 'like', "%{$search}%"))
                     ->orWhere('pic_name', 'like', "%{$search}%")
                     ->orWhere('whatsapp', 'like', "%{$search}%")
                     ->orWhere('email', 'like', "%{$search}%");
@@ -410,7 +438,7 @@ class DealerController extends Controller
         $request->merge(['kode_bt' => Dealer::normalizeKodeBt($request->input('kode_bt'))]);
 
         $validated = $request->validate([
-            'kode_bt' => ['required', 'string', 'max:100', Rule::unique('dealers', 'kode_bt')->ignore($dealer?->id)],
+            'kode_bt' => ['required', 'string', 'max:100', Rule::unique('dealers', 'kode_bt')->where('company_id', app(CompanyContext::class)->id())->ignore($dealer?->id)],
             'dealer_name' => ['required', 'string', 'max:255'],
             'alias' => ['nullable', 'string', 'max:255'],
             'id_realme' => ['nullable', 'string', 'max:100'],
@@ -424,6 +452,7 @@ class DealerController extends Controller
             'telemarketing' => ['nullable', 'string', 'max:255'],
             'telemarketing_phone' => ['nullable', 'string', 'max:50'],
             'sales_person' => ['nullable', 'string', 'max:255'],
+            'asm' => ['nullable', 'string', 'max:255'],
             'whatsapp' => ['nullable', 'string', 'max:50'],
             'email' => [
                 'nullable',

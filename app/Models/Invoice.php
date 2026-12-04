@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToArea;
 use App\Models\Concerns\BelongsToBrand;
+use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -17,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Invoice extends Model
 {
     use BelongsToArea, BelongsToBrand, HasFactory;
+    use BelongsToCompany;
 
     protected $guarded = ['id'];
 
@@ -33,9 +35,46 @@ class Invoice extends Model
         'whatsapp_sent_at' => 'datetime',
     ];
 
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
     public function draft(): BelongsTo
     {
-        return $this->belongsTo(Draft::class)->withoutGlobalScopes(['area', 'brand']);
+        return $this->belongsTo(Draft::class)->withoutGlobalScopes(['area', 'brand', 'company']);
+    }
+
+    /**
+     * Whether this invoice belongs to PT Media Selular Indonesia (MSI).
+     */
+    public function isMsi(): bool
+    {
+        if ($this->relationLoaded('company')) {
+            return $this->company?->slug === 'msi';
+        }
+
+        if (! $this->company_id) {
+            return false;
+        }
+
+        return Company::query()->whereKey($this->company_id)->value('slug') === 'msi';
+    }
+
+    /**
+     * The Blade PDF/preview template used to render this invoice.
+     */
+    public function templateView(): string
+    {
+        if ($this->isMsi()) {
+            return 'invoices.msi';
+        }
+
+        return match ($this->invoice_type) {
+            'DSA' => 'invoices.dsa',
+            'REGULAR', 'REGULER' => 'invoices.regular',
+            default => 'invoices.nps-fl',
+        };
     }
 
     public function emailLogs(): HasMany
@@ -53,8 +92,29 @@ class Invoice extends Model
      */
     public function dealer(): ?Dealer
     {
-        return Dealer::findByIdReal($this->draft?->kode_bt, $this->dealer_name)
-            ?? Dealer::findByIdReal($this->dealer_code ?: $this->draft?->dealer_code, $this->dealer_name);
+        $baseQuery = fn () => Dealer::withoutGlobalScopes(['area', 'company'])
+            ->when($this->company_id, fn ($q) => $q->where('company_id', $this->company_id));
+
+        foreach (array_filter([$this->draft?->kode_bt, $this->dealer_code ?: $this->draft?->dealer_code]) as $code) {
+            $normalized = Dealer::normalizeKodeBt($code);
+            $byKodeBt = $baseQuery()
+                ->whereIn('kode_bt', array_unique(array_filter([$normalized, strtoupper(trim((string) $code))])))
+                ->first();
+
+            if ($byKodeBt) {
+                return $byKodeBt;
+            }
+
+            $byIdReal = $baseQuery()->where('id_realme', strtoupper(trim((string) $code)))->get();
+            if ($byIdReal->isNotEmpty()) {
+                $targetName = strtoupper(trim((string) $this->dealer_name));
+
+                return $byIdReal->first(fn (Dealer $d) => strtoupper(trim((string) $d->dealer_name)) === $targetName)
+                    ?? $byIdReal->first();
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -151,12 +211,12 @@ class Invoice extends Model
     {
         return $query->where(function (Builder $outer) {
             $outer->whereExists(function ($sub) {
-                $sub->selectRaw(1)->from('program_submissions')
+                $sub->selectRaw(1)->from('program_submissions')->whereColumn('program_submissions.company_id', 'invoices.company_id')
                     ->whereColumn('program_submissions.id_real', 'invoices.dealer_code')
                     ->whereColumn('program_submissions.program_name', 'invoices.program_name')
                     ->where(fn ($q) => $q->whereNotNull('program_submissions.credit_note_url')->orWhereNotNull('program_submissions.agreement_url'));
             })->orWhereExists(function ($dp) {
-                $dp->selectRaw(1)->from('data_programs')
+                $dp->selectRaw(1)->from('data_programs')->whereColumn('data_programs.company_id', 'invoices.company_id')
                     ->where(function ($q) {
                         $q->whereColumn('data_programs.cn', 'invoices.invoice_number')
                             ->orWhere(function ($dq) {
@@ -180,12 +240,12 @@ class Invoice extends Model
     {
         return $query->whereNot(function (Builder $outer) {
             $outer->whereExists(function ($sub) {
-                $sub->selectRaw(1)->from('program_submissions')
+                $sub->selectRaw(1)->from('program_submissions')->whereColumn('program_submissions.company_id', 'invoices.company_id')
                     ->whereColumn('program_submissions.id_real', 'invoices.dealer_code')
                     ->whereColumn('program_submissions.program_name', 'invoices.program_name')
                     ->where(fn ($q) => $q->whereNotNull('program_submissions.credit_note_url')->orWhereNotNull('program_submissions.agreement_url'));
             })->orWhereExists(function ($dp) {
-                $dp->selectRaw(1)->from('data_programs')
+                $dp->selectRaw(1)->from('data_programs')->whereColumn('data_programs.company_id', 'invoices.company_id')
                     ->where(function ($q) {
                         $q->whereColumn('data_programs.cn', 'invoices.invoice_number')
                             ->orWhere(function ($dq) {
@@ -237,11 +297,7 @@ class Invoice extends Model
             return $this->draft->dsa;
         }
 
-        $dealer = Dealer::where('kode_bt', $this->draft?->kode_bt ?? $this->dealer_code)
-            ->orWhere('id_realme', $this->dealer_code)
-            ->first();
-
-        return $dealer?->sales_person;
+        return $this->dealer()?->sales_person;
     }
 
     public static function numberToWords(int|float $number): string

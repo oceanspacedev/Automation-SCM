@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Area;
+use App\Models\Concerns\BelongsToCompany;
+use App\Services\CompanyContext;
 use Database\Factories\BrandFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -15,6 +17,8 @@ use Illuminate\Support\Str;
  */
 class Brand extends Model
 {
+    use BelongsToCompany;
+
     /** @use HasFactory<BrandFactory> */
     use HasFactory;
 
@@ -49,8 +53,15 @@ class Brand extends Model
     public static function documentUploadUrl(?string $slug, Area $area): string
     {
         $slug ??= self::DEFAULT_SLUG;
+        $base = rtrim((string) config('services.program_form.url'), '/');
 
-        return rtrim((string) config('services.program_form.url'), '/')."/form/{$slug}/{$area->value}";
+        if (! app(CompanyContext::class)->isLegacy()) {
+            $companySlug = Company::findOrFail(app(CompanyContext::class)->id())->slug;
+
+            return "{$base}/form/{$slug}?company={$companySlug}";
+        }
+
+        return "{$base}/form/{$slug}/{$area->value}";
     }
 
     protected $casts = [
@@ -82,7 +93,7 @@ class Brand extends Model
      */
     public static function isDefaultScope(Area $area, string $brand): bool
     {
-        return $area === Area::default() && $brand === self::DEFAULT_SLUG;
+        return app(CompanyContext::class)->isLegacy() && $area === Area::default() && $brand === self::DEFAULT_SLUG;
     }
 
     /**
@@ -120,7 +131,7 @@ class Brand extends Model
     public function hasData(): bool
     {
         foreach (self::DATA_TABLES as $table) {
-            if (DB::table($table)->where('brand', $this->slug)->exists()) {
+            if (DB::table($table)->where('company_id', $this->company_id)->where('brand', $this->slug)->exists()) {
                 return true;
             }
         }

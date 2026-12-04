@@ -3,8 +3,10 @@
     <!-- Breadcrumbs (Filament style) -->
     <div class="flex items-center gap-1.5 text-xs text-gray-500 font-medium">
       <span>Data Program</span>
-      <ChevronRightIcon class="w-4 h-4 text-gray-400" />
-      <span>{{ area.label }}</span>
+      <template v-if="hasMultiArea">
+        <ChevronRightIcon class="w-4 h-4 text-gray-400" />
+        <span>{{ area.label }}</span>
+      </template>
       <ChevronRightIcon class="w-4 h-4 text-gray-400" />
       <span class="text-gray-800 font-medium">List</span>
     </div>
@@ -14,7 +16,7 @@
     <!-- Header Page (Filament style) -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
-        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Data Program {{ area.label }}</h1>
+        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Data Program{{ hasMultiArea ? ` ${area.label}` : '' }}</h1>
       </div>
 
       <!-- Menu Export / Import -->
@@ -321,7 +323,7 @@
       </div>
 
       <!-- Table: Styled identically to Test Program for clean spreadsheet look -->
-      <div ref="gridContainer" class="hidden md:block relative overflow-auto max-h-[calc(100vh-240px)]" @scroll="refreshBoxes">
+      <div ref="gridContainer" class="hidden md:block relative isolate overflow-auto max-h-[calc(100vh-330px)] min-h-[280px]" @scroll="refreshBoxes">
         <table class="w-full text-left text-xs text-gray-900 border-collapse">
           <thead>
             <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold whitespace-nowrap">
@@ -1226,7 +1228,7 @@ import ReconciliationHistoryModal from '@/components/ReconciliationHistoryModal.
 import DataProgramPoImportModal from '@/components/DataProgramPoImportModal.vue';
 
 // ===== AREA (Jabar/Jateng) =====
-const { area } = useArea();
+const { area, hasMultiArea } = useArea();
 const { canEdit, canDelete, canCreate } = useAuth();
 const deleteRecord = async (record) => {
   if (!canDelete.value || !confirm('Hapus data ini? Tindakan ini tidak dapat dibatalkan.')) return;

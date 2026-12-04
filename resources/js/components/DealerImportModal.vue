@@ -5,7 +5,11 @@
         <div>
           <h3 class="text-sm font-bold text-gray-950">{{ isAgreement ? 'Import Agreement' : 'Import Data Dealer' }}</h3>
           <p class="text-xs text-gray-500 mt-0.5">
-            {{ isAgreement ? 'File Draft Program (mis. sheet RAW JABAR) untuk agreement toko.' : 'File Master Customer CV TOP untuk data toko di semua area.' }}
+            {{ isAgreement
+              ? 'File Draft Program (mis. sheet RAW JABAR) untuk agreement toko.'
+              : isMsi
+                ? 'File Master Dealer PT MEDIA SELULAR INDONESIA (format MSI).'
+                : 'File Master Customer CV TOP untuk data toko di semua area.' }}
           </p>
         </div>
         <button type="button" @click="close" :disabled="uploading" class="text-gray-400 hover:text-gray-600 cursor-pointer disabled:opacity-50">
@@ -44,6 +48,7 @@
         </div>
 
         <p v-if="isAgreement" class="text-gray-500">Kolom: Kode BT dan AGREMENT. Isi tiap agreement dicek AI, jadi bisa butuh beberapa menit.</p>
+        <p v-else-if="isMsi" class="text-gray-500">Kolom wajib: KODE CUST. Kolom ALIAS NAME, DEALER NAME, DEALER NAME DCR, IDE DCR, REGION/AREA, R NOTE, SALES, ASM, TELEMARKETING, dan DEALER TYPE otomatis dipetakan.</p>
         <p v-else class="text-gray-500">Kolom wajib: ID Customer (kode BT), Nama Customer, dan Big Area atau Reffnote. Area tiap toko diambil dari Big Area / Reffnote.</p>
 
         <fieldset v-if="!isAgreement" class="space-y-2">
@@ -52,14 +57,22 @@
             <input type="radio" :value="false" v-model="replaceExisting" class="mt-0.5 cursor-pointer" />
             <span>
               <span class="block font-medium text-gray-900">Tambah & perbarui</span>
-              <span class="block text-gray-500 mt-0.5">Toko di file ditambahkan atau diperbarui berdasarkan kode BT. Dealer lain tetap ada.</span>
+              <span class="block text-gray-500 mt-0.5">
+                {{ isMsi
+                  ? 'Toko di file ditambahkan atau diperbarui berdasarkan Kode Cust. Dealer lain tetap ada.'
+                  : 'Toko di file ditambahkan atau diperbarui berdasarkan kode BT. Dealer lain tetap ada.' }}
+              </span>
             </span>
           </label>
           <label class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer" :class="replaceExisting ? 'border-rose-500' : 'border-gray-200'">
             <input type="radio" :value="true" v-model="replaceExisting" class="mt-0.5 cursor-pointer" />
             <span>
               <span class="block font-medium text-gray-900">Ganti semua</span>
-              <span class="block text-gray-500 mt-0.5">Semua dealer lama di Jawa Barat dan Jawa Tengah dihapus, lalu diganti isi file ini.</span>
+              <span class="block text-gray-500 mt-0.5">
+                {{ isMsi
+                  ? 'Semua dealer lama PT MEDIA SELULAR INDONESIA dihapus, lalu diganti isi file ini.'
+                  : 'Semua dealer lama di Jawa Barat dan Jawa Tengah dihapus, lalu diganti isi file ini.' }}
+              </span>
             </span>
           </label>
         </fieldset>
@@ -97,6 +110,7 @@ import { ref, computed } from 'vue';
 import axios from 'axios';
 import { confirmAction } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug } from '@/composables/useCompany';
 import {
   X as XIcon,
   UploadCloud as UploadCloudIcon,
@@ -110,6 +124,7 @@ const props = defineProps({
 });
 
 const isAgreement = computed(() => props.type === 'agreements');
+const isMsi = companySlug === 'msi';
 
 const { canEdit, canCreate } = useAuth();
 
@@ -144,7 +159,10 @@ const clearFile = () => {
 const upload = async () => {
   if ((!canEdit.value || !canCreate.value) || !selectedFile.value) return;
   const replace = replaceExisting.value && !isAgreement.value;
-  if (replace && !(await confirmAction({ title: 'Ganti semua dealer?', message: 'Semua dealer lama di Jawa Barat dan Jawa Tengah akan dihapus dan diganti isi file ini.', confirmText: 'Ya, Ganti Semua' }))) return;
+  const replaceMessage = isMsi
+    ? 'Semua dealer lama PT MEDIA SELULAR INDONESIA akan dihapus dan diganti isi file ini.'
+    : 'Semua dealer lama di Jawa Barat dan Jawa Tengah akan dihapus dan diganti isi file ini.';
+  if (replace && !(await confirmAction({ title: 'Ganti semua dealer?', message: replaceMessage, confirmText: 'Ya, Ganti Semua' }))) return;
 
   uploading.value = true;
   errorMessage.value = '';

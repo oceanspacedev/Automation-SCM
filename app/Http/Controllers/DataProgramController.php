@@ -6,8 +6,10 @@ use App\Models\DataProgram;
 use App\Models\ProgramApprovalLog;
 use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
+use App\Models\Region;
 use App\Models\TeamContact;
 use App\Services\AreaContext;
+use App\Services\CompanyContext;
 use App\Services\DataProgramPoImportService;
 use App\Services\DataProgramSyncService;
 use App\Services\ProgramApprovalFlow;
@@ -159,6 +161,16 @@ class DataProgramController extends Controller
             ->distinct()
             ->orderBy('region')
             ->pluck('region');
+
+        if (! app(CompanyContext::class)->isLegacy()) {
+            $regionOptions = Region::where('is_active', true)
+                ->orderBy('name')
+                ->pluck('name')
+                ->merge($regionOptions)
+                ->unique()
+                ->sort()
+                ->values();
+        }
 
         $programOptions = DataProgram::whereNotNull('program_name')
             ->where('program_name', '!=', '')
@@ -509,18 +521,6 @@ class DataProgramController extends Controller
             $dp = DataProgram::findOrFail($id);
             $force = $request->boolean('force', false);
             $pushToSheet = $request->boolean('push_to_sheet', true);
-
-            // Jika uji ulang paksa diminta (force = true), jalankan ulang analisis AI pada submission yang cocok bila ada
-            if ($force) {
-                $existingSub = $this->reconciliationService->findMatchingSubmission($dp);
-                if ($existingSub && (! empty($existingSub->credit_note_url) || ! empty($existingSub->tax_invoice_url))) {
-                    try {
-                        app(DocumentAnalysisService::class)->analyzeSubmission($existingSub);
-                    } catch (\Throwable $e) {
-                        Log::warning("Re-analyzing submission {$existingSub->id} during force reconcile failed: {$e->getMessage()}");
-                    }
-                }
-            }
 
             $result = $this->reconciliationService->reconcileSingle($dp, null, $force, null, 'manual_row');
 

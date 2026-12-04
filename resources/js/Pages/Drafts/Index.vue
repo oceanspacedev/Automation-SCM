@@ -751,14 +751,16 @@ const toggleSelectAll = (e) => {
   }
 };
 
-const regionOptions = [
-  'BIG BANDUNG',
-  'BIG KCPS',
-  'BIG TASIK',
-  'BIG CIREBON',
-  'JABODETABEK',
-  'JAWA BARAT',
-];
+const regionOptions = ref([]);
+
+const fetchRegionOptions = async () => {
+  try {
+    const res = await axios.get('/api/regions/options');
+    regionOptions.value = res.data?.data || [];
+  } catch (e) {
+    regionOptions.value = [];
+  }
+};
 
 const programOptions = ref([]);
 
@@ -1090,6 +1092,7 @@ const askDeleteDraft = (draft) => {
 
 onMounted(() => {
   fetchDrafts(1);
+  fetchRegionOptions();
   fetchProgramOptions();
 });
 </script>

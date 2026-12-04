@@ -14,7 +14,7 @@
       <div>
         <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Master Dealer</h1>
         <p class="text-xs text-gray-500 mt-0.5">
-          Daftar data toko/outlet fisik Realme dan ID Realme resmi.
+          {{ isMsi ? 'Daftar data toko/dealer PT MEDIA SELULAR INDONESIA.' : 'Daftar data toko/outlet fisik Realme dan ID Realme resmi.' }}
         </p>
       </div>
 
@@ -47,7 +47,7 @@
           type="button"
           @click="downloadExport('/api/dealers/export', { search: searchQuery, region: filterRegion, agreement: filterAgreement, email: filterEmail })"
           class="h-9 px-2 sm:px-3.5 inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-medium text-gray-700 shadow-2xs transition cursor-pointer whitespace-nowrap"
-          title="Export dealer area ini sesuai pencarian & filter (format sama dengan file import CV TOP)"
+          :title="isMsi ? 'Export dealer MSI sesuai pencarian & filter (format MSI)' : 'Export dealer area ini sesuai pencarian & filter (format sama dengan file import CV TOP)'"
         >
           <span class="sm:hidden">Export</span><span class="hidden sm:inline">Export Excel</span>
         </button>
@@ -132,7 +132,7 @@
           </p>
           <p v-if="importStatus.result.regions_created?.length" class="text-gray-700">Region baru di Master Region: {{ importStatus.result.regions_created.join(', ') }}</p>
           <p v-if="importStatus.result.skipped?.length" class="text-amber-700">
-            {{ importStatus.result.skipped.length }} baris dilewati (Big Area / Reffnote kosong atau tidak dikenal).
+            {{ importStatus.result.skipped.length }} baris dilewati {{ isMsi ? '(Kode Cust kosong)' : '(Big Area / Reffnote kosong atau tidak dikenal)' }}.
             <a href="/api/dealers/import/skipped" class="underline text-gray-800 hover:text-gray-950">Unduh daftar baris</a>,
             lengkapi, lalu import lagi dengan "Tambah & perbarui".
           </p>
@@ -221,7 +221,7 @@
               type="text"
               v-model="searchQuery"
               @input="handleSearchInput"
-              placeholder="Cari ID Realme, nama dealer, BT..."
+              :placeholder="isMsi ? 'Cari IDE DCR, nama dealer, Kode Cust, ASM...' : 'Cari ID Realme, nama dealer, BT...'"
               class="h-9 w-full rounded-lg border border-gray-300 bg-white pl-8 pr-7 text-xs text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-900 shadow-2xs"
             />
             <button
@@ -260,7 +260,8 @@
                 {{ d.is_active ? 'Aktif' : 'Nonaktif' }}
               </span>
             </div>
-            <p class="text-gray-500 break-words">ID Realme {{ d.id_realme || '-' }}<template v-if="d.gs_name"> · {{ d.gs_name }}</template></p>
+            <p class="text-gray-500 break-words">{{ isMsi ? 'IDE DCR' : 'ID Realme' }} {{ d.id_realme || '-' }}<template v-if="d.gs_name"> · {{ d.gs_name }}</template></p>
+            <p v-if="isMsi" class="text-gray-500 break-words">Sales Area {{ d.sales_person || '-' }} · ASM {{ d.asm || '-' }}</p>
             <p class="text-gray-500 break-words">Email <template v-if="d.email">{{ emailParts(d.email)[0] }}<wbr>{{ emailParts(d.email)[1] }}</template><template v-else>belum ada</template></p>
             <p class="text-gray-500">
               Agreement
@@ -298,14 +299,15 @@
           <thead>
             <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold whitespace-nowrap">
               <th scope="col" class="py-2.5 px-3 text-center w-12 border-r border-gray-200">No</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Kode BT</th>
+              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsi ? 'Kode Cust' : 'Kode BT' }}</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama Dealer</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">ID Realme / Nama GS</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Jenis NPWP</th>
+              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsi ? 'IDE DCR / Nama DCR' : 'ID Realme / Nama GS' }}</th>
+              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsi ? 'Tipe Dealer' : 'Jenis NPWP' }}</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Region</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Email</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Telemarketing</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Sales</th>
+              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsi ? 'Sales Area' : 'Sales' }}</th>
+              <th v-if="isMsi" scope="col" class="py-2.5 px-3 border-r border-gray-200">ASM</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Agreement</th>
               <th scope="col" class="py-2.5 px-3 text-center border-r border-gray-200">Status</th>
               <th v-if="canEdit || canDelete" scope="col" class="py-2.5 px-3 text-right">Aksi</th>
@@ -313,12 +315,12 @@
           </thead>
           <tbody class="divide-y divide-gray-200 bg-white">
             <tr v-if="isLoading">
-              <td :colspan="(canEdit || canDelete) ? 12 : 11" class="py-8 text-center text-gray-500">
+              <td :colspan="(isMsi ? 12 : 11) + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
                 Memuat data...
               </td>
             </tr>
             <tr v-else-if="dealers.length === 0">
-              <td :colspan="(canEdit || canDelete) ? 12 : 11" class="py-8 text-center text-gray-500">
+              <td :colspan="(isMsi ? 12 : 11) + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
                 Tidak ada data dealer yang ditemukan.
               </td>
             </tr>
@@ -375,6 +377,11 @@
               <!-- 7. Sales -->
               <td class="py-2.5 px-3 border-r border-gray-100 min-w-[110px] leading-snug">
                 {{ d.sales_person || '-' }}
+              </td>
+
+              <!-- ASM (khusus MSI) -->
+              <td v-if="isMsi" class="py-2.5 px-3 border-r border-gray-100 min-w-[110px] leading-snug">
+                {{ d.asm || '-' }}
               </td>
 
               <!-- Agreement toko (dipakai otomatis di Form Program Realme) -->
@@ -629,10 +636,19 @@
               />
             </div>
             <div>
-              <label class="block font-medium text-gray-900 mb-1">Sales</label>
+              <label class="block font-medium text-gray-900 mb-1">{{ isMsi ? 'Sales Area' : 'Sales' }}</label>
               <input
                 type="text"
                 v-model="formData.sales_person"
+                class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
+              />
+            </div>
+            <div v-if="isMsi">
+              <label class="block font-medium text-gray-900 mb-1">ASM</label>
+              <input
+                type="text"
+                v-model="formData.asm"
+                placeholder="Nama ASM"
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
               />
             </div>
@@ -747,6 +763,7 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug } from '@/composables/useCompany';
 import AreaTabs from '@/components/AreaTabs.vue';
 import DealerImportModal from '@/components/DealerImportModal.vue';
 import DealerEmailImportModal from '@/components/DealerEmailImportModal.vue';
@@ -763,15 +780,16 @@ import {
 } from 'lucide-vue-next';
 
 const { canEdit , canCreate, canDelete } = useAuth();
+const isMsi = companySlug === 'msi';
 
 const isImportModalOpen = ref(false);
 const isEmailImportOpen = ref(false);
 
-// Menu Import: data toko (CV TOP) dan agreement memakai import di background, email langsung dengan preview
+// Menu Import: data toko dan agreement memakai import di background, email langsung dengan preview
 const IMPORT_OPTIONS = [
-  { type: 'dealers', label: 'Data Dealer', hint: 'File Master Customer CV TOP' },
+  { type: 'dealers', label: 'Data Dealer', hint: isMsi ? 'File Master Dealer MSI' : 'File Master Customer CV TOP' },
   { type: 'agreements', label: 'Agreement', hint: 'File Draft Program (Kode BT + AGREMENT)' },
-  { type: 'email', label: 'Email', hint: 'Kode BT / ID GS / Nama + Email' },
+  { type: 'email', label: 'Email', hint: isMsi ? 'Kode Cust / IDE DCR / Nama + Email' : 'Kode BT / ID GS / Nama + Email' },
 ];
 const importType = ref('dealers');
 const showImportMenu = ref(false);
@@ -842,6 +860,7 @@ const formData = reactive({
   telemarketing: '',
   telemarketing_phone: '',
   sales_person: '',
+  asm: '',
   region: '',
   address: '',
   whatsapp: '',
@@ -925,6 +944,7 @@ function openCreateModal() {
     telemarketing: '',
     telemarketing_phone: '',
     sales_person: '',
+    asm: '',
     region: filterRegion.value !== 'all' ? filterRegion.value : '',
     address: '',
     whatsapp: '',
@@ -952,6 +972,7 @@ function openEditModal(d) {
     telemarketing: d.telemarketing || '',
     telemarketing_phone: d.telemarketing_phone || '',
     sales_person: d.sales_person || '',
+    asm: d.asm || '',
     region: d.region || '',
     address: d.address || '',
     whatsapp: d.whatsapp || '',

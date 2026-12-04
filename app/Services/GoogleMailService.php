@@ -123,7 +123,7 @@ class GoogleMailService
      */
     public function disconnect(): void
     {
-        GoogleToken::truncate();
+        GoogleToken::query()->delete();
     }
 
     /**
@@ -193,13 +193,7 @@ class GoogleMailService
         $accessToken = $this->getValidAccessToken();
 
         // 1. Generate PDF attachment in memory
-        $viewName = match ($invoice->invoice_type) {
-            'DSA' => 'invoices.dsa',
-            'REGULAR', 'REGULER' => 'invoices.regular',
-            default => 'invoices.nps-fl',
-        };
-
-        $pdfOutput = Pdf::loadView($viewName, ['invoice' => $invoice])
+        $pdfOutput = Pdf::loadView($invoice->templateView(), ['invoice' => $invoice])
             ->setPaper('a4', 'portrait')
             ->output();
 

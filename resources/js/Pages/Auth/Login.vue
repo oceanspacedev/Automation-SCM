@@ -12,26 +12,108 @@
       <Moon v-else class="w-4 h-4" />
     </button>
 
-    <div class="w-full max-w-sm space-y-4 transition duration-200 ease-out" :class="isLoginSuccess && 'opacity-0 -translate-y-1'">
-      <div class="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm p-6 sm:p-7">
-        <!-- Judul -->
-        <div class="mb-6 text-center">
-          <!-- Logo: huruf S (Supply) sebagai jalur barang: titik pemasok → titik gudang/hub → panah ke toko -->
-          <div class="w-12 h-12 mx-auto mb-5 rounded-[14px] bg-[#1769e0] flex items-center justify-center" role="img" aria-label="SCM">
-            <svg viewBox="0 0 48 48" class="w-10 h-10 text-white" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M35 11H19.5a7 7 0 0 0 0 14h9a7 7 0 0 1 0 14H14" stroke-width="4.5" />
-              <path d="M19 33.5 13.5 39l5.5 5.5" stroke-width="4.5" />
-              <circle cx="35" cy="11" r="4.5" fill="currentColor" stroke="none" />
-              <circle cx="24" cy="25" r="4.5" fill="currentColor" stroke="#1769e0" stroke-width="2.5" />
-            </svg>
-          </div>
-          <h1 class="text-lg font-semibold tracking-tight text-gray-950 dark:text-white">
-            {{ loginMode === 'email' ? 'Supply Chain Management' : (otpStep === 'phone' ? 'Masuk dengan WhatsApp' : 'Verifikasi kode OTP') }}
-          </h1>
-          <p class="mt-1 text-sm text-gray-500 dark:text-slate-400">
-            {{ loginMode === 'email' ? 'Masuk ke akun Anda.' : (otpStep === 'phone' ? 'Masukkan nomor WhatsApp yang terdaftar.' : `Kode OTP dikirim ke ${waPhone}.`) }}
-          </p>
+    <Transition name="auth-stage" mode="out-in">
+      <!-- =================== LANGKAH 3: COMPANY WELCOME & LOADING =================== -->
+      <div
+        v-if="showMsiWelcome"
+        key="company-welcome"
+        class="w-full max-w-md flex flex-col items-center justify-center text-center px-6 py-10 relative"
+      >
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute inset-0 -z-10 flex items-center justify-center"
+        >
+          <div
+            :class="[
+              'w-72 h-72 rounded-full blur-3xl msi-glow',
+              welcomingCompanySlug === 'msi'
+                ? 'bg-orange-500/15 dark:bg-orange-500/12'
+                : 'bg-[#1769e0]/15 dark:bg-[#1769e0]/15',
+            ]"
+          ></div>
         </div>
+
+        <div class="relative mb-7 flex items-center justify-center">
+          <div
+            :class="[
+              'absolute -inset-4 rounded-full border transition-all duration-700 ease-out',
+              welcomingCompanySlug === 'msi'
+                ? 'border-orange-400/30 dark:border-orange-400/25'
+                : 'border-[#1769e0]/30 dark:border-[#4a8df0]/30',
+              msiWelcomeStage === 'loading' ? 'scale-100 opacity-100 msi-ring-pulse' : 'scale-125 opacity-0',
+            ]"
+          ></div>
+          <img
+            :src="welcomingCompany.logo"
+            :alt="welcomingCompany.name"
+            class="company-mark h-16 sm:h-20 w-auto max-w-[180px] object-contain msi-logo-enter"
+          />
+        </div>
+
+        <Transition name="msi-copy" mode="out-in">
+          <div v-if="msiWelcomeStage === 'loading'" key="stage-loading" class="w-full flex flex-col items-center space-y-3.5">
+            <div class="w-48 h-1 rounded-full bg-gray-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                :class="[
+                  'h-full rounded-full bg-gradient-to-r msi-progress-fill',
+                  welcomingCompanySlug === 'msi'
+                    ? 'from-orange-500 via-amber-400 to-orange-500'
+                    : 'from-[#1769e0] via-sky-400 to-[#1769e0]',
+                ]"
+              ></div>
+            </div>
+            <p class="text-xs font-medium tracking-wide text-gray-500 dark:text-slate-400">
+              Menyiapkan workspace {{ welcomingCompany.shortName }}...
+            </p>
+          </div>
+
+          <div v-else key="stage-welcome" class="w-full flex flex-col items-center space-y-2.5">
+            <p
+              :class="[
+                'text-[11px] font-semibold uppercase tracking-[0.22em]',
+                welcomingCompanySlug === 'msi'
+                  ? 'text-orange-600 dark:text-orange-400'
+                  : 'text-[#1769e0] dark:text-[#4a8df0]',
+              ]"
+            >
+              {{ welcomingCompany.name }}
+            </p>
+            <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-gray-950 dark:text-white">
+              Selamat Datang{{ loggedInUser?.name ? `, ${loggedInUser.name.split(' ')[0]}` : '' }}
+            </h2>
+            <p class="text-xs text-gray-500 dark:text-slate-400 pt-0.5">
+              Mengalihkan ke dashboard...
+            </p>
+          </div>
+        </Transition>
+      </div>
+
+      <!-- =================== LANGKAH 1: FORM LOGIN =================== -->
+      <div
+        v-else-if="!showCompanyChooser"
+        key="login-form"
+        class="w-full max-w-sm space-y-4 transition duration-200 ease-out"
+        :class="isLoginSuccess && 'opacity-0 -translate-y-1'"
+      >
+        <div class="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm p-6 sm:p-7">
+          <!-- Judul -->
+          <div class="mb-6 text-center">
+            <!-- Logo: huruf S (Supply) sebagai jalur barang: titik pemasok → titik gudang/hub → panah ke toko -->
+            <div class="w-12 h-12 mx-auto mb-5 rounded-[14px] bg-[#1769e0] flex items-center justify-center" role="img" aria-label="SCM">
+              <svg viewBox="0 0 48 48" class="w-10 h-10 text-white" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M35 11H19.5a7 7 0 0 0 0 14h9a7 7 0 0 1 0 14H14" stroke-width="4.5" />
+                <path d="M19 33.5 13.5 39l5.5 5.5" stroke-width="4.5" />
+                <circle cx="35" cy="11" r="4.5" fill="currentColor" stroke="none" />
+                <circle cx="24" cy="25" r="4.5" fill="currentColor" stroke="#1769e0" stroke-width="2.5" />
+              </svg>
+            </div>
+            <h1 class="text-lg font-semibold tracking-tight text-gray-950 dark:text-white">
+              {{ loginMode === 'email' ? 'Supply Chain Management' : (otpStep === 'phone' ? 'Masuk dengan WhatsApp' : 'Verifikasi kode OTP') }}
+            </h1>
+            <p class="mt-1 text-sm text-gray-500 dark:text-slate-400">
+              {{ loginMode === 'email' ? 'Masuk ke akun Anda.' : (otpStep === 'phone' ? 'Masukkan nomor WhatsApp yang terdaftar.' : `Kode OTP dikirim ke ${waPhone}.`) }}
+            </p>
+          </div>
 
         <!-- Pesan -->
         <div
@@ -207,6 +289,84 @@
         </div>
       </div>
     </div>
+
+      <!-- =================== LANGKAH 2: PILIH PERUSAHAAN =================== -->
+      <div
+        v-else
+        key="company-chooser"
+        class="w-full max-w-xl transition-all duration-200 ease-out"
+        :class="isExitingChooser && 'opacity-0 -translate-y-1.5'"
+      >
+        <div class="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm p-6 sm:p-7">
+          <div class="mb-5 chooser-item" style="--item-delay: 0ms">
+            <h1 class="text-lg font-semibold tracking-tight text-gray-950 dark:text-white">
+              Pilih Perusahaan
+            </h1>
+            <p class="mt-1 text-sm text-gray-500 dark:text-slate-400">
+              {{ loggedInUser?.name ? `Masuk sebagai ${loggedInUser.name}.` : 'Pilih badan usaha yang ingin dikelola.' }}
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <button
+              v-for="(company, index) in availableCompanies"
+              :key="company.slug"
+              type="button"
+              :disabled="Boolean(enteringCompany)"
+              @click="selectCompany(company.slug)"
+              class="chooser-item group w-full flex flex-col items-center justify-between text-center rounded-xl border px-4 py-5 min-h-[172px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1769e0]/30"
+              :class="[
+                enteringCompany === company.slug
+                  ? 'border-[#1769e0] dark:border-[#4a8df0] bg-blue-50/40 dark:bg-slate-800/90'
+                  : enteringCompany
+                    ? 'border-gray-200 dark:border-slate-800 opacity-40 pointer-events-none'
+                    : 'border-gray-200 dark:border-slate-700/80 bg-white dark:bg-slate-800/40 hover:border-[#1769e0] dark:hover:border-[#4a8df0] hover:bg-gray-50/80 dark:hover:bg-slate-800/80 hover:-translate-y-0.5',
+              ]"
+              :style="{ '--item-delay': `${60 + index * 60}ms` }"
+            >
+              <span class="h-14 w-full shrink-0 flex items-center justify-center">
+                <img
+                  :src="company.logo"
+                  :alt="company.name"
+                  class="company-mark max-h-12 max-w-[120px] w-auto object-contain transition-transform duration-200 ease-out group-hover:scale-[1.06]"
+                />
+              </span>
+
+              <span class="mt-3.5 min-h-[2.25rem] flex items-center justify-center text-[13px] font-semibold leading-snug text-gray-950 dark:text-white">
+                {{ company.name }}
+              </span>
+
+              <span class="mt-2 inline-flex items-center gap-1 text-[11px] font-medium transition-colors"
+                :class="enteringCompany === company.slug
+                  ? 'text-[#1769e0] dark:text-[#4a8df0]'
+                  : 'text-gray-400 group-hover:text-[#1769e0] dark:text-slate-400 dark:group-hover:text-[#4a8df0]'"
+              >
+                <span
+                  v-if="enteringCompany === company.slug"
+                  class="h-3.5 w-3.5 border-2 border-current border-t-transparent rounded-full animate-spin"
+                ></span>
+                <template v-else>
+                  <span>Masuk</span>
+                  <ChevronRight class="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                </template>
+              </span>
+            </button>
+          </div>
+
+          <div class="mt-5 pt-4 border-t border-gray-100 dark:border-slate-800 flex items-center justify-between text-xs chooser-item" style="--item-delay: 180ms">
+            <span class="text-gray-400 dark:text-slate-500">Dapat diganti kapan saja di menu profil</span>
+            <button
+              type="button"
+              :disabled="Boolean(enteringCompany)"
+              @click="cancelCompanySelection"
+              class="font-medium text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white transition cursor-pointer disabled:opacity-40"
+            >
+              Ganti akun
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -214,15 +374,16 @@
 import { ref, reactive, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug, getCompanyMeta, switchCompany } from '@/composables/useCompany';
 import { HOME_PATH } from '@/lib/access';
 import { useTheme } from '@/composables/useTheme';
 import WhatsAppIcon from '@/components/WhatsAppIcon.vue';
-import { Eye, EyeOff, Moon, Sun } from 'lucide-vue-next';
+import { ChevronRight, Eye, EyeOff, Moon, Sun } from 'lucide-vue-next';
 import axios from 'axios';
 
 const route = useRoute();
 const router = useRouter();
-const { login, verifyWaOtp, checkAuth } = useAuth();
+const { login, verifyWaOtp, checkAuth, logout } = useAuth();
 const { isDark, toggleDarkMode, initTheme } = useTheme();
 
 // Login mode: 'email' (standard) or 'wa' (WhatsApp OTP)
@@ -241,6 +402,16 @@ const waOtp = ref('');
 
 const loading = ref(false);
 const isLoginSuccess = ref(false);
+const showCompanyChooser = ref(false);
+const loggedInUser = ref(null);
+const availableCompanies = ref([]);
+const enteringCompany = ref(null);
+const isExitingChooser = ref(false);
+const showMsiWelcome = ref(false);
+const welcomingCompanySlug = ref('top');
+const welcomingCompany = computed(() => getCompanyMeta(welcomingCompanySlug.value));
+const msiWelcomeStage = ref('loading');
+const pendingTarget = ref(HOME_PATH);
 const errorMessage = ref('');
 const successMessage = ref('');
 const showPassword = ref(false);
@@ -280,25 +451,77 @@ function onOtpInput(event) {
   }
 }
 
-// Berhasil masuk: tombol tetap "Memproses...", kartu memudar singkat lalu pindah ke halaman tujuan
-// (halaman yang tadi diminta sebelum diarahkan ke login, atau dashboard)
+// Berhasil masuk: bila akun punya akses lebih dari satu perusahaan (CV TOP & MSI),
+// tampilkan pemilih perusahaan beranimasi halus; bila hanya satu, langsung arahkan ke tujuan.
 async function triggerSuccessRedirect() {
   errorMessage.value = '';
   successMessage.value = '';
 
+  let loggedUser = null;
   try {
-    await checkAuth();
+    loggedUser = await checkAuth();
   } catch (e) {
     // proceed anyway
   }
 
-  isLoginSuccess.value = true;
+  const allowedCompanies = Array.isArray(loggedUser?.accessible_companies) && loggedUser.accessible_companies.length
+    ? loggedUser.accessible_companies
+    : ['top'];
+
   const redirect = route.query.redirect;
   const target = typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : HOME_PATH;
 
+  if (allowedCompanies.length > 1) {
+    loggedInUser.value = loggedUser;
+    pendingTarget.value = target;
+    availableCompanies.value = allowedCompanies.map((slug) => getCompanyMeta(slug));
+    loading.value = false;
+    showCompanyChooser.value = true;
+    return;
+  }
+
+  isLoginSuccess.value = true;
+
+  if (!allowedCompanies.includes(companySlug)) {
+    loggedInUser.value = loggedUser;
+    startCompanyWelcome(allowedCompanies[0], target);
+    return;
+  }
+
+  loggedInUser.value = loggedUser;
+  startCompanyWelcome(companySlug, target);
+}
+
+function startCompanyWelcome(slug, target) {
+  welcomingCompanySlug.value = slug;
+  pendingTarget.value = target || HOME_PATH;
+  msiWelcomeStage.value = 'loading';
+  showMsiWelcome.value = true;
+  loading.value = false;
+
   setTimeout(() => {
-    router.replace(target);
-  }, 200);
+    msiWelcomeStage.value = 'welcome';
+  }, 1350);
+
+  setTimeout(() => {
+    switchCompany(slug, pendingTarget.value);
+  }, 3200);
+}
+
+function selectCompany(slug) {
+  if (enteringCompany.value || showMsiWelcome.value) return;
+  enteringCompany.value = slug;
+  startCompanyWelcome(slug, pendingTarget.value);
+}
+
+async function cancelCompanySelection() {
+  if (enteringCompany.value) return;
+  await logout();
+  showCompanyChooser.value = false;
+  loggedInUser.value = null;
+  availableCompanies.value = [];
+  form.password = '';
+  waOtp.value = '';
 }
 
 // ===== 1. EMAIL & PASSWORD SUBMIT =====
@@ -408,3 +631,134 @@ function startResendCooldown(seconds = 60) {
   }, 1000);
 }
 </script>
+
+<style scoped>
+.auth-stage-enter-active {
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1), transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.auth-stage-leave-active {
+  transition: opacity 180ms cubic-bezier(0.4, 0, 1, 1), transform 180ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.auth-stage-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.auth-stage-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.chooser-item {
+  animation: chooser-fade-up 340ms cubic-bezier(0.22, 1, 0.36, 1) var(--item-delay, 0ms) backwards;
+}
+
+.company-mark:is(.dark *) {
+  filter: brightness(1.2) contrast(0.72) brightness(1.24);
+}
+
+@keyframes chooser-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-stage-enter-active,
+  .auth-stage-leave-active,
+  .chooser-item,
+  .msi-logo-enter,
+  .msi-progress-fill,
+  .msi-ring-pulse,
+  .msi-glow {
+    animation: none;
+    transition: none;
+  }
+}
+
+.msi-copy-enter-active,
+.msi-copy-leave-active {
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1), transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.msi-copy-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.msi-copy-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.msi-logo-enter {
+  animation: msi-logo-pop 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes msi-logo-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.86) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.msi-progress-fill {
+  width: 0%;
+  animation: msi-progress 1350ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes msi-progress {
+  0% {
+    width: 8%;
+  }
+  60% {
+    width: 72%;
+  }
+  100% {
+    width: 100%;
+  }
+}
+
+.msi-ring-pulse {
+  animation: msi-ring 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes msi-ring {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.9;
+  }
+}
+
+.msi-glow {
+  animation: msi-glow-breathe 2.6s ease-in-out infinite;
+}
+
+@keyframes msi-glow-breathe {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+}
+</style>

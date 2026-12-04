@@ -2,7 +2,7 @@
   <div class="space-y-4">
     <!-- Breadcrumbs -->
     <div class="flex items-center gap-1.5 text-xs text-gray-500 font-medium">
-      <span>Master Data</span>
+      <span>Pengaturan</span>
       <ChevronRightIcon class="w-3.5 h-3.5 text-gray-400" />
       <span class="text-gray-800">Reset Data</span>
     </div>
@@ -20,8 +20,8 @@
 
     <section v-else class="max-w-3xl rounded-xl border border-gray-200 bg-white shadow-xs">
       <div class="divide-y divide-gray-100">
-        <!-- Area -->
-        <div :class="rowClass">
+        <!-- Area (khusus CV TOP yang memisah Jawa Barat & Jawa Tengah) -->
+        <div v-if="AREAS.length > 1" :class="rowClass">
           <p :class="rowLabelClass">Area</p>
           <div class="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg border border-gray-200 bg-gray-50 text-xs w-fit">
             <button

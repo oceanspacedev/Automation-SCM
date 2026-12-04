@@ -136,6 +136,7 @@
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Kode</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama Badan Usaha</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">NPWP</th>
+              <th v-if="isMsi" scope="col" class="py-2.5 px-3 border-r border-gray-200">Telepon</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Alamat Bill-To</th>
               <th scope="col" class="py-2.5 px-3 text-center border-r border-gray-200">Status</th>
               <th v-if="canEdit || canDelete" scope="col" class="py-2.5 px-3 text-right">Aksi</th>
@@ -143,12 +144,12 @@
           </thead>
           <tbody class="divide-y divide-gray-200 bg-white">
             <tr v-if="isLoading">
-              <td :colspan="(canEdit || canDelete) ? 7 : 6" class="py-8 text-center text-gray-500">
+              <td :colspan="(canEdit || canDelete ? 7 : 6) + (isMsi ? 1 : 0)" class="py-8 text-center text-gray-500">
                 Memuat data...
               </td>
             </tr>
             <tr v-else-if="customers.length === 0">
-              <td :colspan="(canEdit || canDelete) ? 7 : 6" class="py-8 text-center text-gray-500">
+              <td :colspan="(canEdit || canDelete ? 7 : 6) + (isMsi ? 1 : 0)" class="py-8 text-center text-gray-500">
                 Tidak ada data badan usaha yang ditemukan.
               </td>
             </tr>
@@ -177,6 +178,11 @@
               <!-- 4. NPWP -->
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
                 {{ c.npwp && c.npwp !== '-' ? c.npwp : '-' }}
+              </td>
+
+              <!-- 4b. Telepon (MSI) -->
+              <td v-if="isMsi" class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ c.phone || '-' }}
               </td>
 
               <!-- 5. Alamat -->
@@ -343,6 +349,17 @@
             </div>
           </div>
 
+          <!-- Telepon (MSI) -->
+          <div v-if="isMsi">
+            <label class="block font-medium text-gray-900 mb-1">Telepon (Tlp)</label>
+            <input
+              type="text"
+              v-model="formData.phone"
+              placeholder="cth: +62 819-3617-2924"
+              class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
+            />
+          </div>
+
           <!-- Alamat Bill-To -->
           <div>
             <label class="block font-medium text-gray-900 mb-1">Alamat Resmi Bill To / Faktur Pajak</label>
@@ -425,6 +442,7 @@ import { ref, reactive, computed, onMounted } from 'vue';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug } from '@/composables/useCompany';
 import { downloadExport } from '@/lib/download';
 import { useAutoRefresh, createRequestTracker } from '@/composables/useAutoRefresh';
 import {
@@ -438,6 +456,7 @@ import {
 } from 'lucide-vue-next';
 
 const { canEdit , canCreate, canDelete } = useAuth();
+const isMsi = companySlug === 'msi';
 
 const customers = ref([]);
 const totalRows = ref(0);
@@ -466,6 +485,7 @@ const formData = reactive({
   npwp: '',
   npwp_name: '',
   address: '',
+  phone: '',
   is_active: true,
 });
 
@@ -518,6 +538,7 @@ function openCreateModal() {
     npwp: '',
     npwp_name: '',
     address: '',
+    phone: '',
     is_active: true,
   });
   isModalOpen.value = true;
@@ -532,6 +553,7 @@ function openEditModal(c) {
     npwp: c.npwp || '',
     npwp_name: c.npwp_name || '',
     address: c.address || '',
+    phone: c.phone || '',
     is_active: Boolean(c.is_active),
   });
   isModalOpen.value = true;

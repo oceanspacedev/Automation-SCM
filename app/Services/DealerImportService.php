@@ -7,7 +7,9 @@ use App\Models\Dealer;
 use App\Models\Region;
 use Exception;
 use Illuminate\Support\Facades\DB;
+use PhpOffice\PhpSpreadsheet\Cell\StringValueBinder;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\Csv;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -46,7 +48,7 @@ class DealerImportService
     ];
 
     /**
-     * Excel header → dealer attribute.
+     * Excel header → dealer attribute (CV TOP).
      *
      * @var array<string, string>
      */
@@ -69,6 +71,68 @@ class DealerImportService
     ];
 
     /**
+     * Excel/CSV header → dealer attribute (khusus PT MEDIA SELULAR INDONESIA / MSI).
+     *
+     * @var array<string, string>
+     */
+    protected const MSI_COLUMNS = [
+        'KODE CUST' => 'kode_bt',
+        'ALIAS NAME' => 'alias',
+        'SALES' => 'sales_person',
+        'SALES AREA' => 'sales_person',
+        'ASM' => 'asm',
+        'REGION' => 'region',
+        'STATUS' => 'status',
+        'DEALER NAME' => 'dealer_name',
+        'AREA' => 'msi_area',
+        'IDE DCR' => 'id_realme',
+        'ID DCR' => 'id_realme',
+        'DEALER NAME DCR' => 'gs_name',
+        'R NOTE' => 'reffnote',
+        'REFFNOTE' => 'reffnote',
+        'TELEMARKETING' => 'telemarketing',
+        'NO. WA TELEMARKETING' => 'telemarketing_phone',
+        'DEALER TYPE' => 'npwp_type',
+        'NPWP/NIK' => 'npwp',
+        'NAMA NPWP/NIK' => 'npwp_name',
+    ];
+
+    /**
+     * Normalisasi kode/singkatan AREA & REGION di file MSI ke nama Region konsisten.
+     *
+     * @var array<string, string>
+     */
+    protected const MSI_REGION_ALIASES = [
+        'SUMSEL' => 'SUMATERA SELATAN',
+        'SUMBAR' => 'SUMATERA BARAT',
+        'SUMUT' => 'SUMATERA UTARA',
+        'MEDAN' => 'SUMATERA UTARA',
+        'BANGKA' => 'KEPULAUAN BANGKA BELITUNG',
+        'KEPBABEL' => 'KEPULAUAN BANGKA BELITUNG',
+        'BABEL' => 'KEPULAUAN BANGKA BELITUNG',
+        'JABO' => 'JABODETABEK',
+        'JABAR' => 'JAWA BARAT',
+        'JATENG' => 'JAWA TENGAH',
+        'JATIM' => 'JAWA TIMUR',
+        'SULSEL' => 'SULAWESI SELATAN',
+    ];
+
+    /**
+     * Fallback penentuan Region MSI dari kolom R NOTE bila REGION & AREA sama-sama kosong/0.
+     *
+     * @var array<string, string>
+     */
+    protected const MSI_RNOTE_TO_REGION = [
+        'T-JAMBI' => 'JAMBI',
+        'T-PALEMBANG' => 'SUMATERA SELATAN',
+        'T-PEKANBARU' => 'RIAU',
+        'T-LAMPUNG' => 'LAMPUNG',
+        'T-PADANG' => 'SUMATERA BARAT',
+        'T-BENGKULU' => 'BENGKULU',
+        'T-JABODETABEK' => 'JABODETABEK',
+    ];
+
+    /**
      * Replace (or update) Master Dealer with the stores in the file.
      *
      * @return array{
@@ -85,30 +149,51 @@ class DealerImportService
     public function import(string $path, bool $replaceExisting = true): array
     {
         // Baris header dicek dulu, supaya file lain (mis. Draft Program puluhan MB) ditolak tanpa memuat seluruh isinya
-        $reader = IOFactory::createReaderForFile($path);
-        $reader->setReadDataOnly(true);
-        $reader->setReadFilter(new class implements IReadFilter
-        {
-            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+        $isLegacy = app(CompanyContext::class)->isLegacy();
+        $targetSheet = null;
+
+        if (! $isLegacy) {
+            ['header' => $normalizedHeaderPreview, 'sheet' => $targetSheet] = $this->inspectFirstMatchingSheet($path);
+        } else {
+            $reader = IOFactory::createReaderForFile($path);
+            $reader->setReadDataOnly(true);
+            $reader->setReadFilter(new class implements IReadFilter
             {
-                return $row === 1;
-            }
-        });
-        $headerSpreadsheet = $reader->load($path);
-        $headerRow = $headerSpreadsheet->getActiveSheet()->toArray(null, false, false, false)[0] ?? [];
-        $headerSpreadsheet->disconnectWorksheets();
-        unset($headerSpreadsheet, $reader);
-        $this->mapColumns(array_map(fn ($cell) => trim((string) $cell), $headerRow));
+                public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+                {
+                    return $row === 1;
+                }
+            });
+            $headerSpreadsheet = $reader->load($path);
+            $headerRow = $headerSpreadsheet->getActiveSheet()->toArray(null, false, false, false)[0] ?? [];
+            $headerSpreadsheet->disconnectWorksheets();
+            unset($headerSpreadsheet, $reader);
+            $normalizedHeaderPreview = array_map(fn ($cell): string => $this->normalizeHeader((string) $cell), $headerRow);
+        }
+
+        $useMsiFormat = ! $isLegacy && $this->isMsiHeader($normalizedHeaderPreview);
+        $useMsiFormat ? $this->mapMsiColumns($normalizedHeaderPreview) : $this->mapColumns($normalizedHeaderPreview);
 
         $fullReader = IOFactory::createReaderForFile($path);
         $fullReader->setReadDataOnly(true);
+        if (! $isLegacy) {
+            $fullReader->setReadEmptyCells(false);
+            if ($targetSheet !== null && ! ($fullReader instanceof Csv)) {
+                // Muat hanya sheet Master Dealer agar sheet lain berukuran puluhan MB tidak menghabiskan memori worker
+                $fullReader->setLoadSheetsOnly([$targetSheet]);
+            }
+        }
+        if ($useMsiFormat && $fullReader instanceof Csv) {
+            // Cegah kode seperti "321.141" / "320.010" berubah menjadi float IEEE-754 ("321.14100000000002") saat baca CSV MSI
+            $fullReader->setValueBinder(new StringValueBinder);
+        }
         $spreadsheet = $fullReader->load($path);
         $rows = $spreadsheet->getActiveSheet()->toArray(null, true, true, false);
         $spreadsheet->disconnectWorksheets();
         unset($spreadsheet, $fullReader);
         gc_collect_cycles();
-        $header = array_map(fn ($cell) => trim((string) $cell), array_shift($rows) ?? []);
-        $columns = $this->mapColumns($header);
+        $header = array_map(fn ($cell): string => $this->normalizeHeader((string) $cell), array_shift($rows) ?? []);
+        $columns = $useMsiFormat ? $this->mapMsiColumns($header) : $this->mapColumns($header);
 
         $dealers = [];
         $skipped = [];
@@ -117,95 +202,163 @@ class DealerImportService
         $normalized = 0;
         $keptOriginal = [];
 
-        // Kode BT asli di file: "BTO…" tidak diubah jadi "BT0…" kalau kode itu sudah dipakai toko lain
-        $rawCodes = array_flip(array_map(
-            fn ($row) => strtoupper(trim((string) ($row[$columns['kode_bt']] ?? ''))),
-            $rows
-        ));
+        if ($useMsiFormat) {
+            $hasBlankFirstCol = ($header[0] ?? '') === '';
 
-        foreach ($rows as $index => $row) {
-            if (count(array_filter($row, fn ($value) => trim((string) $value) !== '')) === 0) {
-                continue;
+            foreach ($rows as $index => $row) {
+                if (count(array_filter($row, fn ($value): bool => trim((string) $value) !== '')) === 0) {
+                    continue;
+                }
+
+                $values = [];
+                foreach ($columns as $attribute => $columnIndex) {
+                    $values[$attribute] = $this->cleanMsiValue($row[$columnIndex] ?? null);
+                }
+
+                $rowNumber = $index + 2;
+                $kodeCust = $this->normalizeMsiKodeCust($values['kode_bt']);
+                if ($kodeCust === null) {
+                    $skipped[] = $this->skippedRow($rowNumber, $values, 'Kode Cust kosong', $row);
+
+                    continue;
+                }
+
+                $kodeBt = Dealer::normalizeKodeBt($kodeCust);
+                if ($kodeBt === null) {
+                    $skipped[] = $this->skippedRow($rowNumber, $values, 'Kode Cust kosong', $row);
+
+                    continue;
+                }
+
+                $idDcr = $values['id_realme'];
+                if ($idDcr === null && $hasBlankFirstCol) {
+                    $firstCol = $this->cleanMsiValue($row[0] ?? null);
+                    if ($firstCol !== null && preg_match('/^ID[A-Z0-9]+$/i', $firstCol)) {
+                        $idDcr = $firstCol;
+                    }
+                }
+
+                $dealerName = $values['dealer_name'] ?? $values['gs_name'] ?? $values['alias'] ?? $kodeBt;
+                $region = $this->resolveMsiRegion($values['region'], $values['msi_area'], $values['reffnote']);
+                $statusUpper = strtoupper((string) ($values['status'] ?? ''));
+
+                if (isset($seen[$kodeBt])) {
+                    $duplicates[$kodeBt] = ($duplicates[$kodeBt] ?? 1) + 1;
+                }
+                $seen[$kodeBt] = true;
+
+                // Baris terakhir untuk Kode Cust yang sama yang dipakai
+                $dealers[$kodeBt] = [
+                    'area' => Area::default()->value,
+                    'kode_bt' => $kodeBt,
+                    'dealer_name' => $dealerName,
+                    'alias' => $values['alias'],
+                    'address' => null,
+                    'id_realme' => $idDcr !== null ? strtoupper($idDcr) : null,
+                    'gs_name' => $values['gs_name'],
+                    'npwp' => $values['npwp'],
+                    'npwp_name' => $values['npwp_name'],
+                    'npwp_type' => $values['npwp_type'] !== null ? strtoupper($values['npwp_type']) : null,
+                    'reffnote' => $values['reffnote'],
+                    'telemarketing' => $values['telemarketing'],
+                    'telemarketing_phone' => $values['telemarketing_phone'],
+                    'sales_person' => $values['sales_person'],
+                    'asm' => $values['asm'],
+                    'region' => $region,
+                    'is_active' => ! in_array($statusUpper, ['DISABLED', 'NONAKTIF', 'NON AKTIF', 'INACTIVE', 'TUTUP'], true),
+                ];
             }
+        } else {
+            // Kode BT asli di file: "BTO…" tidak diubah jadi "BT0…" kalau kode itu sudah dipakai toko lain
+            $rawCodes = array_flip(array_map(
+                fn ($row) => strtoupper(trim((string) ($row[$columns['kode_bt']] ?? ''))),
+                $rows
+            ));
 
-            $values = [];
-            foreach ($columns as $attribute => $columnIndex) {
-                $value = trim(preg_replace('/\s+/', ' ', (string) ($row[$columnIndex] ?? '')));
-                $values[$attribute] = ($value === '' || $value === '-') ? null : $value;
+            foreach ($rows as $index => $row) {
+                if (count(array_filter($row, fn ($value) => trim((string) $value) !== '')) === 0) {
+                    continue;
+                }
+
+                $values = [];
+                foreach ($columns as $attribute => $columnIndex) {
+                    $value = trim(preg_replace('/\s+/', ' ', (string) ($row[$columnIndex] ?? '')));
+                    $values[$attribute] = ($value === '' || $value === '-') ? null : $value;
+                }
+
+                $rowNumber = $index + 2;
+                $kodeBt = Dealer::normalizeKodeBt($values['kode_bt']);
+                if ($kodeBt === null) {
+                    $skipped[] = $this->skippedRow($rowNumber, $values, 'ID Customer kosong', $row);
+
+                    continue;
+                }
+                $rawKodeBt = strtoupper((string) $values['kode_bt']);
+                if ($kodeBt !== $rawKodeBt && isset($rawCodes[$kodeBt])) {
+                    $keptOriginal[] = "{$rawKodeBt} ({$values['dealer_name']}): {$kodeBt} sudah dipakai toko lain";
+                    $kodeBt = $rawKodeBt;
+                } elseif ($kodeBt !== $rawKodeBt) {
+                    $normalized++;
+                }
+
+                $bigArea = $values['region'] !== null ? Region::currentName(strtoupper($values['region'])) : null;
+                $area = self::BIG_AREA_TO_AREA[$bigArea] ?? self::REFFNOTE_TO_AREA[strtoupper((string) $values['reffnote'])] ?? null;
+                if ($area === null) {
+                    $skipped[] = $this->skippedRow($rowNumber, $values, 'Big Area & Reffnote kosong / tidak dikenal', $row);
+
+                    continue;
+                }
+
+                if (isset($seen[$kodeBt])) {
+                    $duplicates[$kodeBt] = ($duplicates[$kodeBt] ?? 1) + 1;
+                }
+                $seen[$kodeBt] = true;
+
+                // Baris terakhir untuk kode BT yang sama yang dipakai
+                $dealers[$kodeBt] = [
+                    'area' => $area->value,
+                    'kode_bt' => $kodeBt,
+                    'dealer_name' => $values['dealer_name'] ?? $kodeBt,
+                    'alias' => $values['alias'],
+                    'address' => $values['address'],
+                    'id_realme' => $values['id_realme'] !== null ? strtoupper($values['id_realme']) : null,
+                    'gs_name' => $values['gs_name'],
+                    'npwp' => $values['npwp'],
+                    'npwp_name' => $values['npwp_name'],
+                    'npwp_type' => $values['npwp_type'] !== null ? strtoupper($values['npwp_type']) : null,
+                    'reffnote' => $values['reffnote'],
+                    'telemarketing' => $values['telemarketing'],
+                    'telemarketing_phone' => $values['telemarketing_phone'],
+                    'sales_person' => $values['sales_person'],
+                    'region' => isset(self::BIG_AREA_TO_AREA[$bigArea]) ? $bigArea : null,
+                    'is_active' => strtoupper((string) $values['status_gs']) !== 'DISABLED',
+                ];
             }
-
-            $rowNumber = $index + 2;
-            $kodeBt = Dealer::normalizeKodeBt($values['kode_bt']);
-            if ($kodeBt === null) {
-                $skipped[] = $this->skippedRow($rowNumber, $values, 'ID Customer kosong', $row);
-
-                continue;
-            }
-            $rawKodeBt = strtoupper((string) $values['kode_bt']);
-            if ($kodeBt !== $rawKodeBt && isset($rawCodes[$kodeBt])) {
-                $keptOriginal[] = "{$rawKodeBt} ({$values['dealer_name']}): {$kodeBt} sudah dipakai toko lain";
-                $kodeBt = $rawKodeBt;
-            } elseif ($kodeBt !== $rawKodeBt) {
-                $normalized++;
-            }
-
-            $bigArea = $values['region'] !== null ? Region::currentName(strtoupper($values['region'])) : null;
-            $area = self::BIG_AREA_TO_AREA[$bigArea] ?? self::REFFNOTE_TO_AREA[strtoupper((string) $values['reffnote'])] ?? null;
-            if ($area === null) {
-                $skipped[] = $this->skippedRow($rowNumber, $values, 'Big Area & Reffnote kosong / tidak dikenal', $row);
-
-                continue;
-            }
-
-            if (isset($seen[$kodeBt])) {
-                $duplicates[$kodeBt] = ($duplicates[$kodeBt] ?? 1) + 1;
-            }
-            $seen[$kodeBt] = true;
-
-            // Baris terakhir untuk kode BT yang sama yang dipakai
-            $dealers[$kodeBt] = [
-                'area' => $area->value,
-                'kode_bt' => $kodeBt,
-                'dealer_name' => $values['dealer_name'] ?? $kodeBt,
-                'alias' => $values['alias'],
-                'address' => $values['address'],
-                'id_realme' => $values['id_realme'] !== null ? strtoupper($values['id_realme']) : null,
-                'gs_name' => $values['gs_name'],
-                'npwp' => $values['npwp'],
-                'npwp_name' => $values['npwp_name'],
-                'npwp_type' => $values['npwp_type'] !== null ? strtoupper($values['npwp_type']) : null,
-                'reffnote' => $values['reffnote'],
-                'telemarketing' => $values['telemarketing'],
-                'telemarketing_phone' => $values['telemarketing_phone'],
-                'sales_person' => $values['sales_person'],
-                'region' => isset(self::BIG_AREA_TO_AREA[$bigArea]) ? $bigArea : null,
-                'is_active' => strtoupper((string) $values['status_gs']) !== 'DISABLED',
-            ];
         }
 
         $regionsCreated = [];
 
-        DB::transaction(function () use ($dealers, $replaceExisting, &$regionsCreated) {
-            // Agreement & email toko tidak ada di file CV TOP: saat "Ganti semua", simpan dulu lalu pasang lagi ke kode BT yang sama
+        DB::transaction(function () use ($dealers, $replaceExisting, $isLegacy, &$regionsCreated) {
+            // Agreement & email toko tidak ada di file master: saat "Ganti semua", simpan dulu lalu pasang lagi ke kode BT yang sama
             $kept = collect();
             if ($replaceExisting) {
-                $kept = Dealer::withoutGlobalScopes()
+                $kept = Dealer::withoutGlobalScopes(['area', 'brand'])
                     ->where(fn ($q) => $q->whereNotNull('agreement_url')->orWhereNotNull('email'))
                     ->get(['kode_bt', 'agreement_url', 'agreement_updated_at', 'email']);
-                Dealer::withoutGlobalScopes()->delete();
+                Dealer::withoutGlobalScopes(['area', 'brand'])->delete();
             }
 
             $now = now();
             foreach (array_chunk(array_values($dealers), 500) as $chunk) {
-                Dealer::withoutGlobalScopes()->upsert(
-                    array_map(fn (array $dealer) => $dealer + ['created_at' => $now, 'updated_at' => $now], $chunk),
-                    ['kode_bt'],
+                Dealer::withoutGlobalScopes(['area', 'brand'])->upsert(
+                    array_map(fn (array $dealer) => $dealer + ['company_id' => app(CompanyContext::class)->id(), 'created_at' => $now, 'updated_at' => $now], $chunk),
+                    ['company_id', 'kode_bt'],
                     [...array_diff(array_keys($chunk[0]), ['kode_bt']), 'updated_at']
                 );
             }
 
             foreach ($kept as $dealer) {
-                Dealer::withoutGlobalScopes()->where('kode_bt', $dealer->kode_bt)->update([
+                Dealer::withoutGlobalScopes(['area', 'brand'])->where('kode_bt', $dealer->kode_bt)->update([
                     'agreement_url' => $dealer->agreement_url,
                     'agreement_updated_at' => $dealer->agreement_updated_at,
                     'email' => $dealer->email,
@@ -213,22 +366,24 @@ class DealerImportService
             }
 
             foreach (collect($dealers)->filter(fn (array $dealer) => $dealer['region'] !== null)->map(fn (array $dealer) => [$dealer['area'], $dealer['region']])->unique() as [$area, $region]) {
-                $created = Region::withoutGlobalScopes()->firstOrCreate(['area' => $area, 'name' => $region], ['is_active' => true]);
+                $created = Region::withoutGlobalScopes(['area', 'brand'])->firstOrCreate(['area' => $area, 'name' => $region], ['is_active' => true]);
                 if ($created->wasRecentlyCreated) {
-                    $regionsCreated[] = Area::from($area)->label().': '.$region;
+                    $regionsCreated[] = $isLegacy ? Area::from($area)->label().': '.$region : $region;
                 }
             }
 
-            // Region yang sudah digabung (mis. BIG CPS → BIG KCPS): toko yang belum ada di file ikut pindah, region lamanya dinonaktifkan
-            foreach (Region::RENAMED as $oldName => $newName) {
-                Dealer::withoutGlobalScopes()->where('region', $oldName)->update(['region' => $newName]);
-            }
-            foreach (Region::withoutGlobalScopes()->whereIn('name', array_keys(Region::RENAMED))->where('is_active', true)->get() as $oldRegion) {
-                $newRegion = Region::withoutGlobalScopes()->updateOrCreate(['area' => $oldRegion->area, 'name' => Region::RENAMED[$oldRegion->name]], ['is_active' => true]);
-                if ($newRegion->wasRecentlyCreated) {
-                    $regionsCreated[] = Area::from($oldRegion->area)->label().': '.$newRegion->name;
+            // Region yang sudah digabung khusus CV TOP (mis. BIG CPS → BIG KCPS)
+            if ($isLegacy) {
+                foreach (Region::RENAMED as $oldName => $newName) {
+                    Dealer::withoutGlobalScopes(['area', 'brand'])->where('region', $oldName)->update(['region' => $newName]);
                 }
-                $oldRegion->update(['is_active' => false]);
+                foreach (Region::withoutGlobalScopes(['area', 'brand'])->whereIn('name', array_keys(Region::RENAMED))->where('is_active', true)->get() as $oldRegion) {
+                    $newRegion = Region::withoutGlobalScopes(['area', 'brand'])->updateOrCreate(['area' => $oldRegion->area, 'name' => Region::RENAMED[$oldRegion->name]], ['is_active' => true]);
+                    if ($newRegion->wasRecentlyCreated) {
+                        $regionsCreated[] = Area::from($oldRegion->area)->label().': '.$newRegion->name;
+                    }
+                    $oldRegion->update(['is_active' => false]);
+                }
             }
         });
 
@@ -249,7 +404,7 @@ class DealerImportService
      */
     public function skippedRowsPath(): string
     {
-        return storage_path('app/dealer-import/dealer-belum-diimport.xlsx');
+        return storage_path('app/dealer-import/'.app(CompanyContext::class)->id().'-dealer-belum-diimport.xlsx');
     }
 
     /**
@@ -274,6 +429,170 @@ class DealerImportService
         }
 
         (new Xlsx($spreadsheet))->save($path);
+    }
+
+    /**
+     * Inspect sheets one by one (row 1 only) for MSI workbooks so huge secondary sheets are never loaded into memory.
+     *
+     * @return array{header: array<int, string>, sheet: ?string}
+     */
+    protected function inspectFirstMatchingSheet(string $path): array
+    {
+        $rowOneFilter = new class implements IReadFilter
+        {
+            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+            {
+                return $row === 1;
+            }
+        };
+
+        $probe = IOFactory::createReaderForFile($path);
+        if ($probe instanceof Csv || ! method_exists($probe, 'listWorksheetNames')) {
+            $probe->setReadDataOnly(true);
+            $probe->setReadEmptyCells(false);
+            $probe->setReadFilter($rowOneFilter);
+            $spreadsheet = $probe->load($path);
+            $headerRow = $spreadsheet->getActiveSheet()->toArray(null, false, false, false)[0] ?? [];
+            $spreadsheet->disconnectWorksheets();
+            unset($spreadsheet, $probe);
+
+            return [
+                'header' => array_map(fn ($cell): string => $this->normalizeHeader((string) $cell), $headerRow),
+                'sheet' => null,
+            ];
+        }
+
+        $sheetNames = $probe->listWorksheetNames($path);
+        unset($probe);
+
+        $fallback = ['header' => [], 'sheet' => $sheetNames[0] ?? null];
+
+        foreach ($sheetNames as $index => $sheetName) {
+            $reader = IOFactory::createReaderForFile($path);
+            $reader->setReadDataOnly(true);
+            $reader->setReadEmptyCells(false);
+            $reader->setLoadSheetsOnly([$sheetName]);
+            $reader->setReadFilter($rowOneFilter);
+
+            $spreadsheet = $reader->load($path);
+            $headerRow = $spreadsheet->getActiveSheet()->toArray(null, false, false, false)[0] ?? [];
+            $spreadsheet->disconnectWorksheets();
+            unset($spreadsheet, $reader);
+
+            $normalized = array_map(fn ($cell): string => $this->normalizeHeader((string) $cell), $headerRow);
+            if ($index === 0) {
+                $fallback = ['header' => $normalized, 'sheet' => $sheetName];
+            }
+
+            $upper = array_map(static fn (string $name): string => strtoupper($name), $normalized);
+            if ($this->isMsiHeader($normalized) || in_array('ID CUSTOMER', $upper, true)) {
+                return ['header' => $normalized, 'sheet' => $sheetName];
+            }
+        }
+
+        return $fallback;
+    }
+
+    protected function normalizeHeader(string $cell): string
+    {
+        $withoutBom = preg_replace('/^\xEF\xBB\xBF/', '', $cell);
+
+        return trim((string) preg_replace('/\s+/u', ' ', (string) $withoutBom));
+    }
+
+    /**
+     * Detect whether a header row follows the PT MEDIA SELULAR INDONESIA (MSI) Master Dealer format.
+     *
+     * @param  array<int, string>  $header
+     */
+    protected function isMsiHeader(array $header): bool
+    {
+        $upper = array_map(static fn (string $name): string => strtoupper($name), $header);
+
+        return in_array('KODE CUST', $upper, true) && ! in_array('ID CUSTOMER', $upper, true);
+    }
+
+    /**
+     * Map MSI Master Dealer headers to dealer attributes.
+     *
+     * @param  array<int, string>  $header
+     * @return array<string, int>
+     */
+    protected function mapMsiColumns(array $header): array
+    {
+        $columns = [];
+        foreach ($header as $index => $name) {
+            $attribute = self::MSI_COLUMNS[strtoupper($name)] ?? null;
+            if ($attribute !== null && ! isset($columns[$attribute])) {
+                $columns[$attribute] = $index;
+            }
+        }
+
+        if (! isset($columns['kode_bt'])) {
+            throw new Exception('Kolom "KODE CUST" tidak ditemukan di baris header file.');
+        }
+
+        return $columns + array_fill_keys(array_diff(array_values(self::MSI_COLUMNS), array_keys($columns)), PHP_INT_MAX);
+    }
+
+    /**
+     * Clean a cell value from MSI CSV/Excel files, turning placeholder values ("0", "-", "NaN", "`") into null.
+     */
+    protected function cleanMsiValue(mixed $raw): ?string
+    {
+        $value = trim((string) preg_replace('/\s+/u', ' ', (string) ($raw ?? '')));
+        if ($value === '' || $value === '-' || $value === '0' || $value === '`') {
+            return null;
+        }
+
+        if (in_array(strtoupper($value), ['NAN', 'N/A', 'NULL'], true)) {
+            return null;
+        }
+
+        return $value;
+    }
+
+    /**
+     * Preserve MSI KODE CUST values ("007.002", "321.141", "320.010") even if Excel stored them as floats.
+     */
+    protected function normalizeMsiKodeCust(?string $raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+
+        if (preg_match('/^\d+\.\d{5,}$/', $raw)) {
+            return sprintf('%.3f', round((float) $raw, 3));
+        }
+
+        return $raw;
+    }
+
+    /**
+     * Resolve a consistent MSI Region name from REGION, falling back to AREA and R NOTE when REGION is empty/0.
+     */
+    protected function resolveMsiRegion(?string $region, ?string $msiArea, ?string $reffnote): ?string
+    {
+        if ($region !== null) {
+            $upper = strtoupper($region);
+
+            return self::MSI_REGION_ALIASES[$upper] ?? $upper;
+        }
+
+        if ($msiArea !== null) {
+            $upper = strtoupper($msiArea);
+
+            return self::MSI_REGION_ALIASES[$upper] ?? $upper;
+        }
+
+        if ($reffnote !== null) {
+            $upper = strtoupper($reffnote);
+            if (isset(self::MSI_RNOTE_TO_REGION[$upper])) {
+                return self::MSI_RNOTE_TO_REGION[$upper];
+            }
+        }
+
+        return null;
     }
 
     /**

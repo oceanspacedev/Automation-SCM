@@ -12,7 +12,9 @@
       <div>
         <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Master Brand</h1>
         <p class="text-xs text-gray-500 mt-0.5">
-          Brand program (Realme, Oppo, ...). Brand aktif muncul di menu Draft, Invoice, Form Program, dan Data Program, masing-masing dengan Jawa Barat & Jawa Tengah.
+          {{ isMsi
+            ? 'Brand program MSI. Brand aktif muncul di menu Draft, Invoice, Form Program, dan Data Program di semua region MSI.'
+            : 'Brand program (Realme, Oppo, ...). Brand aktif muncul di menu Draft, Invoice, Form Program, dan Data Program, masing-masing dengan Jawa Barat & Jawa Tengah.' }}
         </p>
       </div>
 
@@ -42,7 +44,7 @@
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <p class="text-sm font-medium text-gray-900 break-words">{{ b.name }}</p>
-                <p class="text-gray-500 mt-0.5">/form/{{ b.slug }}/jabar</p>
+                <p class="text-gray-500 mt-0.5">{{ companyUrl(isMsi ? `/form/${b.slug}` : `/form/${b.slug}/${DEFAULT_AREA}`) }}</p>
               </div>
               <button
                 v-if="canEdit"
@@ -96,7 +98,10 @@
               <td class="py-2 px-3 text-center text-gray-500 border-r border-gray-200">{{ index + 1 }}</td>
               <td class="py-2 px-3 font-medium text-gray-900 border-r border-gray-200 whitespace-nowrap">{{ b.name }}</td>
               <td class="py-2 px-3 text-gray-700 border-r border-gray-200 whitespace-nowrap">{{ b.slug }}</td>
-              <td class="py-2 px-3 text-gray-700 border-r border-gray-200 whitespace-nowrap">/form/{{ b.slug }}/jabar · /form/{{ b.slug }}/jateng</td>
+              <td class="py-2 px-3 text-gray-700 border-r border-gray-200 whitespace-nowrap">
+                <template v-if="isMsi">{{ companyUrl(`/form/${b.slug}`) }}</template>
+                <template v-else>{{ companyUrl(`/form/${b.slug}/jabar`) }} · {{ companyUrl(`/form/${b.slug}/jateng`) }}</template>
+              </td>
               <td class="py-2 px-3 text-center text-gray-700 border-r border-gray-200">{{ b.sort_order }}</td>
               <td class="py-2 px-3 text-center border-r border-gray-200 whitespace-nowrap">
                 <button
@@ -166,7 +171,7 @@
             />
             <p class="mt-1 text-[11px] text-gray-500">
               <template v-if="formData.id">Kode URL tetap <strong class="text-gray-700">{{ formData.slug }}</strong> agar link lama tidak rusak.</template>
-              <template v-else>Kode URL dibuat otomatis dari nama, mis. Oppo → /form/oppo/jabar.</template>
+              <template v-else>Kode URL dibuat otomatis dari nama, mis. {{ isMsi ? 'Itel → /form/itel?company=msi' : 'Oppo → /form/oppo/jabar' }}.</template>
             </p>
           </div>
 
@@ -243,8 +248,10 @@
 </template>
 
 <script setup>
+import { companySlug, companyUrl } from '../../composables/useCompany';
 import { ref, reactive, onMounted } from 'vue';
 import axios from 'axios';
+import { AREAS, DEFAULT_AREA } from '@/composables/useArea';
 import { loadBrands } from '@/composables/useBrands';
 import { useAuth } from '@/composables/useAuth';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
@@ -255,6 +262,7 @@ import {
   Trash2 as Trash2Icon,
 } from 'lucide-vue-next';
 
+const isMsi = companySlug === 'msi';
 const { canEdit , canCreate, canDelete } = useAuth();
 
 const brands = ref([]);

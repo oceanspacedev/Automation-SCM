@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Region;
 use App\Services\AreaContext;
+use App\Services\CompanyContext;
 use App\Services\SpreadsheetExport;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -32,10 +33,11 @@ class RegionController extends Controller
     public function export(Request $request, SpreadsheetExport $export): StreamedResponse
     {
         $area = $this->areaContext->resolve();
+        $isLegacy = app(CompanyContext::class)->isLegacy();
 
         return $export->download(
-            'master_region_'.$area->value.'_'.now()->format('Ymd_His').'.xlsx',
-            'Master Region '.$area->label(),
+            ($isLegacy ? 'master_region_'.$area->value : 'master_region_msi').'_'.now()->format('Ymd_His').'.xlsx',
+            $isLegacy ? 'Master Region '.$area->label() : 'Master Region MSI',
             ['REGION', 'STATUS'],
             $this->filteredQuery($request)->orderBy('name')->get()->map(fn (Region $region) => [
                 $region->name,
@@ -81,7 +83,7 @@ class RegionController extends Controller
         $request->merge(['name' => strtoupper(trim((string) $request->input('name')))]);
 
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:100', Rule::unique('regions', 'name')->where('area', $area)],
+            'name' => ['required', 'string', 'max:100', Rule::unique('regions', 'name')->where('company_id', app(CompanyContext::class)->id())->where('area', $area)],
             'is_active' => ['boolean'],
         ]);
 
@@ -104,7 +106,7 @@ class RegionController extends Controller
         $request->merge(['name' => strtoupper(trim((string) $request->input('name')))]);
 
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:100', Rule::unique('regions', 'name')->where('area', $region->area)->ignore($region->id)],
+            'name' => ['required', 'string', 'max:100', Rule::unique('regions', 'name')->where('company_id', app(CompanyContext::class)->id())->where('area', $region->area)->ignore($region->id)],
             'is_active' => ['boolean'],
         ]);
 
