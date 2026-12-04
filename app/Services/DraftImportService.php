@@ -9,7 +9,9 @@ use App\Models\Invoice;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\UploadedFile;
+use PhpOffice\PhpSpreadsheet\Cell\StringValueBinder;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\Csv;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 
 class DraftImportService
@@ -98,16 +100,33 @@ class DraftImportService
     ];
 
     /**
+     * Header aliases khusus PT MEDIA SELULAR INDONESIA (INV TECNO / Sell Through).
+     *
+     * @var array<string, list<string>>
+     */
+    protected array $msiAliases = [
+        'rsm' => ['asm'],
+        'kode_bt' => ['shop code', 'shop_code', 'kode cust', 'kode_cust'],
+        'dealer_name' => ['shop name', 'shop_name'],
+        'support_amount' => ['ufp'],
+        'region' => ['region code', 'region_code'],
+        'item_name' => ['remark'],
+        'program_name' => ['remark i', 'remark 1', 'remark_1'],
+        'npwp_type' => ['remark ii', 'remark 2', 'remark_2'],
+        'cn_number' => ['no. cn', 'no.cn'],
+    ];
+
+    /**
      * Import draft Excel file. With $previewOnly nothing is saved: the result also lists every row ("rows") with
      * whether it will become a draft or why not, so the file can be checked before importing it.
      */
     public function import(UploadedFile|string $file, string $defaultInvoiceType = 'NPS FL', bool $previewOnly = false): array
     {
         $filePath = is_string($file) ? $file : $file->getRealPath();
+        $isMsi = ! app(CompanyContext::class)->isLegacy();
+        $activeAliases = $this->resolveAliases($isMsi);
 
-        $spreadsheet = IOFactory::load($filePath);
-        $worksheet = $spreadsheet->getActiveSheet();
-        $allRows = $worksheet->toArray(null, true, false, false);
+        $allRows = $this->loadWorksheetRows($filePath, $isMsi, $activeAliases);
 
         if (empty($allRows) || count($allRows) < 1) {
             return [
@@ -127,7 +146,7 @@ class DraftImportService
         }
 
         // 1. Detect header row by scanning first 15 rows
-        $detected = $this->detectHeaderRow($allRows);
+        $detected = $this->detectHeaderRow($allRows, $activeAliases);
         $headerRowIndex = $detected['index'];
         $columnMapping = $detected['mapping'];
 
@@ -136,6 +155,14 @@ class DraftImportService
             $headerRowIndex = 0;
             $columnMapping = $this->standardOrder;
         }
+
+        // Pada file INV TECNO MSI kolom A sering tidak diberi judul "No.", tetap baca sebagai nomor urut bila kosong
+        if ($isMsi && ! in_array('no', $columnMapping, true) && ! empty($columnMapping) && min(array_keys($columnMapping)) > 0) {
+            $columnMapping[0] = 'no';
+            ksort($columnMapping);
+        }
+
+        $presentFields = array_flip(array_values($columnMapping));
 
         // Slice rows to only get data rows (rows strictly after the detected header row)
         $dataRows = array_slice($allRows, $headerRowIndex + 1);
@@ -189,10 +216,19 @@ class DraftImportService
             // Clean and parse data
             $cleanData = $this->sanitizeRowData($data);
 
+            // Hentikan pembacaan jika masuk ke blok template cetak "INVOICE" di bagian bawah file CSV MSI
+            if ($isMsi && $this->isEmbeddedInvoiceBlockRow($cleanData)) {
+                break;
+            }
+
             // Skip trailing template rows, grand totals, or rows without dealer / customer
             $hasDealerIdentifier = ! empty($cleanData['dealer_code']) || ! empty($cleanData['dealer_name']) || ! empty($cleanData['customer_name']);
             if (! $hasDealerIdentifier) {
                 continue;
+            }
+
+            if ($isMsi && $this->isBlankMsiCnPlaceholder($cleanData['cn_number'] ?? null)) {
+                $cleanData['cn_number'] = null;
             }
 
             $totalRows++;
@@ -261,18 +297,14 @@ class DraftImportService
                     } else {
                         $cleanData['invoice_type'] = 'NPS FL';
                     }
-                } elseif (str_starts_with($rawDsa, '_') || str_contains($rawDsa, ' ')) {
-                    // Salesperson name like "_DODI SUPRIATNA" or "DODI SUPRIATNA"
-                    $normDefault = strtoupper(trim($defaultInvoiceType ?? ''));
-                    if ($normDefault === 'DSA') {
-                        $cleanData['invoice_type'] = 'DSA';
-                    } elseif (str_contains($normDefault, 'REGUL')) {
-                        $cleanData['invoice_type'] = 'REGULAR';
-                    } else {
-                        $cleanData['invoice_type'] = 'NPS FL';
-                    }
+                } elseif ($isMsi || str_starts_with($rawDsa, '_') || str_contains($rawDsa, ' ')) {
+                    // Salesperson name like "_DODI SUPRIATNA", "DODI SUPRIATNA", or single-word MSI Sales ("WANDITO")
+                    $cleanData['invoice_type'] = $this->normalizeDefaultInvoiceType($defaultInvoiceType);
 
-                    $dsaName = ltrim($rawDsa, "_- \t\n\r\0\x0B");
+                    $cleanedName = ltrim($rawDsa, "_- \t\n\r\0\x0B");
+                    if ($cleanedName !== '' && $cleanedName !== '-') {
+                        $dsaName = $cleanedName;
+                    }
                 } else {
                     $rowErrors[] = [
                         'row' => $excelRowNumber,
@@ -284,11 +316,25 @@ class DraftImportService
             }
 
             // Area and salesperson fallback from Master Dealer
-            $dealer = $this->findMasterDealer($cleanData['kode_bt'] ?? null, $cleanData['dealer_code'] ?? null);
+            $dealer = $this->findMasterDealer($cleanData['kode_bt'] ?? null, $cleanData['dealer_code'] ?? null, $isMsi);
             $cleanData['dsa'] = $dsaName ?: $dealer?->sales_person;
             $cleanData['area'] = $dealer?->area ?? $importArea;
             if ($cleanData['area'] !== $importArea) {
                 $movedToArea[$cleanData['area']] = ($movedToArea[$cleanData['area']] ?? 0) + 1;
+            }
+
+            if ($isMsi) {
+                $cleanData = $this->enrichMsiRow($cleanData, $dealer, $presentFields);
+            }
+
+            $calcResult = $this->calculator->calculateFromValues(
+                (float) $cleanData['support_amount'],
+                $cleanData['pph_type'] ?? null,
+                $cleanData['npwp_type'] ?? null
+            );
+
+            if ($isMsi) {
+                $cleanData = $this->applyMsiCalculatedFallbacks($cleanData, $calcResult, $presentFields);
             }
 
             // No CN dipakai sebagai nomor invoice, jadi wajib diisi dan tidak boleh dobel
@@ -314,17 +360,22 @@ class DraftImportService
                 continue;
             }
 
-            // Calculation validation & comparison
-            $calcResult = $this->calculator->calculateFromValues(
-                (float) $cleanData['support_amount'],
-                $cleanData['pph_type'] ?? null,
-                $cleanData['npwp_type'] ?? null
-            );
-
             // Compare system calculation with Excel values
             $comparison = [];
             $hasDiff = false;
             foreach (['dpp', 'dpp_lain', 'ppn', 'pph', 'netpay'] as $field) {
+                if ($isMsi && ! isset($presentFields[$field])) {
+                    $systemVal = (float) $calcResult[$field];
+                    $comparison[$field] = [
+                        'excel' => $systemVal,
+                        'system' => $systemVal,
+                        'diff' => 0.0,
+                        'status' => 'MATCH',
+                    ];
+
+                    continue;
+                }
+
                 $excelVal = (float) ($cleanData[$field] ?? 0);
                 $systemVal = (float) $calcResult[$field];
                 $diff = round(abs($excelVal - $systemVal), 2);
@@ -445,11 +496,19 @@ class DraftImportService
     /**
      * The store of a draft row in Master Dealer: by kode BT first (unique), then by dealer code (ID Realme).
      */
-    protected function findMasterDealer(?string $kodeBt, ?string $dealerCode): ?Dealer
+    protected function findMasterDealer(?string $kodeBt, ?string $dealerCode, bool $isMsi = false): ?Dealer
     {
-        $kodeBt = Dealer::normalizeKodeBt($kodeBt);
-        if ($kodeBt && ($dealer = Dealer::withoutGlobalScope('area')->where('kode_bt', $kodeBt)->first())) {
+        $normalizedKodeBt = Dealer::normalizeKodeBt($kodeBt);
+        if ($normalizedKodeBt && ($dealer = Dealer::withoutGlobalScope('area')->where('kode_bt', $normalizedKodeBt)->first())) {
             return $dealer;
+        }
+
+        // CSV tanpa text-quote dapat menghilangkan nol di depan kode toko MSI (mis. 004.046 -> 4.046)
+        if ($isMsi && $normalizedKodeBt && preg_match('/^(\d{1,2})\.(\d{3})$/', $normalizedKodeBt, $m)) {
+            $padded = sprintf('%03d.%s', (int) $m[1], $m[2]);
+            if ($dealer = Dealer::withoutGlobalScope('area')->where('kode_bt', $padded)->first()) {
+                return $dealer;
+            }
         }
 
         $dealerCode = strtoupper(trim((string) $dealerCode));
@@ -458,10 +517,206 @@ class DraftImportService
     }
 
     /**
-     * Dynamically detect which row contains the real table headers.
+     * Merge MSI-specific column aliases when importing in MSI company context.
+     *
+     * @return array<string, list<string>>
      */
-    protected function detectHeaderRow(array $rows): array
+    protected function resolveAliases(bool $isMsi): array
     {
+        if (! $isMsi) {
+            return $this->aliases;
+        }
+
+        $merged = $this->aliases;
+        foreach ($this->msiAliases as $field => $extra) {
+            $merged[$field] = array_values(array_unique([...($merged[$field] ?? []), ...$extra]));
+        }
+
+        return $merged;
+    }
+
+    /**
+     * Load raw rows from spreadsheet or CSV. For MSI workbooks containing a separate print-preview sheet
+     * named "Invoice", avoid parsing that VLOOKUP sheet and preserve leading zeroes on CSV uploads.
+     *
+     * @param  array<string, list<string>>  $aliases
+     * @return array<int, array<int, mixed>>
+     */
+    protected function loadWorksheetRows(string $filePath, bool $isMsi, array $aliases): array
+    {
+        if (! $isMsi) {
+            $spreadsheet = IOFactory::load($filePath);
+
+            return $spreadsheet->getActiveSheet()->toArray(null, true, false, false);
+        }
+
+        $reader = IOFactory::createReaderForFile($filePath);
+        if ($reader instanceof Csv) {
+            $reader->setValueBinder(new StringValueBinder);
+
+            return $reader->load($filePath)->getActiveSheet()->toArray(null, true, false, false);
+        }
+
+        if (method_exists($reader, 'listWorksheetNames') && method_exists($reader, 'setLoadSheetsOnly')) {
+            $sheetNames = $reader->listWorksheetNames($filePath);
+            $dataSheets = array_values(array_filter(
+                $sheetNames,
+                fn (string $name): bool => strcasecmp(trim($name), 'Invoice') !== 0
+            ));
+            $sheetsToLoad = $dataSheets !== [] ? $dataSheets : $sheetNames;
+
+            $reader->setLoadSheetsOnly($sheetsToLoad);
+            $spreadsheet = $reader->load($filePath);
+
+            // Jika sheet aktif bukan sheet transaksi (mis. terakhir disimpan pada sheet "Invoice"), cari sheet dengan header cocok
+            $bestRows = $spreadsheet->getSheet(0)->toArray(null, true, false, false);
+            $bestMatches = $this->detectHeaderRow($bestRows, $aliases)['matches'];
+
+            foreach ($spreadsheet->getAllSheets() as $sheet) {
+                $rows = $sheet->toArray(null, true, false, false);
+                $matches = $this->detectHeaderRow($rows, $aliases)['matches'];
+                if ($matches > $bestMatches) {
+                    $bestMatches = $matches;
+                    $bestRows = $rows;
+                }
+            }
+
+            return $bestRows;
+        }
+
+        return IOFactory::load($filePath)->getActiveSheet()->toArray(null, true, false, false);
+    }
+
+    protected function normalizeDefaultInvoiceType(?string $defaultInvoiceType): string
+    {
+        $normDefault = strtoupper(trim((string) $defaultInvoiceType));
+        if ($normDefault === 'DSA') {
+            return 'DSA';
+        }
+        if (str_contains($normDefault, 'REGUL')) {
+            return 'REGULAR';
+        }
+
+        return 'NPS FL';
+    }
+
+    /**
+     * Detect trailing embedded "INVOICE" preview block when an INV TECNO CSV includes both transaction and print sections.
+     *
+     * @param  array<string, mixed>  $cleanData
+     */
+    protected function isEmbeddedInvoiceBlockRow(array $cleanData): bool
+    {
+        $kodeBtUpper = strtoupper(trim((string) ($cleanData['kode_bt'] ?? '')));
+        if (in_array($kodeBtUpper, ['INVOICE', 'DITUJUKAN KEPADA:', 'TERBILANG :', 'NOTE :'], true)
+            && empty($cleanData['dsa'])
+            && empty($cleanData['cn_number'])) {
+            return true;
+        }
+
+        return false;
+    }
+
+    protected function isBlankMsiCnPlaceholder(?string $cnNumber): bool
+    {
+        return in_array(strtoupper(trim((string) $cnNumber)), ['TIDAK ADA', '-', 'N/A', 'NONE', 'KOSONG'], true);
+    }
+
+    /**
+     * Enrich MSI INV TECNO rows with Master Dealer identifiers, Bill-To defaults, PKP/NON-PKP tax rules, and period.
+     *
+     * @param  array<string, mixed>  $cleanData
+     * @param  array<string, int>  $presentFields
+     * @return array<string, mixed>
+     */
+    protected function enrichMsiRow(array $cleanData, ?Dealer $dealer, array $presentFields): array
+    {
+        if (empty($cleanData['dealer_code']) && $dealer?->id_realme) {
+            $cleanData['dealer_code'] = $dealer->id_realme;
+        }
+        if (empty($cleanData['region']) && $dealer?->region) {
+            $cleanData['region'] = $dealer->region;
+        }
+        if (empty($cleanData['address']) && $dealer?->address) {
+            $cleanData['address'] = $dealer->address;
+        }
+        if (empty($cleanData['npwp']) && $dealer?->npwp) {
+            $cleanData['npwp'] = $dealer->npwp;
+        }
+        if (empty($cleanData['npwp_name'])) {
+            $cleanData['npwp_name'] = $dealer?->npwp_name ?: $cleanData['dealer_name'];
+        }
+        if (empty($cleanData['email']) && $dealer?->email) {
+            $cleanData['email'] = $dealer->email;
+        }
+        if (empty($cleanData['whatsapp']) && $dealer?->whatsapp) {
+            $cleanData['whatsapp'] = $dealer->whatsapp;
+        }
+        if (empty($cleanData['customer_name'])) {
+            $cleanData['customer_name'] = 'PT MEDIA SELULAR INDONESIA';
+        }
+        if (empty($cleanData['program_period']) && ! empty($cleanData['program_name'])) {
+            $cleanData['program_period'] = $this->extractPeriodFromProgramName((string) $cleanData['program_name']);
+        }
+
+        $rawNpwpType = strtoupper(trim((string) ($cleanData['npwp_type'] ?: ($dealer?->npwp_type ?? ''))));
+        if ($rawNpwpType !== '') {
+            if (str_contains($rawNpwpType, 'NON')) {
+                $cleanData['npwp_type'] = 'NON PKP';
+                if (empty($cleanData['pph_type']) || ! isset($presentFields['pph_type'])) {
+                    $cleanData['pph_type'] = 'PRIBADI';
+                }
+            } elseif (str_contains($rawNpwpType, 'PKP') || str_contains($rawNpwpType, 'BADAN')) {
+                $cleanData['npwp_type'] = 'PKP';
+                if (empty($cleanData['pph_type']) || ! isset($presentFields['pph_type'])) {
+                    $cleanData['pph_type'] = 'BADAN';
+                }
+            }
+        }
+
+        return $cleanData;
+    }
+
+    /**
+     * Backfill tax/total columns omitted in MSI INV TECNO sheets and round floating Excel DPP values cleanly.
+     *
+     * @param  array<string, mixed>  $cleanData
+     * @param  array<string, mixed>  $calcResult
+     * @param  array<string, int>  $presentFields
+     * @return array<string, mixed>
+     */
+    protected function applyMsiCalculatedFallbacks(array $cleanData, array $calcResult, array $presentFields): array
+    {
+        if (isset($presentFields['dpp']) && (float) ($cleanData['dpp'] ?? 0) > 0) {
+            $cleanData['dpp'] = round((float) $cleanData['dpp'], 2);
+        }
+
+        foreach (['dpp', 'dpp_lain', 'ppn', 'pph', 'netpay'] as $field) {
+            if (! isset($presentFields[$field])) {
+                $cleanData[$field] = $calcResult[$field];
+            }
+        }
+
+        return $cleanData;
+    }
+
+    protected function extractPeriodFromProgramName(string $programName): ?string
+    {
+        if (preg_match('/\b(Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Desember|January|February|March|May|June|July|August|October|December)\s+20\d{2}\b/i', $programName, $matches)) {
+            return ucwords(strtolower(trim($matches[0])));
+        }
+
+        return null;
+    }
+
+    /**
+     * Dynamically detect which row contains the real table headers.
+     *
+     * @param  array<string, list<string>>|null  $aliases
+     */
+    protected function detectHeaderRow(array $rows, ?array $aliases = null): array
+    {
+        $aliases ??= $this->aliases;
         $bestIndex = 0;
         $bestMapping = [];
         $maxMatches = 0;
@@ -479,7 +734,7 @@ class DraftImportService
                     continue;
                 }
 
-                foreach ($this->aliases as $field => $aliasList) {
+                foreach ($aliases as $field => $aliasList) {
                     if (in_array($normalized, $aliasList, true)) {
                         $mapping[$colIndex] = $field;
                         $matchCount++;

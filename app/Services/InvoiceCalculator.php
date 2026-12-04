@@ -105,11 +105,14 @@ class InvoiceCalculator
         $npwp = strtoupper(trim((string) $npwpType));
         $pph = strtoupper(trim((string) $pphType));
 
-        if (str_contains($npwp, 'BADAN') || str_contains($npwp, 'PKP')) {
+        $isNonPkp = str_contains($npwp, 'NON PKP') || str_contains($npwp, 'NON-PKP') || str_contains($npwp, 'NON NPWP');
+        $isPphNonPkp = str_contains($pph, 'NON PKP') || str_contains($pph, 'NON-PKP') || str_contains($pph, 'NON NPWP');
+
+        if (! $isNonPkp && (str_contains($npwp, 'BADAN') || str_contains($npwp, 'PKP'))) {
             return true;
         }
 
-        if (str_contains($pph, 'BADAN') || str_contains($pph, 'PKP')) {
+        if (! $isPphNonPkp && (str_contains($pph, 'BADAN') || str_contains($pph, 'PKP'))) {
             return true;
         }
 

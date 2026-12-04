@@ -323,12 +323,7 @@ class WhatsAppService
             if ($invoice->pdf_path && Storage::disk('public')->exists($invoice->pdf_path)) {
                 $pdfContent = Storage::disk('public')->get($invoice->pdf_path);
             } else {
-                $viewName = match ($invoice->invoice_type) {
-                    'DSA' => 'invoices.dsa',
-                    'REGULAR', 'REGULER' => 'invoices.regular',
-                    default => 'invoices.nps-fl',
-                };
-                $pdf = Pdf::loadView($viewName, ['invoice' => $invoice])->setPaper('a4', 'portrait');
+                $pdf = Pdf::loadView($invoice->templateView(), ['invoice' => $invoice])->setPaper('a4', 'portrait');
                 $pdfContent = $pdf->output();
             }
 

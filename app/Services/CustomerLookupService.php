@@ -130,6 +130,7 @@ class CustomerLookupService
                     'name' => $c->name,
                     'address' => $c->address ?: '-',
                     'npwp' => $c->npwp ?: '-',
+                    'phone' => $c->phone ?: null,
                 ])->all();
             }
         } catch (\Throwable) {
@@ -164,6 +165,7 @@ class CustomerLookupService
                     'name' => $customer->name,
                     'address' => $customer->address ?: '-',
                     'npwp' => $customer->npwp ?: '-',
+                    'phone' => $customer->phone ?: null,
                 ];
             }
         } catch (\Throwable) {
@@ -214,6 +216,7 @@ class CustomerLookupService
                     'name' => $customer->name,
                     'address' => $customer->address ?: '-',
                     'npwp' => $customer->npwp ?: '-',
+                    'phone' => $customer->phone ?: null,
                 ];
             }
         } catch (\Throwable) {

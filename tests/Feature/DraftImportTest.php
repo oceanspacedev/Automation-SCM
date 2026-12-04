@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\Company;
 use App\Models\Dealer;
 use App\Models\Draft;
 use App\Models\User;
+use App\Services\CompanyContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -414,5 +416,164 @@ class DraftImportTest extends TestCase
         $this->assertSame('DSA', $draft->invoice_type);
 
         @unlink($tempPath);
+    }
+
+    public function test_msi_can_import_inv_tecno_multi_sheet_excel_with_non_pkp_pkp_wandito_and_tidak_ada_cn(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function () {
+            Dealer::create([
+                'area' => 'jabar',
+                'kode_bt' => '004.046',
+                'id_realme' => 'ID409841',
+                'dealer_name' => 'BSC PONSEL',
+                'npwp_type' => 'NON PKP',
+                'region' => 'BENGKULU',
+                'email' => 'bsc@example.com',
+                'whatsapp' => '628111111111',
+            ]);
+        });
+
+        $spreadsheet = new Spreadsheet;
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Lembar1');
+        $sheet->setCellValue('B1', 'INV TECNO');
+        $sheet->setCellValue('B2', 'TRANSACTION');
+        $sheet->setCellValue('H3', '(/1,11');
+
+        $headers = [
+            null, 'Shop Code', 'Shop Name', 'Sales', 'ASM', 'UFP', 'Region Code',
+            'DPP', 'Remark', 'Remark I', 'Remark II', 'No. CN', 'TANGGAL INVOICE', 'ALAMAT',
+        ];
+        $sheet->fromArray([$headers], null, 'A4');
+
+        // Row 5: NON PKP
+        $sheet->fromArray([[
+            1, '004.046', 'BSC PONSEL', 'ANGGA FRANSISKA', 'JOHAN ARIF', 120000, 'BENGKULU',
+            108108.11, 'Marketing Service Fee September 2026 Key Model Sell Through Program BSC PONSEL',
+            'September 2026 Key Model Sell Through Program', 'NON PKP', '2611000272', '2026-11-11', 'JL YOSS SUDARSO',
+        ]], null, 'A5');
+
+        // Row 6: Single-word Sales ("WANDITO") + PKP
+        $sheet->fromArray([[
+            2, '317.284', 'GOLDEN CELL BANGKA', 'WANDITO', 'A DESWAN FIRNANDO', 1000000, 'KEPULAUAN BANGKA BELITUNG',
+            900900.90, 'Marketing Service Fee September 2026 GOLDEN CELL BANGKA',
+            'September 2026 Key Model Sell Through Program', 'PKP', '2611000298', '2026-11-11', 'JL. Gajah Mada',
+        ]], null, 'A6');
+
+        // Row 7: No. CN = "Tidak ada" should fail cleanly
+        $sheet->fromArray([[
+            3, '320.694', 'JAYA ABADI CELL', 'VACANT', 'JOHAN ARIF', 60000, 'LAMPUNG',
+            54054.05, 'Marketing Service Fee September 2026 JAYA ABADI CELL',
+            'September 2026 Key Model Sell Through Program', 'NON PKP', 'Tidak ada', '2026-11-11', 'JL SUDIRMAN',
+        ]], null, 'A7');
+
+        // Second sheet named "Invoice" set as active sheet to verify importer ignores it and reads Lembar1
+        $invoiceSheet = $spreadsheet->createSheet();
+        $invoiceSheet->setTitle('Invoice');
+        $invoiceSheet->setCellValue('B1', 'INVOICE');
+        $spreadsheet->setActiveSheetIndex(1);
+
+        $tempPath = @tempnam(sys_get_temp_dir(), 'test_msi_inv_tecno_').'.xlsx';
+        (new Xlsx($spreadsheet))->save($tempPath);
+
+        $response = $this->postJson('/api/drafts/import', [
+            'file' => new UploadedFile($tempPath, 'msi_inv_tecno.xlsx', null, null, true),
+            'invoice_type' => 'REGULAR',
+        ], ['X-Company' => 'msi']);
+
+        $response->assertOk()
+            ->assertJsonPath('data.total_rows', 3)
+            ->assertJsonPath('data.success', 2)
+            ->assertJsonPath('data.failed', 1)
+            ->assertJsonPath('data.warning', 0)
+            ->assertJsonPath('data.errors.0.error', 'No CN wajib diisi karena dipakai sebagai nomor invoice.');
+
+        $nonPkpDraft = Draft::withoutGlobalScopes()->where('company_id', $msi->id)->where('cn_number', '2611000272')->first();
+        $this->assertNotNull($nonPkpDraft);
+        $this->assertSame('004.046', $nonPkpDraft->kode_bt);
+        $this->assertSame('ID409841', $nonPkpDraft->dealer_code);
+        $this->assertSame('PT MEDIA SELULAR INDONESIA', $nonPkpDraft->customer_name);
+        $this->assertSame('ANGGA FRANSISKA', $nonPkpDraft->dsa);
+        $this->assertSame('JOHAN ARIF', $nonPkpDraft->rsm);
+        $this->assertSame('NON PKP', $nonPkpDraft->npwp_type);
+        $this->assertSame('PRIBADI', $nonPkpDraft->pph_type);
+        $this->assertSame('September 2026', $nonPkpDraft->program_period);
+        $this->assertSame(0.0, (float) $nonPkpDraft->dpp_lain);
+        $this->assertSame(0.0, (float) $nonPkpDraft->ppn);
+        $this->assertSame(2703.0, (float) $nonPkpDraft->pph);
+        $this->assertSame(105405.0, (float) $nonPkpDraft->netpay);
+        $this->assertSame('bsc@example.com', $nonPkpDraft->email);
+
+        $pkpDraft = Draft::withoutGlobalScopes()->where('company_id', $msi->id)->where('cn_number', '2611000298')->first();
+        $this->assertNotNull($pkpDraft);
+        $this->assertSame('WANDITO', $pkpDraft->dsa);
+        $this->assertSame('PKP', $pkpDraft->npwp_type);
+        $this->assertSame('BADAN', $pkpDraft->pph_type);
+        $this->assertSame(825826.0, (float) $pkpDraft->dpp_lain);
+        $this->assertSame(99099.0, (float) $pkpDraft->ppn);
+        $this->assertSame(18018.0, (float) $pkpDraft->pph);
+        $this->assertSame(981982.0, (float) $pkpDraft->netpay);
+
+        @unlink($tempPath);
+    }
+
+    public function test_msi_csv_import_preserves_leading_zero_shop_code_and_ignores_embedded_invoice_block(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        $csvContent = implode("\n", [
+            ',INV TECNO,,,,,,,,,,,',
+            ',TRANSACTION,,,,,,,,,,,',
+            ',,,,,,,(/1,11,,,,,',
+            ',Shop Code,Shop Name,Sales,ASM,UFP,Region Code,DPP,Remark,Remark I,Remark II,No. CN,TANGGAL INVOICE,ALAMAT',
+            '1,004.046,BSC PONSEL,ANGGA FRANSISKA,JOHAN ARIF,120000,BENGKULU,108108.11,Marketing Fee,Sept 2026 Program,NON PKP,2611000999,2026-11-11,JL YOSS SUDARSO',
+            ',,,,,,,,,,,,,',
+            ',INVOICE,,,,,,1,,,,,,',
+            ',BSC PONSEL,,,,No.CN :,2611000999,,,,,,',
+            'JL YOSS SUDARSO,,,,Tanggal :,2026-11-11,,,,,,,',
+        ]);
+
+        $tempPath = @tempnam(sys_get_temp_dir(), 'test_msi_csv_').'.csv';
+        file_put_contents($tempPath, $csvContent);
+
+        $response = $this->postJson('/api/drafts/import', [
+            'file' => new UploadedFile($tempPath, 'msi_inv_tecno.csv', 'text/csv', null, true),
+            'invoice_type' => 'REGULAR',
+        ], ['X-Company' => 'msi']);
+
+        $response->assertOk()
+            ->assertJsonPath('data.total_rows', 1)
+            ->assertJsonPath('data.success', 1)
+            ->assertJsonPath('data.failed', 0);
+
+        $draft = Draft::withoutGlobalScopes()->where('company_id', $msi->id)->where('cn_number', '2611000999')->first();
+        $this->assertNotNull($draft);
+        $this->assertSame('004.046', $draft->kode_bt);
+
+        @unlink($tempPath);
+    }
+
+    public function test_draft_import_template_download_matches_company(): void
+    {
+        Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        $msiResponse = $this->get('/api/drafts/import/template?company=msi');
+        $msiResponse->assertOk();
+        $this->assertStringContainsString('template_import_draft_msi.xlsx', (string) $msiResponse->headers->get('Content-Disposition'));
+
+        $cvTopResponse = $this->get('/api/drafts/import/template');
+        $cvTopResponse->assertOk();
+        $this->assertStringContainsString('template_import_draft_cv_top.xlsx', (string) $cvTopResponse->headers->get('Content-Disposition'));
     }
 }

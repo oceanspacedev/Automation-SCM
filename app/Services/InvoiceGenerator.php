@@ -79,6 +79,9 @@ class InvoiceGenerator
                 $customerNpwp = ! empty($selectedBillTo['npwp']) && $selectedBillTo['npwp'] !== '-'
                     ? $selectedBillTo['npwp']
                     : null;
+                $customerPhone = ! empty($selectedBillTo['phone']) && $selectedBillTo['phone'] !== '-'
+                    ? $selectedBillTo['phone']
+                    : null;
             } else {
                 $customerInfo = CustomerLookupService::lookup($lockedDraft->customer_name);
                 $customerName = $customerInfo['name'] ?? $lockedDraft->customer_name;
@@ -87,6 +90,9 @@ class InvoiceGenerator
                     : null;
                 $customerNpwp = ! empty($customerInfo['npwp']) && $customerInfo['npwp'] !== '-'
                     ? $customerInfo['npwp']
+                    : null;
+                $customerPhone = ! empty($customerInfo['phone']) && $customerInfo['phone'] !== '-'
+                    ? $customerInfo['phone']
                     : null;
             }
 
@@ -112,6 +118,7 @@ class InvoiceGenerator
                 'customer_name' => $customerName,
                 'customer_address' => $customerAddress,
                 'customer_npwp' => $customerNpwp,
+                'customer_phone' => $customerPhone,
                 'npwp' => $lockedDraft->npwp,
                 'npwp_name' => $lockedDraft->npwp_name,
                 'npwp_type' => $lockedDraft->npwp_type,
@@ -227,10 +234,6 @@ class InvoiceGenerator
      */
     private function viewName(Invoice $invoice): string
     {
-        return match ($invoice->invoice_type) {
-            'DSA' => 'invoices.dsa',
-            'REGULAR', 'REGULER' => 'invoices.regular',
-            default => 'invoices.nps-fl',
-        };
+        return $invoice->templateView();
     }
 }

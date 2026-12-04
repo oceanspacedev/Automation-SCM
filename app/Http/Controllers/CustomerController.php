@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Company;
 use App\Models\Customer;
 use App\Services\CompanyContext;
 use App\Services\SpreadsheetExport;
@@ -40,18 +41,37 @@ class CustomerController extends Controller
      */
     public function export(Request $request, SpreadsheetExport $export): StreamedResponse
     {
+        $isMsi = Company::query()->whereKey(app(CompanyContext::class)->id())->value('slug') === 'msi';
+        $headings = $isMsi
+            ? ['KODE', 'NAMA BADAN USAHA', 'NPWP', 'NAMA NPWP', 'TELEPON', 'ALAMAT', 'STATUS']
+            : ['KODE', 'NAMA BADAN USAHA', 'NPWP', 'NAMA NPWP', 'ALAMAT', 'STATUS'];
+
         return $export->download(
             'master_badan_usaha_'.now()->format('Ymd_His').'.xlsx',
             'Master Badan Usaha',
-            ['KODE', 'NAMA BADAN USAHA', 'NPWP', 'NAMA NPWP', 'ALAMAT', 'STATUS'],
-            $this->filteredQuery($request)->orderBy('name')->get()->map(fn (Customer $customer) => [
-                $customer->code,
-                $customer->name,
-                $customer->npwp,
-                $customer->npwp_name,
-                $customer->address,
-                $customer->is_active ? 'Aktif' : 'Nonaktif',
-            ])
+            $headings,
+            $this->filteredQuery($request)->orderBy('name')->get()->map(function (Customer $customer) use ($isMsi) {
+                if ($isMsi) {
+                    return [
+                        $customer->code,
+                        $customer->name,
+                        $customer->npwp,
+                        $customer->npwp_name,
+                        $customer->phone,
+                        $customer->address,
+                        $customer->is_active ? 'Aktif' : 'Nonaktif',
+                    ];
+                }
+
+                return [
+                    $customer->code,
+                    $customer->name,
+                    $customer->npwp,
+                    $customer->npwp_name,
+                    $customer->address,
+                    $customer->is_active ? 'Aktif' : 'Nonaktif',
+                ];
+            })
         );
     }
 
@@ -87,7 +107,7 @@ class CustomerController extends Controller
     {
         $customers = Customer::where('is_active', true)
             ->orderBy('name')
-            ->get(['id', 'code', 'name', 'npwp', 'address']);
+            ->get(['id', 'code', 'name', 'npwp', 'address', 'phone']);
 
         return response()->json([
             'success' => true,
@@ -106,6 +126,7 @@ class CustomerController extends Controller
             'npwp' => ['nullable', 'string', 'max:100'],
             'npwp_name' => ['nullable', 'string', 'max:255'],
             'address' => ['nullable', 'string'],
+            'phone' => ['nullable', 'string', 'max:50'],
             'is_active' => ['boolean'],
         ]);
 
@@ -135,6 +156,7 @@ class CustomerController extends Controller
             'npwp' => ['nullable', 'string', 'max:100'],
             'npwp_name' => ['nullable', 'string', 'max:255'],
             'address' => ['nullable', 'string'],
+            'phone' => ['nullable', 'string', 'max:50'],
             'is_active' => ['boolean'],
         ]);
 

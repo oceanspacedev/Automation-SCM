@@ -183,6 +183,7 @@ Route::prefix('api')->middleware([SetCompanyContext::class, SetAreaContext::clas
 
         // Drafts
         Route::post('/drafts/import', [DraftImportController::class, 'import']);
+        Route::get('/drafts/import/template', [DraftImportController::class, 'template']);
         Route::get('/drafts', [DraftController::class, 'index']);
         Route::post('/drafts', [DraftController::class, 'store']);
         Route::post('/drafts/push-batch-to-data-program', [DraftController::class, 'pushBatchToDataProgram']);

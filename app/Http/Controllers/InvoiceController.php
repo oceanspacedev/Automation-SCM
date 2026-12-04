@@ -465,13 +465,8 @@ class InvoiceController extends Controller
     public function preview($id)
     {
         $invoice = Invoice::with('draft')->findOrFail($id);
-        $viewName = match ($invoice->invoice_type) {
-            'DSA' => 'invoices.dsa',
-            'REGULAR', 'REGULER' => 'invoices.regular',
-            default => 'invoices.nps-fl',
-        };
 
-        return view($viewName, ['invoice' => $invoice]);
+        return view($invoice->templateView(), ['invoice' => $invoice]);
     }
 
     /**
@@ -488,13 +483,7 @@ class InvoiceController extends Controller
             );
         }
 
-        // Re-generate if not found
-        $viewName = match ($invoice->invoice_type) {
-            'DSA' => 'invoices.dsa',
-            'REGULAR', 'REGULER' => 'invoices.regular',
-            default => 'invoices.nps-fl',
-        };
-        $pdf = Pdf::loadView($viewName, ['invoice' => $invoice])
+        $pdf = Pdf::loadView($invoice->templateView(), ['invoice' => $invoice])
             ->setPaper('a4', 'portrait');
 
         return $pdf->download("{$invoice->invoice_number}.pdf");

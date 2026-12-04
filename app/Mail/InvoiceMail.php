@@ -61,13 +61,7 @@ class InvoiceMail extends Mailable
 
     public function attachments(): array
     {
-        $viewName = match ($this->invoice->invoice_type) {
-            'DSA' => 'invoices.dsa',
-            'REGULAR', 'REGULER' => 'invoices.regular',
-            default => 'invoices.nps-fl',
-        };
-
-        $pdf = Pdf::loadView($viewName, ['invoice' => $this->invoice])
+        $pdf = Pdf::loadView($this->invoice->templateView(), ['invoice' => $this->invoice])
             ->setPaper('a4', 'portrait');
 
         return [

@@ -2,9 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Models\Company;
+use App\Models\Customer;
+use App\Models\Dealer;
 use App\Models\Draft;
 use App\Models\Invoice;
 use App\Models\User;
+use App\Services\CompanyContext;
 use App\Services\InvoiceGenerator;
 use Exception;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -471,5 +475,106 @@ class InvoiceGeneratorTest extends TestCase
         $response->assertDontSee('Nama DSA');
         $response->assertDontSee('Nama NPS FL');
         $response->assertSee($invoice->invoice_number);
+    }
+
+    public function test_msi_invoice_uses_msi_template_while_cv_top_remains_unchanged(): void
+    {
+        $cvTop = Company::query()->firstOrCreate(
+            ['slug' => 'top'],
+            ['name' => 'CV TOP SELULAR', 'default_brand' => 'realme']
+        );
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA', 'default_brand' => 'itel']
+        );
+
+        $msiInvoice = app(CompanyContext::class)->run($msi->id, function () {
+            Customer::create([
+                'code' => 'PT MSI',
+                'name' => 'PT MEDIA SELULAR INDONESIA',
+                'address' => "Jalan Tuparev Rt.004 Rw.001 Kedawung Cirebon,\nJawa Barat, 45153",
+                'npwp' => '0317377463426600',
+                'phone' => '+62 819-3617-2924',
+                'is_active' => true,
+            ]);
+
+            Dealer::create([
+                'area' => 'jabar',
+                'kode_bt' => '004.046',
+                'id_realme' => 'ID409841',
+                'dealer_name' => 'BSC PONSEL',
+                'region' => 'BENGKULU',
+                'sales_person' => 'ANGGA FRANSISKA',
+                'asm' => 'VACANT BENGKULU',
+            ]);
+
+            $msiDraft = Draft::create([
+                'area' => 'jabar',
+                'brand' => 'itel',
+                'cn_number' => '2611000272',
+                'dealer_code' => 'ID409841',
+                'kode_bt' => '004.046',
+                'dealer_name' => 'BSC PONSEL',
+                'address' => 'JL YOSS SUDARSO LUBUK LINGGAU, TABA JEMEKEH KEC',
+                'region' => 'BENGKULU',
+                'dsa' => 'ANGGA FRANSISKA',
+                'customer_name' => 'PT MEDIA SELULAR INDONESIA',
+                'item_name' => 'Marketing Service Fee September 2026 Key Model Sell Through Program BSC PONSEL',
+                'program_name' => 'Key Model Sell Through Program',
+                'program_period' => 'September 2026',
+                'real_qty' => 3,
+                'support_amount' => 120000,
+                'dpp' => 108108,
+                'dpp_lain' => 0,
+                'ppn' => 0,
+                'pph' => 2703,
+                'netpay' => 105405,
+                'pph_type' => 'PRIBADI',
+                'npwp_type' => 'PRIBADI',
+                'invoice_type' => 'REGULAR',
+                'invoice_date' => '2026-11-11',
+                'status' => 'ready',
+            ]);
+
+            return $this->generator->generate($msiDraft, 'PT MSI');
+        });
+
+        $this->assertSame('invoices.msi', $msiInvoice->templateView());
+        $this->assertSame('+62 819-3617-2924', $msiInvoice->customer_phone);
+
+        $preview = $this->get("/invoices/{$msiInvoice->id}/preview?company=msi");
+        $preview->assertStatus(200);
+        $preview->assertSee('No.CN');
+        $preview->assertSee('2611000272');
+        $preview->assertSee('11/11/2026');
+        $preview->assertSee('PO. No.');
+        $preview->assertSee('Reference');
+        $preview->assertSee('004.046');
+        $preview->assertSee('REGION');
+        $preview->assertSee('BENGKULU');
+        $preview->assertSee('Ditujukan Kepada:');
+        $preview->assertSee('PT MEDIA SELULAR INDONESIA');
+        $preview->assertSee('Tlp : +62 819-3617-2924');
+        $preview->assertSee('ANGGA FRANSISKA');
+        $preview->assertSee('Harga Satuan');
+        $preview->assertSee('PPH 2,5% :');
+        $preview->assertSee('Rabu, 11/11/2026');
+        $preview->assertSee('Saldo program dapat digunakan maksimal 30 hari sejak tanggal terbit.');
+
+        $topInvoice = app(CompanyContext::class)->run($cvTop->id, function () {
+            $topDraft = Draft::create([
+                'cn_number' => 'CN-TOP-KEEP-001',
+                'dealer_code' => 'DLR999',
+                'dealer_name' => 'CV TOP PARTNER',
+                'support_amount' => 1000000,
+                'pph_type' => 'BADAN',
+                'npwp_type' => 'BADAN',
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+
+            return $this->generator->generate($topDraft, 'CV TOP');
+        });
+        $this->assertSame('invoices.regular', $topInvoice->templateView());
     }
 }

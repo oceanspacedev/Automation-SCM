@@ -65,6 +65,9 @@
               <div v-if="currentSelected.npwp" class="text-gray-500 font-mono text-[11px] pt-0.5">
                 NPWP: {{ currentSelected.npwp }}
               </div>
+              <div v-if="currentSelected.phone" class="text-gray-500 font-mono text-[11px]">
+                Tlp: {{ currentSelected.phone }}
+              </div>
             </div>
 
             <p class="text-[11px] text-gray-400 leading-normal">
