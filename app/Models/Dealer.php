@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToArea;
 use App\Models\Concerns\BelongsToCompany;
+use App\Services\CompanyContext;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -124,5 +125,122 @@ class Dealer extends Model
             $npwpType === 'PRIBADI' => false,
             default => null,
         };
+    }
+
+    /**
+     * Resolve the dominant non-empty telemarketing name (and phone if available) for a region
+     * within the active company context.
+     *
+     * @return array{telemarketing: string, telemarketing_phone: ?string}|null
+     */
+    public static function defaultTelemarketingForRegion(?string $region): ?array
+    {
+        if (app(CompanyContext::class)->isLegacy()) {
+            return null;
+        }
+
+        $region = trim((string) $region);
+        if ($region === '' || $region === '-') {
+            return null;
+        }
+
+        $rows = static::withoutGlobalScope('area')
+            ->where('region', $region)
+            ->whereNotNull('telemarketing')
+            ->where('telemarketing', '!=', '')
+            ->where('telemarketing', '!=', '-')
+            ->get(['telemarketing', 'telemarketing_phone']);
+
+        if ($rows->isEmpty()) {
+            return null;
+        }
+
+        $topName = $rows->groupBy(fn (self $row): string => trim((string) $row->telemarketing))
+            ->sortByDesc(fn ($group) => $group->count())
+            ->keys()
+            ->first();
+
+        if ($topName === null || $topName === '') {
+            return null;
+        }
+
+        $phone = $rows->first(function (self $row) use ($topName): bool {
+            if (trim((string) $row->telemarketing) !== $topName) {
+                return false;
+            }
+            $rawPhone = trim((string) $row->telemarketing_phone);
+
+            return $rawPhone !== '' && $rawPhone !== '-';
+        })?->telemarketing_phone;
+
+        return [
+            'telemarketing' => $topName,
+            'telemarketing_phone' => $phone ? trim((string) $phone) : null,
+        ];
+    }
+
+    /**
+     * Fill missing telemarketing names on dealers using the dominant filled telemarketing of each region
+     * within the active company context.
+     */
+    public static function fillMissingTelemarketingByRegion(?string $onlyRegion = null): int
+    {
+        if (app(CompanyContext::class)->isLegacy()) {
+            return 0;
+        }
+
+        $regionQuery = static::withoutGlobalScope('area')
+            ->whereNotNull('region')
+            ->where('region', '!=', '')
+            ->where('region', '!=', '-')
+            ->where(function ($q): void {
+                $q->whereNull('telemarketing')
+                    ->orWhere('telemarketing', '')
+                    ->orWhere('telemarketing', '-');
+            });
+
+        if ($onlyRegion !== null && trim($onlyRegion) !== '') {
+            $regionQuery->where('region', trim($onlyRegion));
+        }
+
+        $targetRegions = $regionQuery->distinct()->pluck('region')->all();
+        if ($targetRegions === []) {
+            return 0;
+        }
+
+        $updated = 0;
+        foreach ($targetRegions as $region) {
+            $resolved = static::defaultTelemarketingForRegion($region);
+            if ($resolved === null) {
+                continue;
+            }
+
+            $updated += static::withoutGlobalScope('area')
+                ->where('region', $region)
+                ->where(function ($q): void {
+                    $q->whereNull('telemarketing')
+                        ->orWhere('telemarketing', '')
+                        ->orWhere('telemarketing', '-');
+                })
+                ->update([
+                    'telemarketing' => $resolved['telemarketing'],
+                ]);
+
+            if ($resolved['telemarketing_phone'] !== null) {
+                static::withoutGlobalScope('area')
+                    ->where('region', $region)
+                    ->where('telemarketing', $resolved['telemarketing'])
+                    ->where(function ($q): void {
+                        $q->whereNull('telemarketing_phone')
+                            ->orWhere('telemarketing_phone', '')
+                            ->orWhere('telemarketing_phone', '-');
+                    })
+                    ->update([
+                        'telemarketing_phone' => $resolved['telemarketing_phone'],
+                    ]);
+            }
+        }
+
+        return $updated;
     }
 }

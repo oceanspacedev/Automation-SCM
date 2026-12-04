@@ -404,12 +404,21 @@ class DealerController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
-        $dealer = Dealer::create($this->validateDealer($request) + ['is_active' => true]);
+        $payload = $this->validateDealer($request) + ['is_active' => true];
+        if (! app(CompanyContext::class)->isLegacy()) {
+            $payload = $this->applyMsiRegionTelemarketingFallback($payload);
+        }
+
+        $dealer = Dealer::create($payload);
+
+        if (! app(CompanyContext::class)->isLegacy() && ! empty($dealer->region) && ! empty($dealer->telemarketing)) {
+            Dealer::fillMissingTelemarketingByRegion($dealer->region);
+        }
 
         return response()->json([
             'success' => true,
             'message' => 'Master Dealer berhasil ditambahkan.',
-            'data' => $dealer,
+            'data' => $dealer->fresh(),
         ], 201);
     }
 
@@ -419,13 +428,47 @@ class DealerController extends Controller
     public function update(Request $request, int $id): JsonResponse
     {
         $dealer = Dealer::findOrFail($id);
-        $dealer->update($this->validateDealer($request, $dealer));
+        $payload = $this->validateDealer($request, $dealer);
+        if (! app(CompanyContext::class)->isLegacy()) {
+            $payload = $this->applyMsiRegionTelemarketingFallback($payload);
+        }
+
+        $dealer->update($payload);
+
+        if (! app(CompanyContext::class)->isLegacy() && ! empty($dealer->region) && ! empty($dealer->telemarketing)) {
+            Dealer::fillMissingTelemarketingByRegion($dealer->region);
+        }
 
         return response()->json([
             'success' => true,
             'message' => 'Master Dealer berhasil diperbarui.',
-            'data' => $dealer,
+            'data' => $dealer->fresh(),
         ]);
+    }
+
+    /**
+     * Fill blank MSI telemarketing fields from existing dealers in the same region.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    protected function applyMsiRegionTelemarketingFallback(array $payload): array
+    {
+        $region = trim((string) ($payload['region'] ?? ''));
+        $tele = trim((string) ($payload['telemarketing'] ?? ''));
+
+        if ($region !== '' && ($tele === '' || $tele === '-')) {
+            $resolved = Dealer::defaultTelemarketingForRegion($region);
+            if ($resolved !== null) {
+                $payload['telemarketing'] = $resolved['telemarketing'];
+                $phone = trim((string) ($payload['telemarketing_phone'] ?? ''));
+                if ($phone === '' || $phone === '-') {
+                    $payload['telemarketing_phone'] = $resolved['telemarketing_phone'];
+                }
+            }
+        }
+
+        return $payload;
     }
 
     /**
