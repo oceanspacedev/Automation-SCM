@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\ImportDealerFile;
+use App\Models\Company;
 use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\Draft;
@@ -417,8 +418,9 @@ CSV;
             ]);
 
             // Fallback REGION=0 -> AREA=RIAU and REGION=0/AREA=0 -> R NOTE=T-PEKANBARU
-            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => '022.010', 'dealer_name' => 'JIMMY CHEN', 'region' => 'RIAU', 'asm' => null]);
-            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => 'BT10312', 'dealer_name' => 'ASIA PONSEL AIR MOLEK', 'region' => 'RIAU']);
+            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => '022.010', 'dealer_name' => 'JIMMY CHEN', 'region' => 'RIAU', 'asm' => null, 'telemarketing' => 'DEA LESTARI']);
+            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => '321.141', 'region' => 'RIAU', 'telemarketing' => 'DEA LESTARI']);
+            $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => 'BT10312', 'dealer_name' => 'ASIA PONSEL AIR MOLEK', 'region' => 'RIAU', 'telemarketing' => 'DEA LESTARI']);
 
             // REGION takes precedence over typo AREA=SULSEL
             $this->assertDatabaseHas('dealers', ['company_id' => 2, 'area' => 'jabar', 'kode_bt' => '321.279', 'dealer_name' => 'BOLANG CELL TUNGKAL JAYA', 'region' => 'SUMATERA SELATAN', 'asm' => 'A DESWAN FIRNANDO']);
@@ -556,5 +558,60 @@ CSV;
         } finally {
             @unlink($path);
         }
+    }
+
+    public function test_msi_dealer_auto_fills_empty_telemarketing_from_same_region(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            Dealer::create(['area' => 'jabar', 'kode_bt' => '004.001', 'dealer_name' => 'TOKO 1', 'region' => 'BENGKULU', 'telemarketing' => 'DIKY NURFAUZI', 'telemarketing_phone' => '08120000001']);
+            Dealer::create(['area' => 'jabar', 'kode_bt' => '004.002', 'dealer_name' => 'TOKO 2', 'region' => 'BENGKULU', 'telemarketing' => 'DIKY NURFAUZI']);
+            Dealer::create(['area' => 'jabar', 'kode_bt' => '004.003', 'dealer_name' => 'TOKO 3', 'region' => 'BENGKULU', 'telemarketing' => 'TRIA LESTARI']);
+        });
+
+        // Adding a new Bengkulu dealer without telemarketing fills DIKY NURFAUZI (dominant in BENGKULU) automatically
+        $this->postJson('/api/dealers', [
+            'kode_bt' => '004.004',
+            'dealer_name' => 'TOKO BENGKULU BARU',
+            'region' => 'BENGKULU',
+            'telemarketing' => null,
+        ], ['X-Company' => 'msi'])
+            ->assertCreated()
+            ->assertJsonPath('data.telemarketing', 'DIKY NURFAUZI')
+            ->assertJsonPath('data.telemarketing_phone', '08120000001');
+
+        // Existing empty dealers in a new region also get filled once any dealer in that region receives a telemarketing name
+        $blankJateng = app(CompanyContext::class)->run($msi->id, fn () => Dealer::create([
+            'area' => 'jabar',
+            'kode_bt' => '005.001',
+            'dealer_name' => 'TOKO JATENG KOSONG',
+            'region' => 'JAWA TENGAH',
+            'telemarketing' => null,
+        ]));
+
+        $this->postJson('/api/dealers', [
+            'kode_bt' => '005.002',
+            'dealer_name' => 'TOKO JATENG TERISI',
+            'region' => 'JAWA TENGAH',
+            'telemarketing' => 'TYAS',
+            'telemarketing_phone' => '08130000009',
+        ], ['X-Company' => 'msi'])->assertCreated();
+
+        $this->assertSame('TYAS', $blankJateng->fresh()->telemarketing);
+        $this->assertSame('08130000009', $blankJateng->fresh()->telemarketing_phone);
+
+        // CV TOP Selular stays untouched (does not auto-fill blank telemarketing by region)
+        Dealer::create(['area' => 'jabar', 'kode_bt' => 'BT90001', 'dealer_name' => 'TOKO TOP 1', 'region' => 'BIG BANDUNG', 'telemarketing' => 'SALSABILA']);
+        $this->postJson('/api/dealers', [
+            'kode_bt' => 'BT90002',
+            'dealer_name' => 'TOKO TOP KOSONG',
+            'region' => 'BIG BANDUNG',
+            'telemarketing' => null,
+        ])->assertCreated()
+            ->assertJsonPath('data.telemarketing', null);
     }
 }

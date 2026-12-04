@@ -336,6 +336,10 @@ class DealerImportService
             }
         }
 
+        if (! $isLegacy) {
+            $dealers = $this->fillImportedMsiTelemarketingByRegion($dealers);
+        }
+
         $regionsCreated = [];
 
         DB::transaction(function () use ($dealers, $replaceExisting, $isLegacy, &$regionsCreated) {
@@ -384,6 +388,8 @@ class DealerImportService
                     }
                     $oldRegion->update(['is_active' => false]);
                 }
+            } else {
+                Dealer::fillMissingTelemarketingByRegion();
             }
         });
 
@@ -617,6 +623,61 @@ class DealerImportService
         }
 
         return $columns + array_fill_keys(array_diff(array_values(self::COLUMNS), array_keys($columns)), PHP_INT_MAX);
+    }
+
+    /**
+     * Lengkapi telemarketing yang kosong di file import MSI dari baris lain atau Master Dealer pada region yang sama.
+     *
+     * @param  array<string, array<string, mixed>>  $dealers
+     * @return array<string, array<string, mixed>>
+     */
+    protected function fillImportedMsiTelemarketingByRegion(array $dealers): array
+    {
+        $batchByRegion = [];
+        foreach ($dealers as $dealer) {
+            $region = trim((string) ($dealer['region'] ?? ''));
+            $tele = trim((string) ($dealer['telemarketing'] ?? ''));
+            if ($region === '' || $tele === '' || $tele === '-') {
+                continue;
+            }
+            $batchByRegion[$region]['counts'][$tele] = ($batchByRegion[$region]['counts'][$tele] ?? 0) + 1;
+            $phone = trim((string) ($dealer['telemarketing_phone'] ?? ''));
+            if ($phone !== '' && $phone !== '-' && empty($batchByRegion[$region]['phones'][$tele])) {
+                $batchByRegion[$region]['phones'][$tele] = $phone;
+            }
+        }
+
+        $resolvedPerRegion = [];
+        foreach ($dealers as $kodeBt => $dealer) {
+            $region = trim((string) ($dealer['region'] ?? ''));
+            $tele = trim((string) ($dealer['telemarketing'] ?? ''));
+            if ($region === '' || ($tele !== '' && $tele !== '-')) {
+                continue;
+            }
+
+            if (! array_key_exists($region, $resolvedPerRegion)) {
+                if (! empty($batchByRegion[$region]['counts'])) {
+                    arsort($batchByRegion[$region]['counts']);
+                    $topName = (string) array_key_first($batchByRegion[$region]['counts']);
+                    $resolvedPerRegion[$region] = [
+                        'telemarketing' => $topName,
+                        'telemarketing_phone' => $batchByRegion[$region]['phones'][$topName] ?? null,
+                    ];
+                } else {
+                    $resolvedPerRegion[$region] = Dealer::defaultTelemarketingForRegion($region);
+                }
+            }
+
+            $match = $resolvedPerRegion[$region];
+            if ($match !== null) {
+                $dealers[$kodeBt]['telemarketing'] = $match['telemarketing'];
+                if (empty($dealers[$kodeBt]['telemarketing_phone']) && ! empty($match['telemarketing_phone'])) {
+                    $dealers[$kodeBt]['telemarketing_phone'] = $match['telemarketing_phone'];
+                }
+            }
+        }
+
+        return $dealers;
     }
 
     /**
