@@ -29,8 +29,21 @@
       <div class="px-4 sm:px-5 py-3 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p class="text-xs text-gray-500">{{ formatCount(pagination.total) }} baris</p>
 
-        <!-- Filter tahap & pencarian; di layar kecil cari di atas, tahap di bawahnya -->
+        <!-- Filter region, tahap & pencarian -->
         <div class="flex flex-col-reverse sm:flex-row sm:items-center gap-2">
+          <div class="relative sm:w-44">
+            <select
+              v-model="region"
+              @change="fetchRows(1)"
+              aria-label="Filter region"
+              class="h-9 w-full rounded-lg border border-gray-300 bg-white px-3 pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
+            >
+              <option value="">Semua Region</option>
+              <option v-for="reg in regions" :key="reg" :value="reg">{{ reg }}</option>
+            </select>
+            <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+          </div>
+
           <div class="relative sm:w-72">
             <select
               v-model="stage"
@@ -436,6 +449,8 @@ const { canEdit } = useAuth();
 const rows = ref([]);
 const counts = ref({});
 const stages = ref({});
+const regions = ref([]);
+const region = ref('');
 const stage = ref('all');
 const search = ref('');
 const loading = ref(false);
@@ -644,12 +659,14 @@ async function fetchRows(page = 1, { silent = false } = {}) {
   }
   try {
     const params = { page, per_page: pagination.per_page, stage: stage.value };
+    if (region.value) params.region = region.value;
     if (search.value.trim()) params.search = search.value.trim();
     const res = await axios.get('/api/data-program/approval-history', { params });
     if (!isLatest()) return;
     rows.value = res.data.data || [];
     counts.value = res.data.counts || {};
     stages.value = res.data.stages || {};
+    regions.value = res.data.regions || [];
     Object.assign(pagination, res.data.pagination || {});
   } catch (err) {
     if (!silent) errorMessage.value = 'Gagal memuat riwayat approval: ' + (err.response?.data?.message || err.message);
