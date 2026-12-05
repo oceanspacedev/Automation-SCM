@@ -356,16 +356,16 @@
                 <button
                   type="button"
                   class="w-9 h-9 rounded-full overflow-hidden border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center justify-center text-sm font-medium text-gray-700 dark:text-slate-200 transition cursor-pointer focus:outline-none focus:ring-1 focus:ring-gray-900 dark:focus:ring-white"
-                  :title="user.name || 'Akun Saya'"
+                  :title="user?.name || 'Akun Saya'"
                 >
-                  <img v-if="user.avatar_url" :src="user.avatar_url" alt="" class="w-full h-full object-cover" />
+                  <img v-if="user?.avatar_url" :src="user.avatar_url" alt="" class="w-full h-full object-cover" />
                   <span v-else>{{ userInitial }}</span>
                 </button>
               </PopoverTrigger>
               <PopoverContent align="end" :side-offset="8" class="w-80 max-w-[calc(100vw-1.5rem)] p-2 rounded-xl border border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl text-sm">
                 <div class="px-3 pt-2 pb-3 mb-1 border-b border-gray-100 dark:border-slate-800">
-                  <p class="font-medium text-gray-900 dark:text-slate-100 truncate">{{ user.name || 'Admin SCM' }}</p>
-                  <p class="text-xs text-gray-500 dark:text-slate-400 truncate mt-0.5">{{ user.email || '-' }}</p>
+                  <p class="font-medium text-gray-900 dark:text-slate-100 truncate">{{ user?.name || 'Admin SCM' }}</p>
+                  <p class="text-xs text-gray-500 dark:text-slate-400 truncate mt-0.5">{{ user?.email || '-' }}</p>
                 </div>
 
                 <router-link
@@ -512,8 +512,8 @@
       <!-- Profil & Logout Mobile -->
       <div class="p-3.5 border-t border-gray-100 dark:border-slate-800 space-y-2 mt-auto">
         <div class="px-2 py-1 text-xs">
-          <p class="font-medium text-gray-900 dark:text-white">{{ user.name || 'Admin SCM' }}</p>
-          <p class="text-gray-500 dark:text-slate-400 truncate text-[11px]">{{ user.email || '-' }}</p>
+          <p class="font-medium text-gray-900 dark:text-white">{{ user?.name || 'Admin SCM' }}</p>
+          <p class="text-gray-500 dark:text-slate-400 truncate text-[11px]">{{ user?.email || '-' }}</p>
         </div>
         <button
           @click="handleLogout"
@@ -561,6 +561,88 @@
         </div>
       </Transition>
     </Teleport>
+
+    <!-- Animasi halus & sambutan perpisahan saat Logout -->
+    <Teleport to="body">
+      <Transition
+        enter-active-class="transition-opacity duration-300 ease-out"
+        enter-from-class="opacity-0"
+        leave-active-class="transition-opacity duration-200 ease-in"
+        leave-to-class="opacity-0"
+      >
+        <div
+          v-if="isLoggingOut"
+          class="fixed inset-0 z-[80] bg-gray-50 dark:bg-[#0B1120] flex items-center justify-center p-6 font-sans"
+        >
+          <div class="w-full max-w-sm sm:max-w-md flex flex-col items-center justify-center text-center px-4 py-8 relative">
+            <div aria-hidden="true" class="pointer-events-none absolute inset-0 -z-10 flex items-center justify-center">
+              <div
+                :class="[
+                  'w-72 h-72 rounded-full blur-3xl logout-glow',
+                  companySlug === 'msi'
+                    ? 'bg-orange-500/15 dark:bg-orange-500/12'
+                    : 'bg-[#1769e0]/15 dark:bg-[#1769e0]/15',
+                ]"
+              ></div>
+            </div>
+
+            <div class="relative mb-7 flex items-center justify-center">
+              <div
+                :class="[
+                  'absolute -inset-4 rounded-full border transition-all duration-700 ease-out',
+                  companySlug === 'msi'
+                    ? 'border-orange-400/30 dark:border-orange-400/25'
+                    : 'border-[#1769e0]/30 dark:border-[#4a8df0]/30',
+                  logoutStage === 'loading' ? 'scale-100 opacity-100 logout-ring-pulse' : 'scale-125 opacity-0',
+                ]"
+              ></div>
+              <img
+                :src="companyLogo"
+                :alt="companyName"
+                class="company-mark h-14 sm:h-20 w-auto max-w-[160px] sm:max-w-[180px] object-contain logout-logo-enter"
+              />
+            </div>
+
+            <Transition name="logout-copy" mode="out-in">
+              <div v-if="logoutStage === 'loading'" key="logout-loading" class="w-full flex flex-col items-center space-y-3.5">
+                <div class="w-48 h-1 rounded-full bg-gray-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    :class="[
+                      'h-full rounded-full bg-gradient-to-r logout-progress-fill',
+                      companySlug === 'msi'
+                        ? 'from-orange-500 via-amber-400 to-orange-500'
+                        : 'from-[#1769e0] via-sky-400 to-[#1769e0]',
+                    ]"
+                  ></div>
+                </div>
+                <p class="text-xs font-medium tracking-wide text-gray-500 dark:text-slate-400">
+                  Mengakhiri sesi {{ company.shortName }}...
+                </p>
+              </div>
+
+              <div v-else key="logout-farewell" class="w-full flex flex-col items-center space-y-2.5">
+                <p
+                  :class="[
+                    'text-[11px] font-semibold uppercase tracking-[0.22em]',
+                    companySlug === 'msi'
+                      ? 'text-orange-600 dark:text-orange-400'
+                      : 'text-[#1769e0] dark:text-[#4a8df0]',
+                  ]"
+                >
+                  {{ companyName }}
+                </p>
+                <h2 class="text-xl sm:text-3xl font-bold tracking-tight text-gray-950 dark:text-white">
+                  Sampai Jumpa{{ logoutDisplayName ? `, ${logoutDisplayName}` : '' }}
+                </h2>
+                <p class="text-xs text-gray-500 dark:text-slate-400 pt-0.5">
+                  Sesi Anda telah ditutup dengan aman. Mengalihkan...
+                </p>
+              </div>
+            </Transition>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
@@ -568,7 +650,7 @@
 import { useCompany } from './composables/useCompany';
 const headerMenuStyle = 'inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-3 text-sm font-medium text-slate-600 transition-colors hover:bg-gray-100 hover:text-gray-950 focus-visible:outline-gray-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer';
 
-const { companySlug, companyName, companyLogo, getCompanyMeta, switchCompany } = useCompany();
+const { companySlug, company, companyName, companyLogo, getCompanyMeta, switchCompany } = useCompany();
 import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
@@ -607,6 +689,10 @@ const isMasterOpen = ref(false);
 const isPengaturanOpen = ref(false);
 const isProfileOpen = ref(false);
 const switchingTargetCompany = ref(null);
+const isLoggingOut = ref(false);
+const logoutStage = ref('loading');
+const logoutDisplayName = ref('');
+let logoutTimers = [];
 
 // Menu yang datanya dipisah per area: dropdown Jawa Barat / Jawa Tengah
 const areaMenus = computed(() => [
@@ -755,8 +841,30 @@ watch(isMobileNavOpen, (open) => {
 });
 
 const handleLogout = async () => {
-  await logout();
-  router.push('/login');
+  if (isLoggingOut.value) return;
+
+  isProfileOpen.value = false;
+  isMobileNavOpen.value = false;
+  logoutDisplayName.value = (user.value?.name || '').trim().split(' ')[0];
+  logoutStage.value = 'loading';
+  isLoggingOut.value = true;
+
+  logoutTimers.forEach((id) => clearTimeout(id));
+  logoutTimers = [];
+
+  await new Promise((resolve) => {
+    logoutTimers.push(setTimeout(() => {
+      logoutStage.value = 'farewell';
+    }, 950));
+    logoutTimers.push(setTimeout(resolve, 2350));
+  });
+
+  try {
+    await logout();
+  } finally {
+    await router.replace('/login');
+    isLoggingOut.value = false;
+  }
 };
 
 // Global AI Background Running State
@@ -824,6 +932,7 @@ watch(user, (value) => {
 onUnmounted(() => {
   if (pollTimer) clearInterval(pollTimer);
   if (completedTimer) clearTimeout(completedTimer);
+  logoutTimers.forEach((id) => clearTimeout(id));
 });
 </script>
 
@@ -840,5 +949,94 @@ onUnmounted(() => {
 .header-menu-active:is(.dark *) {
   background-color: #27272a;
   color: #fafafa;
+}
+
+.logout-copy-enter-active,
+.logout-copy-leave-active {
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1), transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.logout-copy-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.logout-copy-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.logout-logo-enter {
+  animation: logout-logo-pop 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes logout-logo-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.88) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.logout-progress-fill {
+  width: 0%;
+  animation: logout-progress 950ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes logout-progress {
+  0% {
+    width: 10%;
+  }
+  65% {
+    width: 78%;
+  }
+  100% {
+    width: 100%;
+  }
+}
+
+.logout-ring-pulse {
+  animation: logout-ring 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes logout-ring {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.9;
+  }
+}
+
+.logout-glow {
+  animation: logout-glow-breathe 2.6s ease-in-out infinite;
+}
+
+@keyframes logout-glow-breathe {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .logout-logo-enter,
+  .logout-progress-fill,
+  .logout-ring-pulse,
+  .logout-glow {
+    animation: none;
+    transition: none;
+  }
 }
 </style>

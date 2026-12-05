@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen flex flex-col justify-center items-center bg-gray-50 dark:bg-[#0B1120] text-gray-900 dark:text-slate-100 px-4 pt-14 pb-6 sm:py-8 font-sans transition-colors relative">
+  <div class="min-h-dvh flex flex-col justify-center items-center bg-gray-50 dark:bg-[#0B1120] text-gray-900 dark:text-slate-100 px-4 pt-14 pb-8 sm:py-10 font-sans transition-colors relative overflow-y-auto">
     <!-- Mode terang/gelap -->
     <button
       type="button"
@@ -17,7 +17,7 @@
       <div
         v-if="showMsiWelcome"
         key="company-welcome"
-        class="w-full max-w-md flex flex-col items-center justify-center text-center px-6 py-10 relative"
+        class="w-full max-w-sm sm:max-w-md flex flex-col items-center justify-center text-center px-4 sm:px-6 py-8 sm:py-10 relative"
       >
         <div
           aria-hidden="true"
@@ -46,13 +46,13 @@
           <img
             :src="welcomingCompany.logo"
             :alt="welcomingCompany.name"
-            class="company-mark h-16 sm:h-20 w-auto max-w-[180px] object-contain msi-logo-enter"
+            class="company-mark h-14 sm:h-20 w-auto max-w-[150px] sm:max-w-[180px] object-contain msi-logo-enter"
           />
         </div>
 
         <Transition name="msi-copy" mode="out-in">
           <div v-if="msiWelcomeStage === 'loading'" key="stage-loading" class="w-full flex flex-col items-center space-y-3.5">
-            <div class="w-48 h-1 rounded-full bg-gray-200 dark:bg-slate-800 overflow-hidden">
+            <div class="w-44 sm:w-48 h-1 rounded-full bg-gray-200 dark:bg-slate-800 overflow-hidden">
               <div
                 :class="[
                   'h-full rounded-full bg-gradient-to-r msi-progress-fill',
@@ -78,7 +78,7 @@
             >
               {{ welcomingCompany.name }}
             </p>
-            <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-gray-950 dark:text-white">
+            <h2 class="text-xl sm:text-3xl font-bold tracking-tight text-gray-950 dark:text-white">
               Selamat Datang{{ loggedInUser?.name ? `, ${loggedInUser.name.split(' ')[0]}` : '' }}
             </h2>
             <p class="text-xs text-gray-500 dark:text-slate-400 pt-0.5">
@@ -294,27 +294,27 @@
       <div
         v-else
         key="company-chooser"
-        class="w-full max-w-xl transition-all duration-200 ease-out"
+        class="w-full max-w-md sm:max-w-xl transition-all duration-200 ease-out"
         :class="isExitingChooser && 'opacity-0 -translate-y-1.5'"
       >
-        <div class="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm p-6 sm:p-7">
-          <div class="mb-5 chooser-item" style="--item-delay: 0ms">
-            <h1 class="text-lg font-semibold tracking-tight text-gray-950 dark:text-white">
+        <div class="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm p-4 sm:p-7">
+          <div class="mb-4 sm:mb-5 chooser-item" style="--item-delay: 0ms">
+            <h1 class="text-base sm:text-lg font-semibold tracking-tight text-gray-950 dark:text-white">
               Pilih Perusahaan
             </h1>
-            <p class="mt-1 text-sm text-gray-500 dark:text-slate-400">
+            <p class="mt-1 text-xs sm:text-sm text-gray-500 dark:text-slate-400">
               {{ loggedInUser?.name ? `Masuk sebagai ${loggedInUser.name}.` : 'Pilih badan usaha yang ingin dikelola.' }}
             </p>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div class="grid grid-cols-2 gap-2.5 sm:gap-3.5">
             <button
               v-for="(company, index) in availableCompanies"
               :key="company.slug"
               type="button"
               :disabled="Boolean(enteringCompany)"
               @click="selectCompany(company.slug)"
-              class="chooser-item group w-full flex flex-col items-center justify-between text-center rounded-xl border px-4 py-5 min-h-[172px] transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1769e0]/30"
+              class="chooser-item group w-full flex flex-col items-center justify-between text-center rounded-xl border px-2.5 py-4 sm:px-4 sm:py-5 min-h-[144px] sm:min-h-[172px] active:scale-[0.98] touch-manipulation transition-all duration-200 ease-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1769e0]/30"
               :class="[
                 enteringCompany === company.slug
                   ? 'border-[#1769e0] dark:border-[#4a8df0] bg-blue-50/40 dark:bg-slate-800/90'
@@ -324,19 +324,19 @@
               ]"
               :style="{ '--item-delay': `${60 + index * 60}ms` }"
             >
-              <span class="h-14 w-full shrink-0 flex items-center justify-center">
+              <span class="h-11 sm:h-14 w-full shrink-0 flex items-center justify-center">
                 <img
                   :src="company.logo"
                   :alt="company.name"
-                  class="company-mark max-h-12 max-w-[120px] w-auto object-contain transition-transform duration-200 ease-out group-hover:scale-[1.06]"
+                  class="company-mark max-h-9 sm:max-h-12 max-w-[92px] sm:max-w-[120px] w-auto object-contain transition-transform duration-200 ease-out group-hover:scale-[1.06]"
                 />
               </span>
 
-              <span class="mt-3.5 min-h-[2.25rem] flex items-center justify-center text-[13px] font-semibold leading-snug text-gray-950 dark:text-white">
+              <span class="mt-2.5 sm:mt-3.5 min-h-[2.25rem] flex items-center justify-center text-[11px] sm:text-[13px] font-semibold leading-snug text-balance text-gray-950 dark:text-white">
                 {{ company.name }}
               </span>
 
-              <span class="mt-2 inline-flex items-center gap-1 text-[11px] font-medium transition-colors"
+              <span class="mt-1.5 sm:mt-2 inline-flex items-center gap-1 text-[11px] font-medium transition-colors"
                 :class="enteringCompany === company.slug
                   ? 'text-[#1769e0] dark:text-[#4a8df0]'
                   : 'text-gray-400 group-hover:text-[#1769e0] dark:text-slate-400 dark:group-hover:text-[#4a8df0]'"
@@ -353,7 +353,7 @@
             </button>
           </div>
 
-          <div class="mt-5 pt-4 border-t border-gray-100 dark:border-slate-800 flex items-center justify-between text-xs chooser-item" style="--item-delay: 180ms">
+          <div class="mt-4 sm:mt-5 pt-3.5 sm:pt-4 border-t border-gray-100 dark:border-slate-800 flex flex-col-reverse sm:flex-row items-center justify-between gap-2 text-xs text-center sm:text-left chooser-item" style="--item-delay: 180ms">
             <span class="text-gray-400 dark:text-slate-500">Dapat diganti kapan saja di menu profil</span>
             <button
               type="button"
