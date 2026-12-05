@@ -325,25 +325,25 @@
 
       <!-- Table: Styled identically to Test Program for clean spreadsheet look -->
       <div ref="gridContainer" class="hidden md:block relative isolate overflow-auto max-h-[calc(100vh-330px)] min-h-[280px]" @scroll="refreshBoxes">
-        <table class="w-full text-left text-xs text-gray-900 border-collapse">
+        <table class="w-full text-left text-xs text-gray-900 border-separate border-spacing-0">
           <thead>
             <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold whitespace-nowrap">
               <!-- 1. No (Locked Top-Left) -->
-              <th scope="col" class="py-2.5 px-3 text-center w-[50px] min-w-[50px] max-w-[50px] border-r border-b border-gray-200 bg-gray-50 sticky left-0 top-0 z-40 shadow-[0_1px_0_0_#e5e7eb]" style="left: 0px; top: 0px;">No</th>
+              <th scope="col" class="sticky-th sticky-col-1 py-2.5 px-3 text-center w-[50px] min-w-[50px] max-w-[50px] border-r border-b border-gray-200 bg-gray-50 sticky left-0 top-0 z-[45] shadow-[0_1px_0_0_#e5e7eb]" style="left: 0px; top: 0px;">No</th>
               <!-- 2. Nama Dealer (Locked Top-Left) -->
-              <th scope="col" class="py-2.5 px-3 w-[180px] min-w-[180px] max-w-[180px] border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-40 shadow-[0_1px_0_0_#e5e7eb]" style="left: 50px; top: 0px;">
+              <th scope="col" class="sticky-th sticky-bridge sticky-col-2 py-2.5 px-3 w-[180px] min-w-[180px] max-w-[180px] border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-[44]" style="left: 50px; top: 0px;">
                 <span class="inline-flex items-center gap-1">Nama Dealer <ChevronDownIcon class="w-3.5 h-3.5 text-gray-400" /></span>
               </th>
               <!-- 3. Program (Locked Top-Left) -->
-              <th scope="col" class="py-2.5 px-3 w-[130px] min-w-[130px] max-w-[130px] border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-40 shadow-[0_1px_0_0_#e5e7eb]" style="left: 230px; top: 0px;">
+              <th scope="col" class="sticky-th sticky-bridge sticky-col-3 py-2.5 px-3 w-[130px] min-w-[130px] max-w-[130px] border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-[43]" style="left: 230px; top: 0px;">
                 <span class="inline-flex items-center gap-1">Program <ChevronDownIcon class="w-3.5 h-3.5 text-gray-400" /></span>
               </th>
               <!-- 4. Kode BT (Locked Top-Left) -->
-              <th scope="col" class="py-2.5 px-3 w-[100px] min-w-[100px] max-w-[100px] border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-40 shadow-[0_1px_0_0_#e5e7eb]" style="left: 360px; top: 0px;">
+              <th scope="col" class="sticky-th sticky-bridge sticky-col-4 py-2.5 px-3 w-[100px] min-w-[100px] max-w-[100px] border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-[42]" style="left: 360px; top: 0px;">
                 <span class="inline-flex items-center gap-1">Kode BT <ChevronDownIcon class="w-3.5 h-3.5 text-gray-400" /></span>
               </th>
               <!-- 5. Nama Program (Locked Top-Left with divider shadow) -->
-              <th scope="col" class="py-2.5 px-3 w-[240px] min-w-[240px] max-w-[240px] border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-40 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08),0_1px_0_0_#e5e7eb]" style="left: 460px; top: 0px;">
+              <th scope="col" class="sticky-th sticky-bridge-end sticky-col-5 py-2.5 px-3 w-[240px] min-w-[240px] max-w-[240px] border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-[41]" style="left: 460px; top: 0px;">
                 <span class="inline-flex items-center gap-1">Nama Program <ChevronDownIcon class="w-3.5 h-3.5 text-gray-400" /></span>
               </th>
               <!-- 6. Periode -->
@@ -417,7 +417,7 @@
               <th scope="col" class="py-2.5 px-3 text-center border-l border-b border-gray-200 bg-gray-50 sticky right-0 top-0 z-40 min-w-[205px] shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.08),0_1px_0_0_#e5e7eb]" style="right: 0px; top: 0px;">Aksi</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-200 bg-white" @click="canEdit && onGridClick($event)">
+          <tbody class="bg-white dark:bg-[#131D2F] [&>tr>td]:border-b [&>tr>td]:border-gray-200" @click="canEdit && onGridClick($event)">
             <!-- Loading State -->
             <tr v-if="isLoading && items.length === 0">
               <td colspan="59" class="py-8 text-center text-gray-500">
@@ -447,27 +447,27 @@
               class="group hover:bg-gray-50/70 text-gray-700 font-normal cursor-cell"
             >
               <!-- 1. No (Locked) -->
-              <td class="py-2.5 px-3 text-center w-[50px] min-w-[50px] max-w-[50px] border-r border-gray-100 whitespace-nowrap sticky left-0 z-20 bg-white group-hover:bg-gray-50 transition-colors" style="left: 0px;">
+              <td class="sticky-td py-2.5 px-3 text-center w-[50px] min-w-[50px] max-w-[50px] overflow-hidden border-r border-gray-100 whitespace-nowrap sticky left-0 z-[25] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]" style="left: 0px;">
                 {{ (pagination.current_page - 1) * pagination.per_page + idx + 1 }}
               </td>
 
               <!-- 2. Nama Dealer (Locked) -->
-              <td class="py-2.5 px-3 w-[180px] min-w-[180px] max-w-[180px] border-r border-gray-100 whitespace-normal sticky z-20 bg-white group-hover:bg-gray-50 transition-colors" style="left: 50px;">
+              <td class="sticky-td sticky-bridge py-2.5 px-3 w-[180px] min-w-[180px] max-w-[180px] overflow-hidden border-r border-gray-100 whitespace-normal sticky z-[24] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]" style="left: 50px;">
                 <div class="text-gray-700 break-words leading-snug" :title="row.dealer_name">{{ row.dealer_name || '-' }}</div>
               </td>
 
               <!-- 3. Program (Locked) -->
-              <td class="py-2.5 px-3 w-[130px] min-w-[130px] max-w-[130px] border-r border-gray-100 whitespace-nowrap sticky z-20 bg-white group-hover:bg-gray-50 transition-colors" style="left: 230px;">
+              <td class="sticky-td sticky-bridge py-2.5 px-3 w-[130px] min-w-[130px] max-w-[130px] overflow-hidden border-r border-gray-100 whitespace-nowrap sticky z-[23] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]" style="left: 230px;">
                 <div class="truncate" :title="row.program">{{ row.program || '-' }}</div>
               </td>
 
               <!-- 4. Kode BT (Locked) -->
-              <td class="py-2.5 px-3 w-[100px] min-w-[100px] max-w-[100px] border-r border-gray-100 whitespace-nowrap sticky z-20 bg-white group-hover:bg-gray-50 transition-colors" style="left: 360px;">
+              <td class="sticky-td sticky-bridge py-2.5 px-3 w-[100px] min-w-[100px] max-w-[100px] overflow-hidden border-r border-gray-100 whitespace-nowrap sticky z-[22] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]" style="left: 360px;">
                 <div class="truncate" :title="row.kode_bt">{{ row.kode_bt || '-' }}</div>
               </td>
 
               <!-- 5. Nama Program (Locked with divider shadow) -->
-              <td class="py-2.5 px-3 w-[240px] min-w-[240px] max-w-[240px] border-r border-gray-100 whitespace-normal sticky z-20 bg-white group-hover:bg-gray-50 transition-colors shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]" style="left: 460px;">
+              <td class="sticky-td sticky-bridge-end py-2.5 px-3 w-[240px] min-w-[240px] max-w-[240px] overflow-hidden border-r border-gray-100 whitespace-normal sticky z-[21] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]" style="left: 460px;">
                 <div class="text-gray-700 break-words leading-snug" :title="row.program_name">{{ row.program_name || '-' }}</div>
               </td>
 
@@ -833,7 +833,7 @@
 
               <!-- Kolom Aksi (Sticky Right di pojok kanan) -->
               <td
-                class="py-2 px-2.5 text-center border-l border-gray-100 whitespace-nowrap sticky right-0 z-20 bg-white group-hover:bg-gray-50 transition-colors shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.08)] min-w-[205px]"
+                class="py-2 px-2.5 text-center border-l border-gray-100 whitespace-nowrap sticky right-0 z-20 bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D] transition-colors shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.08)] dark:shadow-[-3px_0_8px_-2px_rgba(0,0,0,0.45)] min-w-[205px]"
                 style="right: 0px;"
               >
                 <div class="flex items-center justify-center gap-1">
@@ -1772,3 +1772,58 @@ onUnmounted(() => {
   document.removeEventListener('click', handleClickOutsideSpreadsheetDropdown);
 });
 </script>
+
+<style scoped>
+/* Menutup celah subpiksel (zoom / DPI scaling) di antara kolom sticky agar teks tabel tidak bocor saat di-scroll */
+.sticky-th {
+  --sticky-bg: #f9fafb;
+}
+
+.sticky-td {
+  --sticky-bg: #ffffff;
+}
+
+tr:hover .sticky-td {
+  --sticky-bg: #f9fafb;
+}
+
+:global(.dark) .sticky-th {
+  --sticky-bg: #0e1626;
+}
+
+:global(.dark) .sticky-td {
+  --sticky-bg: #131d2f;
+}
+
+:global(.dark) tr:hover .sticky-td {
+  --sticky-bg: #1b273d;
+}
+
+.sticky-th.sticky-bridge {
+  box-shadow: -4px 0 0 0 var(--sticky-bg), 0 1px 0 0 #e5e7eb;
+}
+
+.sticky-td.sticky-bridge {
+  box-shadow: -4px 0 0 0 var(--sticky-bg);
+}
+
+.sticky-th.sticky-bridge-end {
+  box-shadow: -4px 0 0 0 var(--sticky-bg), 3px 0 6px -2px rgba(0, 0, 0, 0.08), 0 1px 0 0 #e5e7eb;
+}
+
+.sticky-td.sticky-bridge-end {
+  box-shadow: -4px 0 0 0 var(--sticky-bg), 3px 0 6px -2px rgba(0, 0, 0, 0.08);
+}
+
+:global(.dark) .sticky-th.sticky-bridge {
+  box-shadow: -4px 0 0 0 var(--sticky-bg), 0 1px 0 0 #1f2e45;
+}
+
+:global(.dark) .sticky-th.sticky-bridge-end {
+  box-shadow: -4px 0 0 0 var(--sticky-bg), 3px 0 8px -2px rgba(0, 0, 0, 0.45), 0 1px 0 0 #1f2e45;
+}
+
+:global(.dark) .sticky-td.sticky-bridge-end {
+  box-shadow: -4px 0 0 0 var(--sticky-bg), 3px 0 8px -2px rgba(0, 0, 0, 0.45);
+}
+</style>
