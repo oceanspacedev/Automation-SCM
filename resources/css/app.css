@@ -216,7 +216,8 @@ input, button, select, textarea {
     background-color: #131D2F !important;
 }
 
-.dark table tbody tr:hover {
+.dark table tbody tr:hover,
+.dark table tbody tr:hover td.sticky {
     background-color: #1B273D !important;
 }
 
