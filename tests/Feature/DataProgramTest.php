@@ -122,6 +122,39 @@ class DataProgramTest extends TestCase
         $this->assertEquals('LIBRA CELL TALUN', $res2->json('items.0.dealer_name'));
     }
 
+    public function test_can_search_data_program_by_no_po_no_po_sj_and_no_sj(): void
+    {
+        DataProgram::create([
+            'row_hash' => 'hash_po_1',
+            'dealer_name' => 'TOKO PO ONE',
+            'kode_bt' => 'BT10001',
+            'no_po' => 'PO-REG-001',
+            'no_po_sj' => 'PO/SJ/2026/0099',
+            'no_sj' => 'SJ-8877',
+        ]);
+        DataProgram::create([
+            'row_hash' => 'hash_po_2',
+            'dealer_name' => 'TOKO LAIN',
+            'kode_bt' => 'BT10002',
+            'no_po' => 'PO-OTHER',
+            'no_po_sj' => 'PO/SJ/OTHER',
+            'no_sj' => 'SJ-OTHER',
+        ]);
+
+        foreach (['PO-REG-001', 'PO/SJ/2026/0099', 'SJ-8877'] as $term) {
+            $this->getJson('/api/data-program?search='.urlencode($term))
+                ->assertOk()
+                ->assertJsonPath('pagination.total', 1)
+                ->assertJsonPath('items.0.dealer_name', 'TOKO PO ONE');
+        }
+
+        $csv = $this->get('/api/data-program/export?search='.urlencode('PO/SJ/2026/0099'))
+            ->assertOk()
+            ->streamedContent();
+        $this->assertStringContainsString('TOKO PO ONE', $csv);
+        $this->assertStringNotContainsString('TOKO LAIN', $csv);
+    }
+
     public function test_can_filter_data_program_by_dealer(): void
     {
         foreach (['CV OLIVIA' => 2, 'LIBRA CELL TALUN' => 1] as $dealer => $rows) {
@@ -172,18 +205,34 @@ class DataProgramTest extends TestCase
 
     public function test_can_export_data_program_to_excel(): void
     {
+        ProgramSubmission::create([
+            'row_hash' => 'export-invoice-sub',
+            'no_faktur' => '04002600506475112',
+            'tgl_faktur' => '30/11/2026',
+        ]);
+
         DataProgram::create([
             'row_hash' => 'hash_excel_1',
             'dealer_name' => 'CV OLIVIA',
             'kode_bt' => 'BT03429',
             'program_name' => 'Program Realme 8 Pro',
             'region' => 'BIG CIREBON 2',
+            'wajib_pajak' => 'PKP',
+            'no_faktur_pajak' => '04002600506475112',
             'net_pay' => 196396,
             'program_2' => 'https://storage.completeselular.com/scm/CV%20OLIVIA/TF_123.pdf',
             'cn' => 'https://storage.completeselular.com/scm/CV%20OLIVIA/CN_123.pdf',
             'agrement' => 'https://storage.completeselular.com/scm/CV%20OLIVIA/AGR_123.pdf',
             'cek_fp' => 'https://storage.completeselular.com/scm/CV%20OLIVIA/FP_123.pdf',
             'cek_evidance' => 'https://storage.completeselular.com/scm/CV%20OLIVIA/KTP_123.pdf',
+        ]);
+
+        DataProgram::create([
+            'row_hash' => 'hash_excel_2',
+            'dealer_name' => 'TOKO NON PKP',
+            'kode_bt' => 'BT03430',
+            'wajib_pajak' => 'NON PKP',
+            'no_faktur_pajak' => '04002600506475112',
         ]);
 
         $response = $this->get('/api/data-program/export?format=xlsx');
@@ -196,13 +245,21 @@ class DataProgramTest extends TestCase
 
         $rows = $this->downloadedSpreadsheetRows($response);
         $this->assertSame('NAMA DEALER', $rows[0][0]);
+        $this->assertSame('NO FAKTUR PAJAK', $rows[0][22]);
+        $this->assertSame('TGL FP', $rows[0][23]);
         $this->assertSame('CV OLIVIA', $rows[1][0]);
         $this->assertSame('BT03429', $rows[1][2]);
-        $this->assertSame('Bukti TF', $rows[1][45]);
-        $this->assertSame('CN', $rows[1][46]);
-        $this->assertSame('Agreement', $rows[1][47]);
-        $this->assertSame('Cek FP', $rows[1][48]);
-        $this->assertSame('Cek Evidance', $rows[1][49]);
+        $this->assertSame('30/11/2026', $rows[1][23]);
+        $this->assertNull($rows[2][23]);
+        $this->assertSame('Bukti TF', $rows[1][46]);
+        $this->assertSame('CN', $rows[1][47]);
+        $this->assertSame('Agreement', $rows[1][48]);
+        $this->assertSame('Cek FP', $rows[1][49]);
+        $this->assertSame('Cek Evidance', $rows[1][50]);
+
+        $csv = $this->get('/api/data-program/export?format=csv')->assertOk()->streamedContent();
+        $this->assertStringContainsString('TGL FP', $csv);
+        $this->assertStringContainsString('30/11/2026', $csv);
     }
 
     public function test_can_receive_webhook_single_row(): void
