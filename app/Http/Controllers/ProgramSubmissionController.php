@@ -22,6 +22,7 @@ use App\Services\WhatsAppService;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -1294,7 +1295,7 @@ class ProgramSubmissionController extends Controller
         $taxFile = $request->file('tax_invoice_file');
 
         if ($cnFile && $agrFile && $cnFile->isValid() && $agrFile->isValid()) {
-            if ($cnFile->getClientOriginalName() === $agrFile->getClientOriginalName() && $cnFile->getSize() === $agrFile->getSize()) {
+            if ($this->areUploadedFilesIdentical($cnFile, $agrFile)) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Dokumen tidak boleh digabung! File yang diunggah untuk Credit Note dan Agreement sama persis. Harap pisahkan file dokumen khusus Credit Note saja dan Agreement saja.',
@@ -1303,7 +1304,7 @@ class ProgramSubmissionController extends Controller
             }
         }
         if ($cnFile && $taxFile && $cnFile->isValid() && $taxFile->isValid()) {
-            if ($cnFile->getClientOriginalName() === $taxFile->getClientOriginalName() && $cnFile->getSize() === $taxFile->getSize()) {
+            if ($this->areUploadedFilesIdentical($cnFile, $taxFile)) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Dokumen tidak boleh digabung! File yang diunggah untuk Credit Note dan Faktur Pajak sama persis. Harap pisahkan file dokumen.',
@@ -1312,7 +1313,7 @@ class ProgramSubmissionController extends Controller
             }
         }
         if ($agrFile && $taxFile && $agrFile->isValid() && $taxFile->isValid()) {
-            if ($agrFile->getClientOriginalName() === $taxFile->getClientOriginalName() && $agrFile->getSize() === $taxFile->getSize()) {
+            if ($this->areUploadedFilesIdentical($agrFile, $taxFile)) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Dokumen tidak boleh digabung! File yang diunggah untuk Agreement dan Faktur Pajak sama persis. Harap pisahkan file dokumen.',
@@ -1516,5 +1517,28 @@ class ProgramSubmissionController extends Controller
             'doc_validation' => $submission->doc_validation,
             'spreadsheet_pushed' => $sheetResult['success'] ?? false,
         ]);
+    }
+
+    /**
+     * Check whether two uploaded files have the same filename+size or identical binary contents.
+     */
+    private function areUploadedFilesIdentical(UploadedFile $first, UploadedFile $second): bool
+    {
+        if ($first->getClientOriginalName() === $second->getClientOriginalName() && $first->getSize() === $second->getSize()) {
+            return true;
+        }
+
+        $firstPath = $first->getRealPath();
+        $secondPath = $second->getRealPath();
+        if ($firstPath === false || $secondPath === false) {
+            return false;
+        }
+
+        $sample = @file_get_contents($firstPath, false, null, 0, 512);
+        if ($sample === false || trim($sample, "\0") === '') {
+            return false;
+        }
+
+        return sha1_file($firstPath) === sha1_file($secondPath);
     }
 }
