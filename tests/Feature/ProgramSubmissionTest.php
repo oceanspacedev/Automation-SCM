@@ -2880,4 +2880,76 @@ TEXT;
         $preRes->assertJsonPath('data.is_clean', true);
         $preRes->assertJsonPath('data.doc_validation.faktur.status', 'valid');
     }
+
+    public function test_rejects_identical_file_uploaded_with_different_names_for_cn_and_faktur_pajak(): void
+    {
+        config(['services.ai_router.api_key' => null, 'services.ai.api_key' => null]);
+
+        $sharedContent = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+        $cnFile = UploadedFile::fake()->createWithContent('cn_renamed.pdf', $sharedContent);
+        $taxFile = UploadedFile::fake()->createWithContent('faktur_renamed.pdf', $sharedContent);
+
+        $preRes = $this->postJson('/api/program-submissions/pre-validate', [
+            'program_name' => 'PROGRAM PEAKSEASON SEPTEMBER 2026',
+            'region' => 'BIG BANDUNG',
+            'id_real' => 'BT20003',
+            'dealer_name' => 'CV. CENTRA JAYA ABADI',
+            'sales_name' => 'SALES TEST',
+            'is_pkp' => '1',
+            'credit_note_file' => $cnFile,
+            'tax_invoice_file' => $taxFile,
+        ]);
+
+        $preRes->assertOk();
+        $preRes->assertJsonPath('data.has_merged', true);
+        $preRes->assertJsonPath('data.is_clean', false);
+        $this->assertStringStartsWith('DOKUMEN DIGABUNG', (string) $preRes->json('data.cek_dokumen'));
+
+        $submitRes = $this->postJson('/api/program-submissions/submit-form', [
+            'program_name' => 'PROGRAM PEAKSEASON SEPTEMBER 2026',
+            'region' => 'BIG BANDUNG',
+            'id_real' => 'BT20003',
+            'dealer_name' => 'CV. CENTRA JAYA ABADI',
+            'sales_name' => 'SALES TEST',
+            'whatsapp' => '081234567890',
+            'is_pkp' => '1',
+            'credit_note_file' => UploadedFile::fake()->createWithContent('cn_renamed.pdf', $sharedContent),
+            'tax_invoice_file' => UploadedFile::fake()->createWithContent('faktur_renamed.pdf', $sharedContent),
+        ]);
+
+        $submitRes->assertUnprocessable();
+        $submitRes->assertJsonPath('error_type', 'MERGED_DOCUMENTS');
+    }
+
+    public function test_heuristic_fallback_marks_single_file_containing_both_cn_and_faktur_pajak_as_merged(): void
+    {
+        Http::fake(['*' => Http::response([], 500)]);
+
+        $stream = "BT\n/F1 12 Tf\n72 720 Td\n(CREDIT NOTE CV. CENTRA JAYA ABADI FAKTUR PAJAK Pengusaha Kena Pajak 04002600507432489) Tj\nET";
+        $len = strlen($stream);
+        $minimalPdf = "%PDF-1.4\n"
+            ."1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+            ."2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+            ."3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n"
+            ."4 0 obj << /Length {$len} >> stream\n{$stream}\nendstream endobj\n"
+            ."5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n"
+            ."xref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000400 00000 n \n"
+            ."trailer << /Size 6 /Root 1 0 R >>\nstartxref\n468\n%%EOF";
+
+        $cnFile = UploadedFile::fake()->createWithContent('lampiran.pdf', $minimalPdf);
+
+        $result = app(DocumentAnalysisService::class)->inspectDocumentFiles([
+            'program_name' => 'PROGRAM TEST',
+            'dealer_name' => 'CV. CENTRA JAYA ABADI',
+            'is_pkp' => true,
+        ], [
+            'cn' => $cnFile,
+        ]);
+
+        $this->assertTrue($result['has_merged']);
+        $this->assertFalse($result['is_clean']);
+        $this->assertSame('invalid', $result['doc_validation']['cn']['status']);
+        $this->assertSame('merged', $result['doc_validation']['cn']['actual_type']);
+        $this->assertStringStartsWith('DOKUMEN DIGABUNG', $result['cek_dokumen']);
+    }
 }

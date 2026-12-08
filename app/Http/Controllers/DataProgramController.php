@@ -17,8 +17,10 @@ use App\Services\ProgramReconciliationService;
 use App\Services\SpreadsheetExport;
 use App\Services\WhatsAppService;
 use Exception;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use PhpOffice\PhpSpreadsheet\Exception as SpreadsheetException;
@@ -57,17 +59,7 @@ class DataProgramController extends Controller
 
         // 1. Text Search
         if ($search = trim((string) $request->input('search'))) {
-            $query->where(function ($q) use ($search) {
-                $q->where('dealer_name', 'like', "%{$search}%")
-                    ->orWhere('kode_bt', 'like', "%{$search}%")
-                    ->orWhere('program_name', 'like', "%{$search}%")
-                    ->orWhere('program', 'like', "%{$search}%")
-                    ->orWhere('sales_person', 'like', "%{$search}%")
-                    ->orWhere('id_gs', 'like', "%{$search}%")
-                    ->orWhere('no_po', 'like', "%{$search}%")
-                    ->orWhere('no_transaksi', 'like', "%{$search}%")
-                    ->orWhere('no_faktur_pajak', 'like', "%{$search}%");
-            });
+            $this->applySearchFilter($query, $search);
         }
 
         // 2. Region / Big Region Filter
@@ -139,21 +131,7 @@ class DataProgramController extends Controller
 
         $perPage = min(100, max(10, (int) $request->input('per_page', 50)));
         $items = $query->paginate($perPage);
-        $invoiceNumbers = $items->getCollection()->pluck('no_faktur_pajak')
-            ->filter(fn (?string $number): bool => filled($number) && $number !== '-')->unique();
-        $invoices = ProgramSubmission::whereIn('no_faktur', $invoiceNumbers)
-            ->whereNotNull('tgl_faktur')
-            ->where('tgl_faktur', '!=', '')
-            ->orderBy('id')
-            ->get(['area', 'brand', 'no_faktur', 'tgl_faktur', 'ppn'])
-            ->keyBy(fn (ProgramSubmission $invoice): string => "{$invoice->area}|{$invoice->brand}|{$invoice->no_faktur}");
-
-        foreach ($items as $item) {
-            $invoice = $invoices->get("{$item->area}|{$item->brand}|{$item->no_faktur_pajak}");
-            $item->tgl_fp = $invoice && $this->reconciliationService->isPkp($item, $invoice)
-                ? $invoice->tgl_faktur
-                : null;
-        }
+        $this->attachTglFp($items->getCollection());
 
         // Filter options for dropdowns (cached briefly or fetched distinctly)
         $regionOptions = DataProgram::whereNotNull('region')
@@ -311,17 +289,7 @@ class DataProgramController extends Controller
         }
 
         if ($search = trim((string) $request->input('search'))) {
-            $query->where(function ($q) use ($search) {
-                $q->where('dealer_name', 'like', "%{$search}%")
-                    ->orWhere('kode_bt', 'like', "%{$search}%")
-                    ->orWhere('program_name', 'like', "%{$search}%")
-                    ->orWhere('program', 'like', "%{$search}%")
-                    ->orWhere('sales_person', 'like', "%{$search}%")
-                    ->orWhere('id_gs', 'like', "%{$search}%")
-                    ->orWhere('no_po', 'like', "%{$search}%")
-                    ->orWhere('no_transaksi', 'like', "%{$search}%")
-                    ->orWhere('no_faktur_pajak', 'like', "%{$search}%");
-            });
+            $this->applySearchFilter($query, $search);
         }
 
         if ($region = trim((string) $request->input('region'))) {
@@ -359,7 +327,7 @@ class DataProgramController extends Controller
             'REGION', 'NO PO', 'ID GS', 'Status DL',
             'SALES PERSON', 'TELEMARKETING', 'WAJIB PAJAK', 'TRF PPH',
             'INCENTIVE', 'DPP', 'DPP LAIN', 'PPN', 'NILAI PPH', 'NET PAY',
-            'CEK PAJAK TARIF PPH', 'SELISIH', 'NOTE PPH', 'NO FAKTUR PAJAK',
+            'CEK PAJAK TARIF PPH', 'SELISIH', 'NOTE PPH', 'NO FAKTUR PAJAK', 'TGL FP',
             'KET FAKTUR PAJAK', 'NO PO/SJ', 'NO TRANSAKSI', 'Tgl Input',
             'Tgl Share CN', 'Lama Pending', 'Keterangan', 'CEK DOKUMEN',
             'STATUS POTONG BY PURCHASE', 'STATUS POTONG BY AR', 'TANGGAL POTONG/TF',
@@ -385,25 +353,30 @@ class DataProgramController extends Controller
                 return $trimmed;
             };
 
-            $rows = $query->lazy()->map(fn (DataProgram $r) => [
-                $r->dealer_name, $r->program, $r->kode_bt, $r->program_name, $r->periode,
-                $r->region, $r->no_po, $r->id_gs, $r->status_dl,
-                $r->sales_person, $r->telemarketing, $r->wajib_pajak, $r->trf_pph,
-                $r->incentive, $r->dpp, $r->dpp_lain, $r->ppn, $r->nilai_pph, $r->net_pay,
-                $r->cek_pajak_tarif, $r->selisih, $r->note_pph, $r->no_faktur_pajak,
-                $r->ket_faktur_pajak, $r->no_po_sj, $r->no_transaksi, $r->tgl_input,
-                $r->tgl_share_cn, $r->lama_pending, $r->keterangan, $r->cek_dokumen,
-                $r->status_potong_purchase, $r->status_potong_ar, $r->tgl_potong_tf,
-                $r->no_uid, $r->no_pembayaran, $r->tgl_input_bank_pph, $r->tf_status,
-                $r->tgl_proses, $r->tgl_sj, $r->no_sj, $r->info_bank, $r->pending_potongan,
-                $r->npwp, $r->nama_npwp,
-                $toLink($r->program_2, 'Bukti TF'),
-                $toLink($r->cn, 'CN'),
-                $toLink($r->agrement, 'Agreement'),
-                $toLink($r->cek_fp, 'Cek FP'),
-                $toLink($r->cek_evidance, 'Cek Evidance'),
-                $r->noted, $r->norek, $r->namrek, $r->bank, $r->big_region,
-            ]);
+            $rows = $query->lazy()->chunk(500)->flatMap(function ($chunk) use ($toLink) {
+                $chunkRows = $chunk->collect();
+                $this->attachTglFp($chunkRows);
+
+                return $chunkRows->map(fn (DataProgram $r) => [
+                    $r->dealer_name, $r->program, $r->kode_bt, $r->program_name, $r->periode,
+                    $r->region, $r->no_po, $r->id_gs, $r->status_dl,
+                    $r->sales_person, $r->telemarketing, $r->wajib_pajak, $r->trf_pph,
+                    $r->incentive, $r->dpp, $r->dpp_lain, $r->ppn, $r->nilai_pph, $r->net_pay,
+                    $r->cek_pajak_tarif, $r->selisih, $r->note_pph, $r->no_faktur_pajak, $r->tgl_fp,
+                    $r->ket_faktur_pajak, $r->no_po_sj, $r->no_transaksi, $r->tgl_input,
+                    $r->tgl_share_cn, $r->lama_pending, $r->keterangan, $r->cek_dokumen,
+                    $r->status_potong_purchase, $r->status_potong_ar, $r->tgl_potong_tf,
+                    $r->no_uid, $r->no_pembayaran, $r->tgl_input_bank_pph, $r->tf_status,
+                    $r->tgl_proses, $r->tgl_sj, $r->no_sj, $r->info_bank, $r->pending_potongan,
+                    $r->npwp, $r->nama_npwp,
+                    $toLink($r->program_2, 'Bukti TF'),
+                    $toLink($r->cn, 'CN'),
+                    $toLink($r->agrement, 'Agreement'),
+                    $toLink($r->cek_fp, 'Cek FP'),
+                    $toLink($r->cek_evidance, 'Cek Evidance'),
+                    $r->noted, $r->norek, $r->namrek, $r->bank, $r->big_region,
+                ]);
+            });
 
             return $spreadsheetExport->download(
                 'data_program_'.date('Ymd_His').'.xlsx',
@@ -417,14 +390,16 @@ class DataProgramController extends Controller
             $output = fopen('php://output', 'w');
             fputcsv($output, $headers);
 
-            $query->chunk(1000, function ($rows) use ($output) {
+            $query->chunk(1000, function (Collection $rows) use ($output) {
+                $this->attachTglFp($rows);
+
                 foreach ($rows as $r) {
                     fputcsv($output, [
                         $r->dealer_name, $r->program, $r->kode_bt, $r->program_name, $r->periode,
                         $r->region, $r->no_po, $r->id_gs, $r->status_dl,
                         $r->sales_person, $r->telemarketing, $r->wajib_pajak, $r->trf_pph,
                         $r->incentive, $r->dpp, $r->dpp_lain, $r->ppn, $r->nilai_pph, $r->net_pay,
-                        $r->cek_pajak_tarif, $r->selisih, $r->note_pph, $r->no_faktur_pajak,
+                        $r->cek_pajak_tarif, $r->selisih, $r->note_pph, $r->no_faktur_pajak, $r->tgl_fp,
                         $r->ket_faktur_pajak, $r->no_po_sj, $r->no_transaksi, $r->tgl_input,
                         $r->tgl_share_cn, $r->lama_pending, $r->keterangan, $r->cek_dokumen,
                         $r->status_potong_purchase, $r->status_potong_ar, $r->tgl_potong_tf,
@@ -440,6 +415,62 @@ class DataProgramController extends Controller
         }, 'data_program_'.date('Ymd_His').'.csv', [
             'Content-Type' => 'text/csv',
         ]);
+    }
+
+    /**
+     * Filter Data Program rows by text search across dealer, program, PO/SJ, transaction, and tax invoice fields.
+     *
+     * @param  Builder<DataProgram>  $query
+     */
+    protected function applySearchFilter(Builder $query, string $search): void
+    {
+        $query->where(function (Builder $q) use ($search): void {
+            $q->where('dealer_name', 'like', "%{$search}%")
+                ->orWhere('kode_bt', 'like', "%{$search}%")
+                ->orWhere('program_name', 'like', "%{$search}%")
+                ->orWhere('program', 'like', "%{$search}%")
+                ->orWhere('sales_person', 'like', "%{$search}%")
+                ->orWhere('id_gs', 'like', "%{$search}%")
+                ->orWhere('no_po', 'like', "%{$search}%")
+                ->orWhere('no_po_sj', 'like', "%{$search}%")
+                ->orWhere('no_sj', 'like', "%{$search}%")
+                ->orWhere('no_transaksi', 'like', "%{$search}%")
+                ->orWhere('no_faktur_pajak', 'like', "%{$search}%");
+        });
+    }
+
+    /**
+     * Attach Tgl FP from matching Program Submission for PKP Data Program rows.
+     *
+     * @param  Collection<int, DataProgram>  $rows
+     */
+    protected function attachTglFp(Collection $rows): void
+    {
+        $invoiceNumbers = $rows->pluck('no_faktur_pajak')
+            ->filter(fn (?string $number): bool => filled($number) && $number !== '-')
+            ->unique();
+
+        if ($invoiceNumbers->isEmpty()) {
+            foreach ($rows as $row) {
+                $row->tgl_fp = null;
+            }
+
+            return;
+        }
+
+        $invoices = ProgramSubmission::whereIn('no_faktur', $invoiceNumbers)
+            ->whereNotNull('tgl_faktur')
+            ->where('tgl_faktur', '!=', '')
+            ->orderBy('id')
+            ->get(['area', 'brand', 'no_faktur', 'tgl_faktur', 'ppn'])
+            ->keyBy(fn (ProgramSubmission $invoice): string => "{$invoice->area}|{$invoice->brand}|{$invoice->no_faktur}");
+
+        foreach ($rows as $row) {
+            $invoice = $invoices->get("{$row->area}|{$row->brand}|{$row->no_faktur_pajak}");
+            $row->tgl_fp = $invoice && $this->reconciliationService->isPkp($row, $invoice)
+                ? $invoice->tgl_faktur
+                : null;
+        }
     }
 
     /**

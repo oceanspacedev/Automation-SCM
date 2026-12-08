@@ -1348,8 +1348,11 @@ PROMPT;
 
             $hasCnKw = (bool) preg_match('/credit[\s_\-]*note|nota[\s_\-]*kredit|potongan|incentive|\bcn[_\-\s0-9]|^cn\./i', $haystack);
             $hasAgrKw = (bool) preg_match('/agreement|perjanjian|kesepakatan|pihak[\s_\-]*pertama|\bagr[_\-\s0-9]|^agr\./i', $haystack);
-            $hasFakturKw = (bool) preg_match('/faktur[\s_\-]*pajak|pengusaha[\s_\-]*kena[\s_\-]*pajak|010\.\d{3}/i', $haystack);
+            $hasFakturKw = (bool) preg_match('/faktur[\s_\-]*pajak|pengusaha[\s_\-]*kena[\s_\-]*pajak|010\.\d{3}|040\d{12,}/i', $haystack);
 
+            if (($hasCnKw && $hasFakturKw) || ($hasCnKw && $hasAgrKw) || ($hasAgrKw && $hasFakturKw)) {
+                return 'merged';
+            }
             if ($hasFakturKw && ! $hasCnKw) {
                 return 'faktur';
             }
@@ -1744,6 +1747,14 @@ PROMPT;
             'faktur' => $hasDoc($filesOrUrls['faktur'] ?? null),
         ];
 
+        $cnSample = $cnDataUri !== null && str_contains($cnDataUri, ',')
+            ? (string) base64_decode(substr($cnDataUri, strpos($cnDataUri, ',') + 1, 1024), true)
+            : '';
+        $hasIdenticalCnAndFaktur = $cnDataUri !== null
+            && $taxDataUri !== null
+            && trim($cnSample, "\0") !== ''
+            && sha1($cnDataUri) === sha1($taxDataUri);
+
         $parsed = null;
 
         // Try AI Vision Router if API key is configured
@@ -1934,6 +1945,20 @@ PROMPT;
             }
         }
 
+        if ($hasIdenticalCnAndFaktur) {
+            $parsed['has_merged'] = true;
+            $docValidation['cn'] = [
+                'status' => 'invalid',
+                'actual_type' => 'merged',
+                'message' => 'File Credit Note dan Faktur Pajak sama persis (digabung). Harap pisahkan dan unggah masing-masing dokumen di kolomnya.',
+            ];
+            $docValidation['faktur'] = [
+                'status' => 'invalid',
+                'actual_type' => 'merged',
+                'message' => 'File Credit Note dan Faktur Pajak sama persis (digabung). Harap pisahkan dan unggah masing-masing dokumen di kolomnya.',
+            ];
+        }
+
         $hasSwapped = false;
         $hasInvalid = false;
         $swapDetails = [];
@@ -2026,30 +2051,32 @@ PROMPT;
             }
         }
 
-        if ($dealerMismatch && $cnProgramMismatch) {
-            $docValidation['cn'] = [
-                'status' => 'invalid',
-                'actual_type' => 'cn',
-                'message' => "Nama dealer ('{$extractedDealerName}') dan program ('{$extractedCnProgram}') di dokumen berbeda dengan isian formulir (Dealer: '{$inputDealer}', Program: '{$inputProgram}').",
-            ];
-        } elseif ($dealerMismatch) {
-            $docValidation['cn'] = [
-                'status' => 'invalid',
-                'actual_type' => 'cn',
-                'message' => "Nama dealer di dokumen ('{$extractedDealerName}') berbeda dengan isian formulir ('{$inputDealer}').",
-            ];
-        } elseif ($cnProgramMismatch) {
-            $docValidation['cn'] = [
-                'status' => 'invalid',
-                'actual_type' => 'cn',
-                'message' => "Nama program di dokumen Credit Note ('{$extractedCnProgram}') berbeda dengan program yang dipilih ('{$inputProgram}').",
-            ];
-        } else {
-            if (isset($docValidation['cn']) && $docValidation['cn']['status'] === 'invalid') {
-                $cnMsg = strtolower($docValidation['cn']['message'] ?? '');
-                if (str_contains($cnMsg, 'dealer') || str_contains($cnMsg, 'program') || str_contains($cnMsg, 'berbeda')) {
-                    $docValidation['cn']['status'] = 'valid';
-                    $docValidation['cn']['message'] = 'Dokumen Credit Note terverifikasi.';
+        if (($docValidation['cn']['actual_type'] ?? '') !== 'merged') {
+            if ($dealerMismatch && $cnProgramMismatch) {
+                $docValidation['cn'] = [
+                    'status' => 'invalid',
+                    'actual_type' => 'cn',
+                    'message' => "Nama dealer ('{$extractedDealerName}') dan program ('{$extractedCnProgram}') di dokumen berbeda dengan isian formulir (Dealer: '{$inputDealer}', Program: '{$inputProgram}').",
+                ];
+            } elseif ($dealerMismatch) {
+                $docValidation['cn'] = [
+                    'status' => 'invalid',
+                    'actual_type' => 'cn',
+                    'message' => "Nama dealer di dokumen ('{$extractedDealerName}') berbeda dengan isian formulir ('{$inputDealer}').",
+                ];
+            } elseif ($cnProgramMismatch) {
+                $docValidation['cn'] = [
+                    'status' => 'invalid',
+                    'actual_type' => 'cn',
+                    'message' => "Nama program di dokumen Credit Note ('{$extractedCnProgram}') berbeda dengan program yang dipilih ('{$inputProgram}').",
+                ];
+            } else {
+                if (isset($docValidation['cn']) && $docValidation['cn']['status'] === 'invalid') {
+                    $cnMsg = strtolower($docValidation['cn']['message'] ?? '');
+                    if (str_contains($cnMsg, 'dealer') || str_contains($cnMsg, 'program') || str_contains($cnMsg, 'berbeda')) {
+                        $docValidation['cn']['status'] = 'valid';
+                        $docValidation['cn']['message'] = 'Dokumen Credit Note terverifikasi.';
+                    }
                 }
             }
         }
@@ -2227,6 +2254,7 @@ PROMPT;
             'success' => true,
             'is_clean' => $isClean,
             'has_swapped' => $hasSwapped,
+            'has_merged' => $hasMerged,
             'has_invalid' => $hasInvalid,
             'dealer_name' => $extractedDealerName,
             'dealer_mismatch' => $dealerMismatch,
@@ -2536,7 +2564,7 @@ Analisis Finansial & Pajak:
   - "valid": Dokumen ada diunggah, murni sesuai jenis slotnya, tidak digabung, dan data dealer/program cocok.
   - "swapped": Dokumen ada diunggah, tetapi isinya tertukar antar slot (contoh: slot Faktur diisi file CN atau Agr).
   - "invalid": Dokumen ada diunggah, tetapi isinya tidak sesuai:
-    * DOKUMEN DIGABUNG / MERGED: File memuat lebih dari satu jenis dokumen (contoh: di slot CN memuat lembar Agreement atau Faktur Pajak). DOKUMEN TIDAK BOLEH DIGABUNG! Slot CN harus murni CN saja dan slot Faktur murni Faktur Pajak saja.
+    * DOKUMEN DIGABUNG / MERGED: File memuat lebih dari satu jenis dokumen (contoh: PDF multi-halaman di mana Halaman 1 adalah Credit Note / Invoice dan Halaman 2 adalah Faktur Pajak, atau sebaliknya, atau di slot CN memuat lembar Agreement / Faktur Pajak). PERIKSA SELURUH HALAMAN pada setiap file PDF yang diunggah. DOKUMEN TIDAK BOLEH DIGABUNG! Slot CN harus murni CN/Invoice saja (1 jenis dokumen) dan slot Faktur harus murni Faktur Pajak saja (1 jenis dokumen).
       Jika terdeteksi dokumen digabung:
       - Tandai slot tersebut sebagai "invalid" (actual_type: "merged").
       - message: "Dokumen terdeteksi digabung dalam satu file. Dokumen tidak boleh digabung! Harap pisahkan dokumen dan unggah khusus [CN / Faktur] saja."
