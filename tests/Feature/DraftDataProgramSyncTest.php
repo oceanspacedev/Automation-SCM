@@ -2,11 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\Company;
+use App\Models\Customer;
 use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\Draft;
 use App\Models\MasterProgram;
 use App\Models\User;
+use App\Services\CompanyContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -437,5 +440,64 @@ class DraftDataProgramSyncTest extends TestCase
         $this->assertDatabaseMissing('data_programs', ['draft_id' => $d2->id]);
         $this->assertSame('ready', $d1->fresh()->status);
         $this->assertSame('ready', $d2->fresh()->status);
+    }
+
+    public function test_msi_data_program_returns_marketing_service_fee_remark_without_affecting_cv_top(): void
+    {
+        Http::fake();
+
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            Customer::create([
+                'code' => 'PT MSI',
+                'name' => 'PT MEDIA SELULAR INDONESIA',
+                'address' => 'Jalan Tuparev Cirebon',
+                'npwp' => '0317377463426600',
+                'is_active' => true,
+            ]);
+
+            $draft = Draft::create([
+                'cn_number' => '2611000272',
+                'kode_bt' => '004.046',
+                'dealer_code' => 'ID409841',
+                'dealer_name' => 'BSC PONSEL',
+                'support_amount' => 120000,
+                'item_name' => 'MARKETING SERVICE FEE Key Model SO Nov 2025 BSC PONSEL',
+                'program_name' => 'PROGRAM Key Model SO Nov 2025',
+                'invoice_type' => 'REGULAR',
+                'invoice_date' => '2026-01-01',
+                'status' => 'ready',
+            ]);
+
+            $this->postJson("/api/invoices/generate/{$draft->id}", ['bill_to' => 'PT MSI'], ['X-Company' => 'msi'])
+                ->assertOk();
+        });
+
+        $this->getJson('/api/data-program', ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('items.0.msi_remark', 'MARKETING SERVICE FEE Key Model SO Nov 2025 BSC PONSEL')
+            ->assertJsonPath('items.0.msi_tanggal_program', '1/1/2026')
+            ->assertJsonPath('items.0.msi_remark_ii', 'PROGRAM Key Model SO Nov 2025');
+
+        // CV TOP SELULAR keeps aging text in keterangan
+        $topDraft = Draft::create([
+            'cn_number' => 'CN-TOP-REMARK-1',
+            'dealer_name' => 'TOKO TOP',
+            'dealer_code' => 'DLR-TOP',
+            'support_amount' => 1000000,
+            'program_name' => 'PROGRAM TOP',
+            'invoice_type' => 'DSA',
+            'invoice_date' => now()->toDateString(),
+            'status' => 'ready',
+        ]);
+
+        $this->postJson("/api/invoices/generate/{$topDraft->id}")->assertOk();
+        $this->getJson('/api/data-program')
+            ->assertOk()
+            ->assertJsonPath('items.0.keterangan', 'KURANG DARI 30 HARI');
     }
 }

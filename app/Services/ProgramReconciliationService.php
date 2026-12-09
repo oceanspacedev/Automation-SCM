@@ -602,51 +602,12 @@ class ProgramReconciliationService
      */
     public function compareFakturWithDataProgram(DataProgram $dataProgram, array $fakturAmounts): array
     {
-        $fields = [
-            'dpp' => ['label' => 'DPP', 'dp' => (float) ($dataProgram->dpp ?? 0), 'faktur' => $fakturAmounts['dpp'] ?? null],
-            'dpp_lain' => ['label' => 'DPP Lain-lain', 'dp' => (float) ($dataProgram->dpp_lain ?? 0), 'faktur' => $fakturAmounts['dpp_lain'] ?? null],
-            'ppn' => ['label' => 'PPN', 'dp' => (float) ($dataProgram->ppn ?? 0), 'faktur' => $fakturAmounts['ppn'] ?? null],
-        ];
-
-        $evaluated = false;
-        $maxDiff = 0.0;
-        $mismatches = [];
-        $comparisons = [];
-
-        foreach ($fields as $field => $spec) {
-            if ($spec['dp'] <= 0 || $spec['faktur'] === null) {
-                continue;
-            }
-
-            $evaluated = true;
-            $fakturValue = (float) $spec['faktur'];
-            $diff = round(abs($spec['dp'] - $fakturValue), 2);
-            $matches = $diff <= self::FINANCIAL_TOLERANCE;
-            $maxDiff = max($maxDiff, $diff);
-
-            $entry = [
-                'field' => $field,
-                'label' => $spec['label'],
-                'dp' => $spec['dp'],
-                'faktur' => $fakturValue,
-                'diff' => $diff,
-                'matches' => $matches,
-            ];
-            $comparisons[] = $entry;
-
-            if (! $matches) {
-                unset($entry['matches']);
-                $mismatches[] = $entry;
-            }
-        }
-
-        return [
-            'evaluated' => $evaluated,
-            'matches' => $mismatches === [],
-            'max_diff' => $maxDiff,
-            'mismatches' => $mismatches,
-            'comparisons' => $comparisons,
-        ];
+        return $this->compareTotalsWithFaktur(
+            (float) ($dataProgram->dpp ?? 0),
+            (float) ($dataProgram->dpp_lain ?? 0),
+            (float) ($dataProgram->ppn ?? 0),
+            $fakturAmounts,
+        );
     }
 
     /**
@@ -687,6 +648,10 @@ class ProgramReconciliationService
 
         if (! empty($inspection['dp_program_mismatch'])) {
             return $inspection;
+        }
+
+        if (! app(CompanyContext::class)->isLegacy() && ! empty($inspection['cn_items']) && count((array) $inspection['cn_items']) > 1) {
+            return $this->applyMultiProgramFakturValidation($area, $brand, $storeCodes, $dealerName, $inspection);
         }
 
         $fakturAmounts = $this->fakturAmountsFromFinancial((array) ($inspection['financial'] ?? []));
@@ -764,6 +729,233 @@ class ProgramReconciliationService
         ];
 
         return $inspection;
+    }
+
+    /**
+     * Validate a single combined Faktur Pajak against multiple program items in an MSI invoice.
+     *
+     * @param  list<?string>  $storeCodes
+     * @param  array<string, mixed>  $inspection
+     * @return array<string, mixed>
+     */
+    protected function applyMultiProgramFakturValidation(
+        Area $area,
+        string $brand,
+        array $storeCodes,
+        ?string $dealerName,
+        array $inspection,
+    ): array {
+        $fakturAmounts = $this->fakturAmountsFromFinancial((array) ($inspection['financial'] ?? []));
+        if ($fakturAmounts['dpp'] === null && $fakturAmounts['dpp_lain'] === null && $fakturAmounts['ppn'] === null) {
+            return $inspection;
+        }
+
+        $cnItems = array_values((array) ($inspection['cn_items'] ?? []));
+        $storeCandidates = DataProgram::query()
+            ->where('area', $area->value)
+            ->where('brand', $brand)
+            ->get()
+            ->filter(fn (DataProgram $dp): bool => $this->matchesStore($dp, $storeCodes, $dealerName)
+                && ($this->isPkp($dp) || (float) ($dp->ppn ?? 0) > 0))
+            ->values();
+
+        if ($storeCandidates->isEmpty()) {
+            return $inspection;
+        }
+
+        $matchedDps = [];
+        $usedDpIds = [];
+        foreach ($cnItems as $item) {
+            $itemProg = trim((string) ($item['program_name'] ?? ''));
+            $itemDpp = (float) ($item['dpp'] ?? 0);
+            $best = null;
+            $bestDiff = null;
+
+            foreach ($storeCandidates as $dp) {
+                if (in_array($dp->id, $usedDpIds, true)) {
+                    continue;
+                }
+                if ($itemProg !== '' && ! $this->isProgramMatch($itemProg, $dp->program_name, $dp->periode, $dp->program)) {
+                    continue;
+                }
+                $diff = $itemDpp > 0 ? abs((float) ($dp->dpp ?? 0) - $itemDpp) : 0.0;
+                if ($itemDpp > 0 && $diff > self::FINANCIAL_TOLERANCE) {
+                    continue;
+                }
+                if ($best === null || $diff < $bestDiff) {
+                    $best = $dp;
+                    $bestDiff = $diff;
+                }
+            }
+
+            if ($best !== null) {
+                $matchedDps[] = $best;
+                $usedDpIds[] = $best->id;
+            }
+        }
+
+        $allItemsMatchedDp = count($matchedDps) === count($cnItems);
+        $expectedDpp = $allItemsMatchedDp
+            ? (float) collect($matchedDps)->sum(fn (DataProgram $dp): float => (float) ($dp->dpp ?? 0))
+            : (float) array_sum(array_map(static fn (array $item): float => (float) ($item['dpp'] ?? 0), $cnItems));
+        $expectedDppLain = $allItemsMatchedDp
+            ? (float) collect($matchedDps)->sum(fn (DataProgram $dp): float => (float) ($dp->dpp_lain ?? 0))
+            : (float) array_sum(array_map(static fn (array $item): float => (float) ($item['dpp_lain'] ?? 0), $cnItems));
+        $expectedPpn = $allItemsMatchedDp
+            ? (float) collect($matchedDps)->sum(fn (DataProgram $dp): float => (float) ($dp->ppn ?? 0))
+            : (float) array_sum(array_map(static fn (array $item): float => (float) ($item['ppn'] ?? 0), $cnItems));
+
+        $tolerance = max(self::FINANCIAL_TOLERANCE, count($cnItems) * self::FINANCIAL_TOLERANCE);
+        $combinedComparison = $this->compareTotalsWithFaktur($expectedDpp, $expectedDppLain, $expectedPpn, $fakturAmounts, $tolerance);
+        $evaluated = $combinedComparison['evaluated'];
+        $mismatches = $combinedComparison['mismatches'];
+
+        if (! $evaluated) {
+            return $inspection;
+        }
+
+        if ($mismatches === []) {
+            return [...$inspection, 'faktur_mismatch' => false, 'faktur_comparison' => $combinedComparison];
+        }
+
+        $summary = $this->formatFakturMismatchSummary($mismatches);
+        $message = "Nominal gabungan pada Faktur Pajak tidak sesuai dengan total program ({$summary}).";
+
+        $inspection['doc_validation']['faktur'] = [
+            'status' => 'invalid',
+            'actual_type' => 'faktur',
+            'message' => $message,
+        ];
+        $inspection['has_invalid'] = true;
+        $inspection['is_clean'] = false;
+        $inspection['status_potong_purchase'] = 'BELUM BISA POTONG';
+        $inspection['cek_dokumen'] = 'SELISIH NOMINAL FAKTUR';
+        $inspection['keterangan'] = $message;
+        $inspection['faktur_mismatch'] = true;
+        $inspection['faktur_comparison'] = [
+            'dp_summary' => sprintf(
+                'DPP Rp %s · DPP Lain Rp %s · PPN Rp %s',
+                number_format($expectedDpp, 0, ',', '.'),
+                number_format($expectedDppLain, 0, ',', '.'),
+                number_format($expectedPpn, 0, ',', '.')
+            ),
+            'faktur_summary' => sprintf(
+                'DPP %s · DPP Lain %s · PPN %s',
+                $fakturAmounts['dpp'] !== null ? 'Rp '.number_format($fakturAmounts['dpp'], 0, ',', '.') : '-',
+                $fakturAmounts['dpp_lain'] !== null ? 'Rp '.number_format($fakturAmounts['dpp_lain'], 0, ',', '.') : '-',
+                $fakturAmounts['ppn'] !== null ? 'Rp '.number_format($fakturAmounts['ppn'], 0, ',', '.') : '-'
+            ),
+            'details' => $combinedComparison,
+        ];
+
+        return $inspection;
+    }
+
+    /**
+     * Compare Faktur Pajak values against a Data Program row, accounting for MSI multi-program split submissions.
+     *
+     * @return array{
+     *     evaluated: bool,
+     *     matches: bool,
+     *     max_diff: float,
+     *     mismatches: list<array{field: string, label: string, dp: float, faktur: float, diff: float}>,
+     *     comparisons: list<array{field: string, label: string, dp: float, faktur: float, diff: float, matches: bool}>
+     * }
+     */
+    public function compareFakturForSubmission(DataProgram $dataProgram, ProgramSubmission $submission): array
+    {
+        $totalFaktur = $this->fakturAmountsForSubmission($submission);
+        $raw = is_array($submission->raw_data) ? $submission->raw_data : [];
+
+        if (! app(CompanyContext::class)->isLegacy()
+            && ! empty($raw['is_multi_program_item'])
+            && is_array($raw['item_faktur_amounts'] ?? null)
+        ) {
+            $cnItems = array_values((array) ($raw['cn_items'] ?? []));
+            $itemCount = max(1, count($cnItems));
+            $tolerance = max(self::FINANCIAL_TOLERANCE, $itemCount * self::FINANCIAL_TOLERANCE);
+
+            if ($cnItems !== []) {
+                $sumDpp = (float) array_sum(array_map(static fn (array $item): float => (float) ($item['dpp'] ?? 0), $cnItems));
+                $sumDppLain = (float) array_sum(array_map(static fn (array $item): float => (float) ($item['dpp_lain'] ?? 0), $cnItems));
+                $sumPpn = (float) array_sum(array_map(static fn (array $item): float => (float) ($item['ppn'] ?? 0), $cnItems));
+
+                $combinedCheck = $this->compareTotalsWithFaktur($sumDpp, $sumDppLain, $sumPpn, $totalFaktur, $tolerance);
+                if ($combinedCheck['evaluated'] && ! $combinedCheck['matches']) {
+                    return $combinedCheck;
+                }
+            }
+
+            return $this->compareFakturWithDataProgram($dataProgram, $raw['item_faktur_amounts']);
+        }
+
+        return $this->compareFakturWithDataProgram($dataProgram, $totalFaktur);
+    }
+
+    /**
+     * Compare arbitrary target DPP/DPP Lain/PPN totals against extracted Faktur Pajak amounts.
+     *
+     * @param  array{dpp?: ?float, dpp_lain?: ?float, ppn?: ?float}  $fakturAmounts
+     * @return array{
+     *     evaluated: bool,
+     *     matches: bool,
+     *     max_diff: float,
+     *     mismatches: list<array{field: string, label: string, dp: float, faktur: float, diff: float}>,
+     *     comparisons: list<array{field: string, label: string, dp: float, faktur: float, diff: float, matches: bool}>
+     * }
+     */
+    protected function compareTotalsWithFaktur(
+        float $dpp,
+        float $dppLain,
+        float $ppn,
+        array $fakturAmounts,
+        float $tolerance = self::FINANCIAL_TOLERANCE,
+    ): array {
+        $fields = [
+            'dpp' => ['label' => 'DPP', 'dp' => $dpp, 'faktur' => $fakturAmounts['dpp'] ?? null],
+            'dpp_lain' => ['label' => 'DPP Lain-lain', 'dp' => $dppLain, 'faktur' => $fakturAmounts['dpp_lain'] ?? null],
+            'ppn' => ['label' => 'PPN', 'dp' => $ppn, 'faktur' => $fakturAmounts['ppn'] ?? null],
+        ];
+
+        $evaluated = false;
+        $maxDiff = 0.0;
+        $mismatches = [];
+        $comparisons = [];
+
+        foreach ($fields as $field => $spec) {
+            if ($spec['dp'] <= 0 || $spec['faktur'] === null) {
+                continue;
+            }
+
+            $evaluated = true;
+            $fakturValue = (float) $spec['faktur'];
+            $diff = round(abs($spec['dp'] - $fakturValue), 2);
+            $matches = $diff <= $tolerance;
+            $maxDiff = max($maxDiff, $diff);
+
+            $entry = [
+                'field' => $field,
+                'label' => $spec['label'],
+                'dp' => $spec['dp'],
+                'faktur' => $fakturValue,
+                'diff' => $diff,
+                'matches' => $matches,
+            ];
+            $comparisons[] = $entry;
+
+            if (! $matches) {
+                unset($entry['matches']);
+                $mismatches[] = $entry;
+            }
+        }
+
+        return [
+            'evaluated' => $evaluated,
+            'matches' => $mismatches === [],
+            'max_diff' => $maxDiff,
+            'mismatches' => $mismatches,
+            'comparisons' => $comparisons,
+        ];
     }
 
     /**
@@ -988,6 +1180,15 @@ class ProgramReconciliationService
         $dpDpp = (float) ($dataProgram->dpp ?? 0);
         $subDpp = (float) ($sub->dpp ?? 0);
 
+        $isMsiMultiItem = ! app(CompanyContext::class)->isLegacy() && ! empty($sub->raw_data['is_multi_program_item']);
+        if ($isMsiMultiItem && (($dpDpp > 0 && $subDpp > 0) || ($dpNet > 0 && $subNet > 0))) {
+            $dppMatches = $dpDpp > 0 && $subDpp > 0 && abs($dpDpp - $subDpp) <= self::FINANCIAL_TOLERANCE;
+            $netMatches = $dpNet > 0 && $subNet > 0 && abs($dpNet - $subNet) <= self::FINANCIAL_TOLERANCE;
+            if (! $dppMatches && ! $netMatches) {
+                return null;
+            }
+        }
+
         if ($dpNet > 0 && $subNet > 0 && abs($dpNet - $subNet) <= self::FINANCIAL_TOLERANCE) {
             $score += 45;
         } elseif ($dpDpp > 0 && $subDpp > 0 && abs($dpDpp - $subDpp) <= self::FINANCIAL_TOLERANCE) {
@@ -1031,7 +1232,7 @@ class ProgramReconciliationService
 
         $isPkp = $this->isPkp($dataProgram, $sub);
         if ($isPkp && $hasFaktur) {
-            $fakturComparison = $this->compareFakturWithDataProgram($dataProgram, $this->fakturAmountsForSubmission($sub));
+            $fakturComparison = $this->compareFakturForSubmission($dataProgram, $sub);
             if ($fakturComparison['evaluated']) {
                 $score += $fakturComparison['matches'] ? 15 : -15;
             }
@@ -1303,7 +1504,7 @@ class ProgramReconciliationService
         $isPkp = $this->isPkp($dataProgram, $submission);
         $fakturComparison = ['evaluated' => false, 'matches' => true, 'max_diff' => 0.0, 'mismatches' => [], 'comparisons' => []];
         if ($isPkp && $hasFaktur) {
-            $fakturComparison = $this->compareFakturWithDataProgram($dataProgram, $this->fakturAmountsForSubmission($submission));
+            $fakturComparison = $this->compareFakturForSubmission($dataProgram, $submission);
         }
         $hasFakturMatch = $fakturComparison['matches'];
 

@@ -13,8 +13,26 @@
               PROGRAM {{ brandLabel }} {{ area.short }}
             </h1>
             <p class="text-sm text-gray-800 font-normal">
-              Tanggapan Anda telah direkam.
+              <template v-if="isMsiCompany && submittedSpreadSummary && submittedSpreadSummary.spreadCount > 1">
+                Tanggapan Anda telah direkam untuk <strong>{{ submittedSpreadSummary.spreadCount }} program</strong> dalam satu unggahan ({{ submittedSpreadSummary.matchedCount }} langsung cocok ke Data Program).
+              </template>
+              <template v-else>
+                Tanggapan Anda telah direkam.
+              </template>
             </p>
+            <ul
+              v-if="isMsiCompany && submittedSpreadSummary && submittedSpreadSummary.submissions.length > 1"
+              class="text-xs text-gray-700 bg-gray-50 border border-gray-200 rounded-lg divide-y divide-gray-200"
+            >
+              <li
+                v-for="(item, idx) in submittedSpreadSummary.submissions"
+                :key="item.id || idx"
+                class="px-3 py-2 flex items-center justify-between gap-3"
+              >
+                <span class="font-medium text-gray-900">{{ item.program_name }}</span>
+                <span class="text-gray-500 whitespace-nowrap">DPP Rp {{ formatNumber(item.dpp) }}</span>
+              </li>
+            </ul>
             <div class="pt-2">
               <a
                 href="#"
@@ -265,13 +283,74 @@
           :class="validationErrors.program_name ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200'"
         >
           <div class="space-y-1">
-            <label class="block text-sm sm:text-base font-medium text-gray-900">
-              NAMA PROGRAM <span class="text-rose-500">*</span>
-            </label>
-            <p class="text-xs text-gray-500">Pilih salah satu program {{ brand.name }} yang diajukan.</p>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <label class="block text-sm sm:text-base font-medium text-gray-900">
+                NAMA PROGRAM <span class="text-rose-500">*</span>
+              </label>
+              <span
+                v-if="isMsiCompany && !form.auto_detect_programs && form.program_names.length"
+                class="text-xs font-medium text-[#1a73e8] bg-blue-50 px-2.5 py-0.5 rounded-full"
+              >
+                {{ form.program_names.length }} program dipilih
+              </span>
+            </div>
+            <p class="text-xs text-gray-500">
+              <template v-if="isMsiCompany">
+                Pilih satu atau beberapa program {{ brand.name }} dalam 1 invoice, atau aktifkan deteksi otomatis dari dokumen Invoice/CN.
+              </template>
+              <template v-else>
+                Pilih salah satu program {{ brand.name }} yang diajukan.
+              </template>
+            </p>
           </div>
 
-          <div class="space-y-2.5 pt-1">
+          <!-- KHUSUS MSI: Hybrid Deteksi Otomatis AI + Multi-Select Checkbox -->
+          <div v-if="isMsiCompany" class="space-y-3 pt-1">
+            <label
+              class="flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition"
+              :class="form.auto_detect_programs ? 'bg-blue-50/70 border-[#1a73e8]' : 'bg-gray-50/70 border-gray-200 hover:bg-gray-50'"
+            >
+              <input
+                type="checkbox"
+                v-model="form.auto_detect_programs"
+                @change="handleAutoDetectProgramsToggle"
+                class="w-4 h-4 mt-0.5 shrink-0 accent-[#1a73e8] rounded border-gray-300 cursor-pointer"
+              />
+              <div class="space-y-0.5">
+                <span class="block text-xs sm:text-sm font-medium text-gray-900">
+                  Deteksi otomatis semua program dari dokumen Invoice / Credit Note
+                </span>
+                <span class="block text-[11px] text-gray-500">
+                  Cocok jika 1 Invoice berisi banyak program sekaligus; AI akan membaca tiap baris program dan menyebarkannya ke Data Program.
+                </span>
+              </div>
+            </label>
+
+            <div class="sm:columns-2 sm:gap-x-4" :class="form.auto_detect_programs ? 'opacity-50' : ''">
+              <label
+                v-for="prog in defaultProgramsList"
+                :key="prog"
+                class="flex items-start gap-3 p-2 mb-1 rounded-lg hover:bg-gray-50 cursor-pointer transition group break-inside-avoid"
+              >
+                <input
+                  type="checkbox"
+                  :value="prog"
+                  :checked="form.program_names.includes(prog)"
+                  @change="toggleMsiProgram(prog)"
+                  class="w-4 h-4 mt-0.5 shrink-0 accent-[#1a73e8] rounded border-gray-300 cursor-pointer"
+                />
+                <span
+                  class="text-xs sm:text-sm text-gray-800 leading-snug transition"
+                  :class="form.program_names.includes(prog) ? 'font-semibold text-gray-950' : 'font-normal'"
+                >
+                  {{ prog }}
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <!-- CV TOP SELULAR (Legacy): Tetap radio pilihan tunggal seperti semula -->
+          <div v-else class="space-y-2.5 pt-1">
             <!-- Dua kolom di layar lebar (urut dari atas ke bawah), satu kolom di HP -->
             <div class="sm:columns-2 sm:gap-x-4">
             <label
@@ -467,7 +546,12 @@
               DOKUMEN CREDIT NOTE/INVOICE <span class="text-rose-500">*</span>
             </label>
             <p class="text-xs text-gray-500">
-              Upload 1 file yang didukung: PDF, document, drawing, atau image. Maks 10 MB.
+              <template v-if="showMsiPkpDealerNota">
+                Upload Invoice / Credit Note dari MSI (1 file PDF/gambar, maks 15 MB). Dokumen ini yang akan dibaca oleh analisis AI.
+              </template>
+              <template v-else>
+                Upload 1 file yang didukung: PDF, document, drawing, atau image. Maks 10 MB.
+              </template>
             </p>
           </div>
 
@@ -538,6 +622,68 @@
           <div v-if="validationErrors.credit_note" class="flex items-center gap-1.5 text-xs text-rose-600 pt-1">
             <AlertCircleIcon class="w-4 h-4 shrink-0" />
             <span>{{ validationErrors.credit_note }}</span>
+          </div>
+
+          <!-- Upload ke-2 KHUSUS MSI + PKP: Nota / Invoice dari Dealer (digabung ke 1 PDF, AI tetap analisis CN MSI) -->
+          <div
+            v-if="showMsiPkpDealerNota"
+            class="mt-4 pt-4 border-t border-dashed border-gray-200 space-y-3"
+          >
+            <div class="space-y-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <label class="block text-xs sm:text-sm font-medium text-gray-900">
+                  NOTA / INVOICE DARI DEALER (PKP)
+                </label>
+                <span class="text-[11px] font-normal text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
+                  Opsional · Digabung ke CN
+                </span>
+              </div>
+              <p class="text-xs text-gray-500">
+                Unggah 1 PDF berisi 1–3 nota dealer atau beberapa foto nota sekaligus (PDF, JPG, PNG, WEBP). Saat dikirim, file akan digabung otomatis dengan CN/Invoice MSI menjadi 1 PDF; analisis AI tetap membaca CN/Invoice dari MSI.
+              </p>
+            </div>
+
+            <input
+              type="file"
+              ref="dealerCnFileInputRef"
+              multiple
+              @change="handleDealerCnFilesChange"
+              accept=".pdf,.jpg,.jpeg,.png,.webp"
+              class="hidden"
+            />
+
+            <div v-if="files.dealer_credit_notes.length > 0" class="space-y-2">
+              <div
+                v-for="(notaFile, idx) in files.dealer_credit_notes"
+                :key="`${notaFile.name}-${notaFile.size}-${idx}`"
+                class="flex items-center justify-between p-3 rounded-lg border border-gray-200 bg-gray-50/50 text-xs"
+              >
+                <div class="flex items-center gap-2.5 min-w-0 pr-2">
+                  <FileTextIcon class="w-4 h-4 text-gray-500 shrink-0" />
+                  <div class="min-w-0">
+                    <p class="font-medium text-gray-900 truncate">{{ notaFile.name }}</p>
+                    <p class="text-[11px] text-gray-400">{{ formatFileSize(notaFile.size) }}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  @click="removeDealerCnFile(idx)"
+                  class="p-1 text-gray-400 hover:text-rose-600 rounded-md transition cursor-pointer shrink-0"
+                  title="Hapus nota ini"
+                >
+                  <XIcon class="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              @click="openFilePicker('dealer_cn')"
+              class="h-9 px-4 inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-medium text-gray-700 shadow-2xs transition cursor-pointer"
+            >
+              <UploadCloudIcon class="w-4 h-4 text-gray-500" />
+              <span>{{ files.dealer_credit_notes.length > 0 ? 'Tambah file nota lain' : 'Tambahkan nota dealer' }}</span>
+            </button>
           </div>
         </div>
 
@@ -737,6 +883,15 @@
                   <dd class="text-gray-900 font-medium break-words">{{ row.docValue || '—' }}</dd>
                 </dl>
                 <p v-else-if="!row.ok && row.message" class="mt-1 text-xs text-gray-600">{{ row.message }}</p>
+                <ul
+                  v-if="row.key === 'cn_program' && isMsiCompany && aiAnalysis.cnItems.length > 1"
+                  class="mt-1.5 space-y-1 text-xs text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2"
+                >
+                  <li v-for="(item, idx) in aiAnalysis.cnItems" :key="idx" class="flex items-center justify-between gap-2">
+                    <span class="truncate">{{ idx + 1 }}. {{ item.program_name }}</span>
+                    <span class="text-gray-500 whitespace-nowrap">DPP Rp {{ formatNumber(item.dpp) }}</span>
+                  </li>
+                </ul>
               </div>
 
               <button
@@ -837,9 +992,11 @@
 <script setup>
 import { useCompany } from '../../composables/useCompany';
 const { companyName, companySlug } = useCompany();
+const isMsiCompany = computed(() => companySlug !== 'top');
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import axios from 'axios';
 import { notify, confirmAction } from '@/composables/useNotify';
+import { mergeDocumentsToPdf } from '@/lib/mergePdf';
 import { useArea } from '@/composables/useArea';
 import { DEFAULT_BRAND, useBrands } from '@/composables/useBrands';
 import {
@@ -901,6 +1058,8 @@ const salesDropdownRef = ref(null);
 
 const form = reactive({
   program_name: '',
+  program_names: [],
+  auto_detect_programs: false,
   region: '',
   id_real: '',
   kode_bt: '',
@@ -961,10 +1120,17 @@ function applyMasterDealerTax(dealer) {
   dealerTaxStatus.value = typeof dealer?.is_pkp === 'boolean'
     ? { npwpType: dealer.npwp_type, isPkp: dealer.is_pkp }
     : null;
+  if (dealer?.is_pkp !== true) {
+    files.dealer_credit_notes = [];
+    if (dealerCnFileInputRef.value) dealerCnFileInputRef.value.value = '';
+  }
 }
+
+const showMsiPkpDealerNota = computed(() => isMsiCompany.value && dealerTaxStatus.value?.isPkp === true);
 
 const files = reactive({
   credit_note: null,
+  dealer_credit_notes: [],
   agreement: null,
   tax_invoice: null,
 });
@@ -1026,6 +1192,7 @@ const aiAnalysis = reactive({
   dealerMismatch: false,
   extractedCnProgramName: '',
   cnProgramMismatch: false,
+  cnItems: [],
   // CN tanpa nama program: program di Data Program yang nominalnya sama, bila berbeda dengan pilihan formulir
   dpProgramName: '',
   dpProgramMismatch: false,
@@ -1090,8 +1257,14 @@ const analysisRows = computed(() => {
   if (isDealerFilled) {
     compare('cn_dealer', 'cn', 'Nama dealer di Credit Note', form.dealer_name, aiAnalysis.extractedDealerName, aiAnalysis.dealerMismatch, applyDealerFromCn);
   }
-  compare('cn_program', 'cn', 'Program di Credit Note', form.program_name, aiAnalysis.extractedCnProgramName, aiAnalysis.cnProgramMismatch,
-    defaultProgramsList.value.includes(aiAnalysis.extractedCnProgramName) ? applyProgramFromCn : null);
+  const formProgramLabel = isMsiCompany.value
+    ? (form.auto_detect_programs ? 'Deteksi Otomatis AI' : (form.program_names.length ? form.program_names.join(', ') : form.program_name))
+    : form.program_name;
+  const programLabel = (isMsiCompany.value && aiAnalysis.cnItems.length > 1)
+    ? `Program di Credit Note (${aiAnalysis.cnItems.length} item)`
+    : 'Program di Credit Note';
+  compare('cn_program', 'cn', programLabel, formProgramLabel, aiAnalysis.extractedCnProgramName, aiAnalysis.cnProgramMismatch,
+    (!isMsiCompany.value || aiAnalysis.cnItems.length <= 1) && defaultProgramsList.value.includes(aiAnalysis.extractedCnProgramName) ? applyProgramFromCn : null);
 
   if (aiAnalysis.dpProgramMismatch) {
     rows.push({
@@ -1169,6 +1342,7 @@ function clearDocumentAnalysis(docKey) {
   if (docKey === 'cn') {
     aiAnalysis.extractedDealerName = '';
     aiAnalysis.extractedCnProgramName = '';
+    aiAnalysis.cnItems = [];
     aiAnalysis.dealerMismatch = false;
     aiAnalysis.cnProgramMismatch = false;
     aiAnalysis.dpProgramName = '';
@@ -1184,6 +1358,7 @@ const isSubmitting = ref(false);
 const submitProgressText = ref('Mengirim...');
 const isSubmitted = ref(false);
 const submittedData = ref(null);
+const submittedSpreadSummary = ref(null);
 
 const validationModal = reactive({
   isOpen: false,
@@ -1200,6 +1375,7 @@ function openValidationModal({ title, message, details = [] }) {
 }
 
 const cnFileInputRef = ref(null);
+const dealerCnFileInputRef = ref(null);
 const agrFileInputRef = ref(null);
 const taxFileInputRef = ref(null);
 
@@ -1256,7 +1432,31 @@ async function fetchFormOptions() {
 function handleProgramChange(prog) {
   if (!defaultProgramsList.value.includes(prog)) return;
   form.program_name = prog;
+  if (isMsiCompany.value) {
+    form.program_names = [prog];
+    form.auto_detect_programs = false;
+  }
   validationErrors.program_name = '';
+}
+
+function toggleMsiProgram(prog) {
+  form.auto_detect_programs = false;
+  const idx = form.program_names.indexOf(prog);
+  if (idx >= 0) {
+    form.program_names.splice(idx, 1);
+  } else {
+    form.program_names.push(prog);
+  }
+  form.program_name = form.program_names.join(', ');
+  validationErrors.program_name = '';
+}
+
+function handleAutoDetectProgramsToggle() {
+  if (form.auto_detect_programs) {
+    form.program_names = [];
+    form.program_name = '';
+    validationErrors.program_name = '';
+  }
 }
 
 function selectSales(sales) {
@@ -1399,11 +1599,39 @@ function selectDealerSuggestion(dealer) {
 function openFilePicker(slot) {
   if (slot === 'cn' && cnFileInputRef.value) {
     cnFileInputRef.value.click();
+  } else if (slot === 'dealer_cn' && dealerCnFileInputRef.value) {
+    dealerCnFileInputRef.value.click();
   } else if (slot === 'agr' && agrFileInputRef.value) {
     agrFileInputRef.value.click();
   } else if (slot === 'faktur' && taxFileInputRef.value) {
     taxFileInputRef.value.click();
   }
+}
+
+function handleDealerCnFilesChange(event) {
+  const picked = Array.from(event.target.files || []);
+  if (picked.length === 0) return;
+
+  for (const file of picked) {
+    if (file.size > 15 * 1024 * 1024) {
+      notify.error(`${file.name} melebihi batas ukuran maksimal 15 MB.`, { title: 'File terlalu besar' });
+      continue;
+    }
+    const alreadyAdded = files.dealer_credit_notes.some(
+      existing => existing.name === file.name && existing.size === file.size
+    );
+    if (!alreadyAdded) {
+      files.dealer_credit_notes.push(file);
+    }
+  }
+
+  if (dealerCnFileInputRef.value) {
+    dealerCnFileInputRef.value.value = '';
+  }
+}
+
+function removeDealerCnFile(index) {
+  files.dealer_credit_notes.splice(index, 1);
 }
 
 function handleFileChange(event, slot) {
@@ -1465,7 +1693,11 @@ function validateField(field) {
 function validateAllFields() {
   let isValid = true;
 
-  if (!form.program_name.trim()) {
+  const hasProgramSelected = isMsiCompany.value
+    ? (form.auto_detect_programs || form.program_names.length > 0 || !!form.program_name.trim())
+    : !!form.program_name.trim();
+
+  if (!hasProgramSelected) {
     validationErrors.program_name = 'Pertanyaan ini wajib diisi';
     isValid = false;
   } else {
@@ -1585,12 +1817,33 @@ async function handleSubmit() {
     return;
   }
 
+  if (showMsiPkpDealerNota.value && files.dealer_credit_notes.length > 0) {
+    const duplicateWithOtherSlot = files.dealer_credit_notes.find(nota =>
+      [files.credit_note, files.agreement, files.tax_invoice].some(
+        other => other && nota.name === other.name && nota.size === other.size
+      )
+    );
+    if (duplicateWithOtherSlot) {
+      isSubmitting.value = false;
+      openValidationModal({
+        title: 'File Nota Dealer Sama',
+        message: `File "${duplicateWithOtherSlot.name}" sama persis dengan dokumen di slot lain. Silakan unggah nota/invoice asli dari dealer yang berbeda.`,
+        details: [],
+      });
+      return;
+    }
+  }
+
   isSubmitting.value = true;
   submitProgressText.value = 'Memeriksa kelayakan dokumen...';
 
   // Always pre-validate documents before final submit
   const preValData = new FormData();
   preValData.append('program_name', form.program_name.trim());
+  if (isMsiCompany.value) {
+    preValData.append('auto_detect_programs', form.auto_detect_programs ? '1' : '0');
+    form.program_names.forEach(p => preValData.append('program_names[]', p));
+  }
   preValData.append('region', form.region.trim());
   preValData.append('id_real', form.id_real.trim());
   if (form.kode_bt) preValData.append('kode_bt', form.kode_bt);
@@ -1625,6 +1878,7 @@ async function handleSubmit() {
       aiAnalysis.dealerMismatch = !!preValResult.dealer_mismatch;
       aiAnalysis.extractedCnProgramName = preValResult.cn_program_name || '';
       aiAnalysis.cnProgramMismatch = !!preValResult.cn_program_mismatch;
+      aiAnalysis.cnItems = Array.isArray(preValResult.cn_items) ? preValResult.cn_items : [];
       aiAnalysis.dpProgramName = preValResult.dp_program_name || '';
       aiAnalysis.dpProgramMismatch = !!preValResult.dp_program_mismatch;
       aiAnalysis.fakturMismatch = !!preValResult.faktur_mismatch;
@@ -1668,6 +1922,10 @@ async function handleSubmit() {
   submitProgressText.value = 'Mengirim formulir...';
   const formData = new FormData();
   formData.append('program_name', form.program_name.trim());
+  if (isMsiCompany.value) {
+    formData.append('auto_detect_programs', form.auto_detect_programs ? '1' : '0');
+    form.program_names.forEach(p => formData.append('program_names[]', p));
+  }
   formData.append('region', form.region.trim());
   formData.append('id_real', form.id_real.trim());
   if (form.kode_bt) formData.append('kode_bt', form.kode_bt);
@@ -1681,6 +1939,37 @@ async function handleSubmit() {
   if (files.agreement) formData.append('agreement_file', files.agreement);
   if (files.tax_invoice) formData.append('tax_invoice_file', files.tax_invoice);
 
+  if (showMsiPkpDealerNota.value && files.credit_note && files.dealer_credit_notes.length > 0) {
+    try {
+      submitProgressText.value = 'Menggabungkan Invoice MSI & Nota Dealer...';
+      const safeDealer = (form.dealer_name || 'DEALER').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'DEALER';
+      const combinedPdf = await mergeDocumentsToPdf(
+        [files.credit_note, ...files.dealer_credit_notes],
+        `CN_PKP_${safeDealer}.pdf`
+      );
+      if (combinedPdf.size > 30 * 1024 * 1024) {
+        isSubmitting.value = false;
+        openValidationModal({
+          title: 'Ukuran File Gabungan Terlalu Besar',
+          message: 'Total ukuran PDF gabungan Invoice MSI + Nota Dealer melebihi 30 MB. Harap perkecil ukuran gambar atau PDF nota terlebih dahulu.',
+          details: [],
+        });
+        return;
+      }
+      formData.append('merged_credit_note_file', combinedPdf);
+      formData.append('dealer_credit_notes_count', String(files.dealer_credit_notes.length));
+      submitProgressText.value = 'Mengirim formulir...';
+    } catch (mergeErr) {
+      isSubmitting.value = false;
+      openValidationModal({
+        title: 'Gagal Menggabungkan Dokumen CN & Nota Dealer',
+        message: mergeErr?.message || 'Tidak dapat menggabungkan Invoice MSI dengan Nota Dealer menjadi 1 PDF.',
+        details: [],
+      });
+      return;
+    }
+  }
+
   try {
     const res = await axios.post('/api/program-submissions/submit-form', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
@@ -1688,6 +1977,11 @@ async function handleSubmit() {
 
     if (res.data?.success) {
       submittedData.value = res.data.submission;
+      submittedSpreadSummary.value = isMsiCompany.value ? {
+        spreadCount: Number(res.data.spread_count || 1),
+        matchedCount: Number(res.data.matched_count || 0),
+        submissions: Array.isArray(res.data.submissions) ? res.data.submissions : [],
+      } : null;
       isSubmitted.value = true;
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
@@ -1712,6 +2006,8 @@ async function handleSubmit() {
 async function handleClearForm() {
   if (await confirmAction({ title: 'Kosongkan formulir?', message: 'Semua isian dan dokumen yang dipilih akan dihapus.', confirmText: 'Ya, Kosongkan' })) {
     form.program_name = '';
+    form.program_names = [];
+    form.auto_detect_programs = false;
     form.region = '';
     form.id_real = '';
     form.dealer_name = '';
@@ -1722,8 +2018,10 @@ async function handleClearForm() {
     form.email = '';
 
     files.credit_note = null;
+    files.dealer_credit_notes = [];
     files.agreement = null;
     files.tax_invoice = null;
+    if (dealerCnFileInputRef.value) dealerCnFileInputRef.value.value = '';
 
     filePreviews.credit_note = null;
     filePreviews.agreement = null;
@@ -1738,6 +2036,8 @@ async function handleClearForm() {
     aiAnalysis.hasInvalid = false;
     aiAnalysis.dealerMismatch = false;
     aiAnalysis.extractedDealerName = '';
+    aiAnalysis.extractedCnProgramName = '';
+    aiAnalysis.cnItems = [];
     aiAnalysis.dpProgramName = '';
     aiAnalysis.dpProgramMismatch = false;
     aiAnalysis.fakturMismatch = false;
@@ -1752,6 +2052,7 @@ function resetFormToSubmitAnother() {
   handleClearForm();
   isSubmitted.value = false;
   submittedData.value = null;
+  submittedSpreadSummary.value = null;
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 

@@ -12,6 +12,7 @@ use App\Services\CompanyContext;
 use App\Services\InvoiceGenerator;
 use Exception;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class InvoiceGeneratorTest extends TestCase
@@ -576,5 +577,116 @@ class InvoiceGeneratorTest extends TestCase
             return $this->generator->generate($topDraft, 'CV TOP');
         });
         $this->assertSame('invoices.regular', $topInvoice->templateView());
+    }
+
+    public function test_download_zip_groups_generated_invoices_into_region_folders_and_isolates_company(): void
+    {
+        Storage::fake('public');
+
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function () {
+            Customer::create([
+                'code' => 'PT MSI',
+                'name' => 'PT MEDIA SELULAR INDONESIA',
+                'address' => 'Jalan Tuparev Cirebon',
+                'npwp' => '0317377463426600',
+                'is_active' => true,
+            ]);
+
+            $draftA = Draft::create([
+                'area' => 'jabar',
+                'cn_number' => '2611000272',
+                'dealer_code' => 'ID409841',
+                'dealer_name' => 'BSC PONSEL',
+                'region' => 'BENGKULU',
+                'program_name' => 'Sell Through',
+                'support_amount' => 120000,
+                'pph_type' => 'PRIBADI',
+                'npwp_type' => 'NON PKP',
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+
+            $draftB = Draft::create([
+                'area' => 'jabar',
+                'cn_number' => '2611000273',
+                'dealer_code' => 'ID409842',
+                'dealer_name' => 'JAYA CELL',
+                'region' => 'LAMPUNG',
+                'program_name' => 'Sell Through',
+                'support_amount' => 150000,
+                'pph_type' => 'PRIBADI',
+                'npwp_type' => 'NON PKP',
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+
+            $draftNoRegion = Draft::create([
+                'area' => 'jabar',
+                'cn_number' => '2611000274',
+                'dealer_code' => 'ID409843',
+                'dealer_name' => 'TANPA REG CELL',
+                'region' => null,
+                'program_name' => 'Sell Through',
+                'support_amount' => 100000,
+                'pph_type' => 'PRIBADI',
+                'npwp_type' => 'NON PKP',
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+
+            $this->generator->generate($draftA, 'PT MSI');
+            $this->generator->generate($draftB, 'PT MSI');
+            $this->generator->generate($draftNoRegion, 'PT MSI');
+        });
+
+        // CV TOP invoice must not leak into MSI ZIP
+        Draft::create([
+            'cn_number' => 'CN-TOP-ONLY-1',
+            'dealer_code' => 'DLR-TOP',
+            'dealer_name' => 'TOKO TOP',
+            'region' => 'CIREBON',
+            'program_name' => 'Program TOP',
+            'support_amount' => 1000000,
+            'pph_type' => 'BADAN',
+            'invoice_type' => 'DSA',
+            'status' => 'ready',
+        ]);
+        $topDraft = Draft::where('cn_number', 'CN-TOP-ONLY-1')->firstOrFail();
+        $this->generator->generate($topDraft, 'CV TOP');
+
+        $response = $this->get('/api/invoices/download-zip', ['X-Company' => 'msi', 'X-Area' => 'jabar']);
+        $response->assertOk();
+        $this->assertStringContainsString('application/zip', (string) $response->headers->get('Content-Type'));
+
+        $tmpZip = tempnam(sys_get_temp_dir(), 'test_zip_');
+        file_put_contents($tmpZip, $response->getContent());
+
+        $zip = new \ZipArchive;
+        $this->assertTrue($zip->open($tmpZip) === true);
+
+        $entries = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $entries[] = $zip->getNameIndex($i);
+        }
+        $zip->close();
+        @unlink($tmpZip);
+
+        $this->assertSame([
+            'BENGKULU/2611000272 - BSC PONSEL - Sell Through.pdf',
+            'LAMPUNG/2611000273 - JAYA CELL - Sell Through.pdf',
+            'TANPA REGION/2611000274 - TANPA REG CELL - Sell Through.pdf',
+        ], $entries);
+    }
+
+    public function test_download_zip_returns_422_when_no_invoices_match(): void
+    {
+        $this->getJson('/api/invoices/download-zip?search=NON_EXISTENT_CN_999')
+            ->assertStatus(422)
+            ->assertJsonPath('success', false);
     }
 }

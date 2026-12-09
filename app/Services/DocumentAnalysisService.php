@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\DataProgram;
+use App\Models\MasterProgram;
 use App\Models\ProgramSubmission;
 use App\Services\CompanyCache as Cache;
 use Exception;
@@ -1193,9 +1195,9 @@ PROMPT;
 
         // 1. Try regex on text
         if (! empty($text)) {
-            if (preg_match('/(?:program|nama\s*program|judul\s*program|perjanjian\s*program|pelaksanaan\s*program|kerjasama\s*program|perihal|klaim\s*(?:program)?|keterangan|deskripsi|description)\s*[:=\-]?\s*([A-Za-z0-9\s\.\,\&\-\'\(\)\/]{3,60})/i', $text, $m)) {
+            if (preg_match('/(?:(?:nama\s*program|judul\s*program|perjanjian\s*program|pelaksanaan\s*program|kerjasama\s*program|perihal|klaim\s*(?:program)?)\s*[:=\-]?\s*|(?:program|keterangan|deskripsi|description)\s*[:=\-]\s*)([A-Za-z0-9\s\.\,\&\-\'\(\)\/]{3,60})/i', $text, $m)) {
                 $candidate = trim(preg_replace('/\s+/', ' ', $m[1]));
-                if (! preg_match('/^(?:tanggal|no|nomor|pihak|pasal|pada\s*hari|realme|alamat|telepon)/i', $candidate)) {
+                if (! preg_match('/^(?:tanggal|no\b|nomor|pihak|pasal|pada\s*hari|realme|alamat|telepon|jumlah\b|harga\b|satuan\b|total\b|qty\b)/i', $candidate)) {
                     return $candidate;
                 }
             }
@@ -1348,8 +1350,11 @@ PROMPT;
 
             $hasCnKw = (bool) preg_match('/credit[\s_\-]*note|nota[\s_\-]*kredit|potongan|incentive|\bcn[_\-\s0-9]|^cn\./i', $haystack);
             $hasAgrKw = (bool) preg_match('/agreement|perjanjian|kesepakatan|pihak[\s_\-]*pertama|\bagr[_\-\s0-9]|^agr\./i', $haystack);
-            $hasFakturKw = (bool) preg_match('/faktur[\s_\-]*pajak|pengusaha[\s_\-]*kena[\s_\-]*pajak|010\.\d{3}/i', $haystack);
+            $hasFakturKw = (bool) preg_match('/faktur[\s_\-]*pajak|pengusaha[\s_\-]*kena[\s_\-]*pajak|010\.\d{3}|040\d{12,}/i', $haystack);
 
+            if (($hasCnKw && $hasFakturKw) || ($hasCnKw && $hasAgrKw) || ($hasAgrKw && $hasFakturKw)) {
+                return 'merged';
+            }
             if ($hasFakturKw && ! $hasCnKw) {
                 return 'faktur';
             }
@@ -1744,7 +1749,27 @@ PROMPT;
             'faktur' => $hasDoc($filesOrUrls['faktur'] ?? null),
         ];
 
+        $cnSample = $cnDataUri !== null && str_contains($cnDataUri, ',')
+            ? (string) base64_decode(substr($cnDataUri, strpos($cnDataUri, ',') + 1, 1024), true)
+            : '';
+        $hasIdenticalCnAndFaktur = $cnDataUri !== null
+            && $taxDataUri !== null
+            && trim($cnSample, "\0") !== ''
+            && sha1($cnDataUri) === sha1($taxDataUri);
+
         $parsed = null;
+
+        $isMsi = $this->isMsi();
+        $selectedPrograms = $isMsi
+            ? array_values(array_unique(array_filter(array_map(
+                static fn (mixed $v): string => trim((string) $v),
+                (array) ($formData['program_names'] ?? [])
+            ), static fn (string $v): bool => $v !== '')))
+            : [];
+        $autoDetectPrograms = $isMsi && ! empty($formData['auto_detect_programs']);
+        if ($isMsi && $selectedPrograms === [] && ! $autoDetectPrograms && trim((string) ($formData['program_name'] ?? '')) !== '') {
+            $selectedPrograms = [trim((string) $formData['program_name'])];
+        }
 
         // Try AI Vision Router if API key is configured
         if (! empty($config['api_key'])) {
@@ -1758,6 +1783,14 @@ PROMPT;
                     'has_cn_file' => $slotHasUrl['cn'],
                     'has_faktur_file' => $slotHasUrl['faktur'],
                 ];
+                if ($isMsi) {
+                    if ($autoDetectPrograms) {
+                        $userPayload['auto_detect_programs'] = true;
+                    }
+                    if ($selectedPrograms !== []) {
+                        $userPayload['program_names'] = $selectedPrograms;
+                    }
+                }
                 if (! empty($formData['npwp_type'])) {
                     $userPayload['jenis_npwp'] = trim((string) $formData['npwp_type']);
                 }
@@ -1784,10 +1817,11 @@ PROMPT;
                     $userParts[] = ['type' => 'image_url', 'image_url' => ['url' => $taxDataUri]];
                 }
 
+                $systemPrompt = $this->getSystemPrompt($isMsi);
                 $payload = [
                     'model' => $config['model'] ?: 'ag/gemini-3.7-flash-low',
                     'messages' => [
-                        ['role' => 'system', 'content' => $this->getSystemPrompt()],
+                        ['role' => 'system', 'content' => $systemPrompt],
                         ['role' => 'user', 'content' => $userParts],
                     ],
                     'stream' => false,
@@ -1795,7 +1829,7 @@ PROMPT;
                 ];
 
                 // Hasil AI untuk dokumen & isian yang sama dipakai ulang (cek saat Kirim lalu simpan = 1x panggilan AI)
-                $cacheKey = 'doc_inspection:'.sha1(json_encode([$payload['model'], sha1($this->getSystemPrompt()), array_map(
+                $cacheKey = 'doc_inspection:'.sha1(json_encode([$payload['model'], sha1($systemPrompt), array_map(
                     fn (array $part) => $part['type'] === 'image_url' ? sha1($part['image_url']['url']) : $part['text'],
                     $userParts
                 )]));
@@ -1934,6 +1968,20 @@ PROMPT;
             }
         }
 
+        if ($hasIdenticalCnAndFaktur) {
+            $parsed['has_merged'] = true;
+            $docValidation['cn'] = [
+                'status' => 'invalid',
+                'actual_type' => 'merged',
+                'message' => 'File Credit Note dan Faktur Pajak sama persis (digabung). Harap pisahkan dan unggah masing-masing dokumen di kolomnya.',
+            ];
+            $docValidation['faktur'] = [
+                'status' => 'invalid',
+                'actual_type' => 'merged',
+                'message' => 'File Credit Note dan Faktur Pajak sama persis (digabung). Harap pisahkan dan unggah masing-masing dokumen di kolomnya.',
+            ];
+        }
+
         $hasSwapped = false;
         $hasInvalid = false;
         $swapDetails = [];
@@ -1984,16 +2032,18 @@ PROMPT;
         }
 
         // Nama dari AI dulu; bila kosong atau ternyata nama perusahaan penerima tagihan (mis. CV TOP SELULAR), baca dari teks/nama file
+        $cnContentInfo = $slotHasUrl['cn'] ? $this->extractFileContentInfo($filesOrUrls['cn'] ?? null) : ['name' => '', 'text' => ''];
         $extractedDealerName = $this->dealerNameOrNull($parsed['dealer_name'] ?? null)
-            ?? $this->extractDealerNameFromCn($this->extractFileContentInfo($filesOrUrls['cn'] ?? null));
+            ?? $this->extractDealerNameFromCn($cnContentInfo);
 
         $extractedCnProgram = $this->programNameOrNull($parsed['cn_program_name'] ?? null)
-            ?? $this->programNameOrNull($this->extractProgramNameFromDoc($this->extractFileContentInfo($filesOrUrls['cn'] ?? null)));
+            ?? $this->programNameOrNull($this->extractProgramNameFromDoc($cnContentInfo));
 
         $dealerMismatch = false;
         $cnProgramMismatch = false;
         $inputDealer = trim((string) ($formData['dealer_name'] ?? ''));
         $inputProgram = trim((string) ($formData['program_name'] ?? ''));
+        $cnItems = [];
 
         // Check Credit Note Dealer Mismatch
         if (! $hasSwapped && $slotHasUrl['cn'] && $extractedDealerName && $inputDealer !== '' && $inputDealer !== '-') {
@@ -2012,44 +2062,67 @@ PROMPT;
         }
 
         // Check Credit Note Program Mismatch
-        if (! $hasSwapped && $slotHasUrl['cn'] && $extractedCnProgram && $inputProgram !== '') {
-            if ($this->isProgramNameMatching($inputProgram, $extractedCnProgram)) {
-                $cnProgramMismatch = false;
-            } else {
-                $cnProgramMismatch = true;
-            }
-        } elseif (! empty($parsed['cn_program_mismatch']) && $extractedCnProgram && $inputProgram !== '') {
-            if ($this->isProgramNameMatching($inputProgram, $extractedCnProgram)) {
-                $cnProgramMismatch = false;
-            } else {
-                $cnProgramMismatch = true;
+        if ($isMsi) {
+            [$cnItems, $cnProgramMismatch, $extractedCnProgram] = $this->resolveMsiMultiProgramAnalysis(
+                $parsed,
+                $cnContentInfo,
+                $formData,
+                $selectedPrograms,
+                $autoDetectPrograms,
+                $extractedDealerName,
+                $extractedCnProgram,
+                $hasSwapped,
+                (bool) $slotHasUrl['cn'],
+                $dpp,
+                $dppLain,
+                $ppn,
+                $nilaiPph,
+                $netPay,
+                $incentive,
+            );
+            $inputProgram = implode(', ', $selectedPrograms) ?: $inputProgram;
+        } else {
+            if (! $hasSwapped && $slotHasUrl['cn'] && $extractedCnProgram && $inputProgram !== '') {
+                if ($this->isProgramNameMatching($inputProgram, $extractedCnProgram)) {
+                    $cnProgramMismatch = false;
+                } else {
+                    $cnProgramMismatch = true;
+                }
+            } elseif (! empty($parsed['cn_program_mismatch']) && $extractedCnProgram && $inputProgram !== '') {
+                if ($this->isProgramNameMatching($inputProgram, $extractedCnProgram)) {
+                    $cnProgramMismatch = false;
+                } else {
+                    $cnProgramMismatch = true;
+                }
             }
         }
 
-        if ($dealerMismatch && $cnProgramMismatch) {
-            $docValidation['cn'] = [
-                'status' => 'invalid',
-                'actual_type' => 'cn',
-                'message' => "Nama dealer ('{$extractedDealerName}') dan program ('{$extractedCnProgram}') di dokumen berbeda dengan isian formulir (Dealer: '{$inputDealer}', Program: '{$inputProgram}').",
-            ];
-        } elseif ($dealerMismatch) {
-            $docValidation['cn'] = [
-                'status' => 'invalid',
-                'actual_type' => 'cn',
-                'message' => "Nama dealer di dokumen ('{$extractedDealerName}') berbeda dengan isian formulir ('{$inputDealer}').",
-            ];
-        } elseif ($cnProgramMismatch) {
-            $docValidation['cn'] = [
-                'status' => 'invalid',
-                'actual_type' => 'cn',
-                'message' => "Nama program di dokumen Credit Note ('{$extractedCnProgram}') berbeda dengan program yang dipilih ('{$inputProgram}').",
-            ];
-        } else {
-            if (isset($docValidation['cn']) && $docValidation['cn']['status'] === 'invalid') {
-                $cnMsg = strtolower($docValidation['cn']['message'] ?? '');
-                if (str_contains($cnMsg, 'dealer') || str_contains($cnMsg, 'program') || str_contains($cnMsg, 'berbeda')) {
-                    $docValidation['cn']['status'] = 'valid';
-                    $docValidation['cn']['message'] = 'Dokumen Credit Note terverifikasi.';
+        if (($docValidation['cn']['actual_type'] ?? '') !== 'merged') {
+            if ($dealerMismatch && $cnProgramMismatch) {
+                $docValidation['cn'] = [
+                    'status' => 'invalid',
+                    'actual_type' => 'cn',
+                    'message' => "Nama dealer ('{$extractedDealerName}') dan program ('{$extractedCnProgram}') di dokumen berbeda dengan isian formulir (Dealer: '{$inputDealer}', Program: '{$inputProgram}').",
+                ];
+            } elseif ($dealerMismatch) {
+                $docValidation['cn'] = [
+                    'status' => 'invalid',
+                    'actual_type' => 'cn',
+                    'message' => "Nama dealer di dokumen ('{$extractedDealerName}') berbeda dengan isian formulir ('{$inputDealer}').",
+                ];
+            } elseif ($cnProgramMismatch) {
+                $docValidation['cn'] = [
+                    'status' => 'invalid',
+                    'actual_type' => 'cn',
+                    'message' => "Nama program di dokumen Credit Note ('{$extractedCnProgram}') berbeda dengan program yang dipilih ('{$inputProgram}').",
+                ];
+            } else {
+                if (isset($docValidation['cn']) && $docValidation['cn']['status'] === 'invalid') {
+                    $cnMsg = strtolower($docValidation['cn']['message'] ?? '');
+                    if (str_contains($cnMsg, 'dealer') || str_contains($cnMsg, 'program') || str_contains($cnMsg, 'berbeda')) {
+                        $docValidation['cn']['status'] = 'valid';
+                        $docValidation['cn']['message'] = 'Dokumen Credit Note terverifikasi.';
+                    }
                 }
             }
         }
@@ -2227,11 +2300,14 @@ PROMPT;
             'success' => true,
             'is_clean' => $isClean,
             'has_swapped' => $hasSwapped,
+            'has_merged' => $hasMerged,
             'has_invalid' => $hasInvalid,
             'dealer_name' => $extractedDealerName,
             'dealer_mismatch' => $dealerMismatch,
             'cn_program_name' => $extractedCnProgram,
             'cn_program_mismatch' => $cnProgramMismatch,
+            'cn_items' => $cnItems,
+            'auto_detect_programs' => $autoDetectPrograms,
             // Agreement tidak dianalisis (diambil dari data master)
             'agr_dealer_name' => null,
             'agr_dealer_mismatch' => false,
@@ -2488,11 +2564,438 @@ PROMPT;
     }
 
     /**
+     * Whether the active company context is MSI (multi-program invoice flow enabled).
+     */
+    protected function isMsi(): bool
+    {
+        return ! app(CompanyContext::class)->isLegacy();
+    }
+
+    /**
+     * Resolve itemized multi-program details from a single MSI Credit Note / Invoice.
+     *
+     * @param  array<string, mixed>  $parsed
+     * @param  array{name: string, text: string}  $cnContentInfo
+     * @param  array<string, mixed>  $formData
+     * @param  list<string>  $selectedPrograms
+     * @return array{0: list<array<string, mixed>>, 1: bool, 2: ?string}
+     */
+    protected function resolveMsiMultiProgramAnalysis(
+        array $parsed,
+        array $cnContentInfo,
+        array $formData,
+        array $selectedPrograms,
+        bool $autoDetectPrograms,
+        ?string $extractedDealerName,
+        ?string $extractedCnProgram,
+        bool $hasSwapped,
+        bool $hasCnFile,
+        ?float $totalDpp,
+        float $totalDppLain,
+        float $totalPpn,
+        ?float $totalPph,
+        ?float $totalNetPay,
+        ?float $totalIncentive,
+    ): array {
+        $rawItems = [];
+        if (! empty($parsed['cn_items']) && is_array($parsed['cn_items'])) {
+            foreach ($parsed['cn_items'] as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                $name = $this->cleanMsiItemProgramName((string) ($item['program_name'] ?? ''), $extractedDealerName);
+                $itemDpp = isset($item['dpp']) && is_numeric($item['dpp']) ? (float) $item['dpp'] : null;
+                if ($name === '' && $itemDpp === null) {
+                    continue;
+                }
+                $rawItems[] = [
+                    'raw_name' => trim((string) ($item['program_name'] ?? $name)),
+                    'clean_name' => $name,
+                    'dpp' => $itemDpp,
+                    'ppn' => isset($item['ppn']) && is_numeric($item['ppn']) ? (float) $item['ppn'] : null,
+                    'nilai_pph' => isset($item['nilai_pph']) && is_numeric($item['nilai_pph']) ? (float) $item['nilai_pph'] : null,
+                    'net_pay' => isset($item['net_pay']) && is_numeric($item['net_pay']) ? (float) $item['net_pay'] : null,
+                ];
+            }
+        }
+
+        if ($rawItems === [] && trim($cnContentInfo['text']) !== '') {
+            $rawItems = $this->extractMsiItemsFromText($cnContentInfo['text'], $extractedDealerName);
+        }
+
+        $knownPrograms = $this->loadKnownProgramsForMsi($selectedPrograms, $formData);
+        $matchPool = $selectedPrograms !== [] ? $selectedPrograms : $knownPrograms;
+        $reconciler = app(ProgramReconciliationService::class);
+
+        $resolvedItems = [];
+        $unmatchedDocItems = 0;
+
+        foreach ($rawItems as $item) {
+            $resolvedName = $this->matchMsiItemToCandidateProgram(
+                $item['clean_name'] ?: $item['raw_name'],
+                $matchPool,
+                $reconciler,
+            );
+            if ($resolvedName === null && $selectedPrograms !== [] && ! $autoDetectPrograms) {
+                $unmatchedDocItems++;
+                $resolvedName = $item['clean_name'] ?: $item['raw_name'];
+            } elseif ($resolvedName === null && $knownPrograms !== []) {
+                $resolvedName = $this->matchMsiItemToCandidateProgram(
+                    $item['clean_name'] ?: $item['raw_name'],
+                    $knownPrograms,
+                    $reconciler,
+                ) ?? ($item['clean_name'] ?: $item['raw_name']);
+            } elseif ($resolvedName === null) {
+                $resolvedName = $item['clean_name'] ?: $item['raw_name'];
+            }
+
+            if ($resolvedName === '') {
+                continue;
+            }
+
+            $resolvedItems[] = [
+                'program_name' => $resolvedName,
+                'raw_program_name' => $item['raw_name'],
+                'dpp' => $item['dpp'],
+                'ppn' => $item['ppn'],
+                'nilai_pph' => $item['nilai_pph'],
+                'net_pay' => $item['net_pay'],
+            ];
+        }
+
+        // Single-program fallback so single invoices still expose a clean 1-element list
+        if ($resolvedItems === []) {
+            $fallbackName = null;
+            if (! $autoDetectPrograms && count($selectedPrograms) === 1) {
+                $fallbackName = $extractedCnProgram ?? $selectedPrograms[0];
+            } elseif ($extractedCnProgram !== null) {
+                $fallbackName = $this->matchMsiItemToCandidateProgram($extractedCnProgram, $matchPool, $reconciler) ?? $extractedCnProgram;
+            }
+
+            if ($fallbackName !== null && $fallbackName !== '') {
+                $resolvedItems[] = [
+                    'program_name' => $fallbackName,
+                    'raw_program_name' => $extractedCnProgram ?? $fallbackName,
+                    'dpp' => $totalDpp,
+                    'ppn' => $totalPpn,
+                    'nilai_pph' => $totalPph,
+                    'net_pay' => $totalNetPay,
+                ];
+            }
+        }
+
+        $resolvedItems = $this->allocateMsiItemFinancials(
+            $resolvedItems,
+            $totalDpp,
+            $totalDppLain,
+            $totalPpn,
+            $totalPph,
+            $totalNetPay,
+            $totalIncentive,
+            ! empty($formData['is_pkp_master'] ?? $formData['is_pkp']),
+        );
+
+        $cnProgramMismatch = false;
+        if (! $hasSwapped && $hasCnFile && ! $autoDetectPrograms && $selectedPrograms !== []) {
+            if (count($selectedPrograms) > 1 || count($resolvedItems) > 1) {
+                if ($unmatchedDocItems > 0 && count($resolvedItems) > 0) {
+                    $cnProgramMismatch = true;
+                } else {
+                    foreach ($selectedPrograms as $selected) {
+                        $foundSelected = false;
+                        foreach ($resolvedItems as $item) {
+                            if ($this->programsEquivalentForMsi($selected, $item['program_name'], $reconciler)) {
+                                $foundSelected = true;
+
+                                break;
+                            }
+                        }
+                        if (! $foundSelected) {
+                            $cnProgramMismatch = true;
+
+                            break;
+                        }
+                    }
+                }
+            } else {
+                $docProg = $resolvedItems[0]['program_name'] ?? $extractedCnProgram;
+                if ($docProg !== null && ! $this->programsEquivalentForMsi($selectedPrograms[0], $docProg, $reconciler)) {
+                    $cnProgramMismatch = true;
+                }
+            }
+        }
+
+        if ($resolvedItems !== []) {
+            $summaryName = count($resolvedItems) > 1
+                ? implode(', ', array_values(array_unique(array_column($resolvedItems, 'program_name'))))
+                : $resolvedItems[0]['program_name'];
+            $extractedCnProgram = $summaryName;
+        }
+
+        return [$resolvedItems, $cnProgramMismatch, $extractedCnProgram];
+    }
+
+    /**
+     * Parse itemized program lines from PDF/document plain text.
+     *
+     * @return list<array{raw_name: string, clean_name: string, dpp: ?float, ppn: ?float, nilai_pph: ?float, net_pay: ?float}>
+     */
+    protected function extractMsiItemsFromText(string $text, ?string $dealerName): array
+    {
+        $items = [];
+        $lines = preg_split('/\r\n|\r|\n/', $text) ?: [];
+        $pendingDesc = '';
+        $summaryStopPattern = '/\b(JUMLAH|SUBTOTAL|TOTAL|PPN|PPH|DPP|TANGGAL|JTH TEMPO|SURAT JALAN|NO\.?\s*INV|BCA|BRI|MANDIRI|REKENING|TERBILANG|DESKRIPSI|HARGA SATUAN)\b/i';
+        $programHintPattern = '/\b(PROGRAM|MARKETING|SELL\s*OUT|SELL\s*THROUGH|DSA|CASHBACK|PROMOTION|KEY\s*MODEL|INCENTIVE|20[2-3]\d)\b/i';
+
+        foreach ($lines as $line) {
+            $trimmed = trim((string) preg_replace('/\s+/', ' ', $line));
+            if ($trimmed === '') {
+                continue;
+            }
+
+            if (preg_match($summaryStopPattern, strtoupper($trimmed))) {
+                $pendingDesc = '';
+
+                continue;
+            }
+
+            $desc = '';
+            $amountRaw = null;
+
+            if ($pendingDesc !== '' && preg_match('/^(?:\d+\s+)?(?:Rp\.?\s*[0-9.,]+\s+)*(?:Rp\.?\s*)?([0-9][0-9.,]{3,})$/iu', $trimmed, $m)) {
+                $desc = $pendingDesc;
+                $amountRaw = $m[1];
+                $pendingDesc = '';
+            } elseif (preg_match('/^(?:\d+\s+)?(.+?)\s+(?:Rp\.?\s*)?([0-9][0-9.,]{3,})$/iu', $trimmed, $m)) {
+                $desc = trim(($pendingDesc !== '' ? $pendingDesc.' ' : '').$m[1]);
+                $amountRaw = $m[2];
+                $pendingDesc = '';
+            } else {
+                $candidate = trim((string) preg_replace('/^\d+\s+/', '', $trimmed));
+                if ($pendingDesc !== '') {
+                    $pendingDesc .= ' '.$candidate;
+                } elseif (preg_match($programHintPattern, strtoupper($candidate))) {
+                    $pendingDesc = $candidate;
+                }
+
+                continue;
+            }
+
+            $upper = strtoupper($desc);
+            if (preg_match($summaryStopPattern, $upper) || ! preg_match($programHintPattern, $upper)) {
+                continue;
+            }
+
+            $amount = $this->parseIndonesianNumber($amountRaw);
+            if ($amount === null || $amount <= 0) {
+                continue;
+            }
+
+            $items[] = [
+                'raw_name' => $desc,
+                'clean_name' => $this->cleanMsiItemProgramName($desc, $dealerName),
+                'dpp' => $amount,
+                'ppn' => null,
+                'nilai_pph' => null,
+                'net_pay' => null,
+            ];
+        }
+
+        return $items;
+    }
+
+    protected function cleanMsiItemProgramName(string $raw, ?string $dealerName = null): string
+    {
+        $clean = trim((string) preg_replace('/\s+/', ' ', $raw));
+        if ($clean === '') {
+            return '';
+        }
+
+        if ($dealerName !== null && trim($dealerName) !== '') {
+            $clean = str_ireplace(trim($dealerName), ' ', $clean);
+        }
+
+        $clean = (string) preg_replace('/^\s*(?:\d+[.)]?\s*)?(?:MARKETING\s+SERVICE\s+FEE|INCENTIVE|INSENTIF|FEE|BIAYA\s+PROMOSI)\b[\s:\-]*/i', ' ', $clean);
+
+        return trim((string) preg_replace('/\s+/', ' ', $clean));
+    }
+
+    /**
+     * @param  list<string>  $selectedPrograms
+     * @param  array<string, mixed>  $formData
+     * @return list<string>
+     */
+    protected function loadKnownProgramsForMsi(array $selectedPrograms, array $formData): array
+    {
+        $pool = $selectedPrograms;
+
+        try {
+            $area = app(AreaContext::class)->resolve();
+            $brandSlug = app(BrandContext::class)->resolve();
+            $masterPrograms = MasterProgram::withoutGlobalScope('area')
+                ->where('area', $area->value)
+                ->where('brand', $brandSlug)
+                ->where('is_active', true)
+                ->pluck('name')
+                ->all();
+            $dpPrograms = DataProgram::query()
+                ->where('area', $area->value)
+                ->where('brand', $brandSlug)
+                ->whereNotNull('program_name')
+                ->distinct()
+                ->pluck('program_name')
+                ->all();
+            $pool = array_merge($pool, $masterPrograms, $dpPrograms);
+        } catch (\Throwable) {
+        }
+
+        return array_values(array_unique(array_filter(array_map(
+            static fn (mixed $v): string => trim((string) $v),
+            $pool
+        ), static fn (string $v): bool => $v !== '' && $v !== '-')));
+    }
+
+    /**
+     * @param  list<string>  $candidates
+     */
+    protected function matchMsiItemToCandidateProgram(
+        string $itemName,
+        array $candidates,
+        ProgramReconciliationService $reconciler,
+    ): ?string {
+        foreach ($candidates as $candidate) {
+            if ($this->programsEquivalentForMsi($candidate, $itemName, $reconciler)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    protected function programsEquivalentForMsi(
+        string $formProgram,
+        string $docProgram,
+        ProgramReconciliationService $reconciler,
+    ): bool {
+        return $this->isProgramNameMatching($formProgram, $docProgram)
+            || $reconciler->isProgramMatch($docProgram, $formProgram)
+            || $reconciler->isProgramMatch($formProgram, $docProgram);
+    }
+
+    /**
+     * Pro-rate PPN, PPh, DPP Lain, Net Pay, and Incentive across multi-program invoice items.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @return list<array<string, mixed>>
+     */
+    protected function allocateMsiItemFinancials(
+        array $items,
+        ?float $totalDpp,
+        float $totalDppLain,
+        float $totalPpn,
+        ?float $totalPph,
+        ?float $totalNetPay,
+        ?float $totalIncentive,
+        bool $isPkp,
+    ): array {
+        $count = count($items);
+        if ($count === 0) {
+            return [];
+        }
+
+        $sumItemDpp = array_sum(array_map(static fn (array $i): float => (float) ($i['dpp'] ?? 0), $items));
+        $baseTotalDpp = $totalDpp !== null && $totalDpp > 0 ? $totalDpp : $sumItemDpp;
+
+        if ($count === 1) {
+            $itemDpp = $items[0]['dpp'] ?? $baseTotalDpp;
+            $itemPpn = $items[0]['ppn'] ?? $totalPpn;
+            $itemPph = $items[0]['nilai_pph'] ?? $totalPph;
+            $itemDppLain = $totalDppLain > 0 ? $totalDppLain : round((float) $itemDpp * (11 / 12), 2);
+            $itemNet = $items[0]['net_pay'] ?? ($totalNetPay ?? round((float) $itemDpp + (float) $itemPpn - (float) ($itemPph ?? 0), 2));
+            $itemInc = $totalIncentive ?? ($isPkp ? round((float) $itemDpp + (float) $itemPpn) : round((float) $itemDpp * 1.11));
+
+            return [[
+                ...$items[0],
+                'dpp' => $itemDpp,
+                'dpp_lain' => $itemDppLain,
+                'ppn' => $itemPpn,
+                'nilai_pph' => $itemPph,
+                'net_pay' => $itemNet,
+                'incentive' => $itemInc,
+            ]];
+        }
+
+        $remainingPpn = $totalPpn;
+        $remainingDppLain = $totalDppLain > 0 ? $totalDppLain : round($baseTotalDpp * (11 / 12), 2);
+        $remainingPph = $totalPph ?? round($baseTotalDpp * 0.02);
+        $remainingInc = $totalIncentive ?? ($isPkp ? round($baseTotalDpp + $totalPpn) : round($baseTotalDpp * 1.11));
+
+        foreach ($items as $idx => $item) {
+            $isLast = $idx === $count - 1;
+            $itemDpp = (float) ($item['dpp'] ?? 0);
+            $ratio = ($baseTotalDpp > 0 && $itemDpp > 0) ? ($itemDpp / $baseTotalDpp) : (1 / $count);
+
+            if ($itemDpp <= 0 && $baseTotalDpp > 0) {
+                $itemDpp = round($baseTotalDpp / $count, 2);
+            }
+
+            $itemPpn = $item['ppn'] !== null
+                ? (float) $item['ppn']
+                : ($isLast ? round($remainingPpn, 2) : round($totalPpn * $ratio));
+            $remainingPpn -= $itemPpn;
+
+            $itemPph = $item['nilai_pph'] !== null
+                ? (float) $item['nilai_pph']
+                : ($isLast ? round($remainingPph, 2) : round(($totalPph ?? round($baseTotalDpp * 0.02)) * $ratio));
+            $remainingPph -= $itemPph;
+
+            $totalLainTarget = $totalDppLain > 0 ? $totalDppLain : round($baseTotalDpp * (11 / 12), 2);
+            $itemDppLain = $isLast ? round($remainingDppLain, 2) : round($totalLainTarget * $ratio);
+            $remainingDppLain -= $itemDppLain;
+
+            $totalIncTarget = $totalIncentive ?? ($isPkp ? round($baseTotalDpp + $totalPpn) : round($baseTotalDpp * 1.11));
+            $itemInc = $isLast ? round($remainingInc, 2) : round($totalIncTarget * $ratio);
+            $remainingInc -= $itemInc;
+
+            $itemNet = $item['net_pay'] !== null
+                ? (float) $item['net_pay']
+                : round($itemDpp + $itemPpn - $itemPph, 2);
+
+            $items[$idx] = [
+                ...$item,
+                'dpp' => round($itemDpp, 2),
+                'dpp_lain' => $itemDppLain,
+                'ppn' => $itemPpn,
+                'nilai_pph' => $itemPph,
+                'net_pay' => $itemNet,
+                'incentive' => $itemInc,
+            ];
+        }
+
+        return $items;
+    }
+
+    /**
      * Build the system prompt with strict business rules.
      */
-    protected function getSystemPrompt(): string
+    protected function getSystemPrompt(bool $allowMultiProgram = false): string
     {
-        return <<<'PROMPT'
+        $multiProgramGuidance = $allowMultiProgram
+            ? <<<'MSI'
+
+KHUSUS MULTI-PROGRAM DALAM 1 INVOICE (MSI):
+- Satu dokumen Invoice / Credit Note MSI BOLEH memuat LEBIH DARI 1 baris item program untuk dealer yang sama (contoh: Baris 1 "JULY 2026 KEY MODEL SELL OUT" DPP 558559, Baris 2 "AUGUST 2026 KEY MODEL SELL OUT" DPP 144144, Baris 3 "AUGUST 2026 KEY MODEL SELL THROUGH" DPP 54054).
+- SELALU ekstrak seluruh baris item program tersebut ke array "cn_items":
+  [{"program_name": string, "dpp": number | null}]
+  Hapus teks pembungkus umum seperti "MARKETING SERVICE FEE" atau nama dealer dari "program_name" tiap item jika memungkinkan, pertahankan nama program + bulan/tahunnya.
+- Jika input memiliki "auto_detect_programs": true -> JANGAN tandai "cn_program_mismatch": true atau "doc_validation.cn.status": "invalid" karena perbedaan nama program; set "cn_program_mismatch": false.
+- Jika input memiliki "program_names" (lebih dari 1 program) -> cocokkan item-item di dokumen terhadap daftar "program_names". "cn_program_mismatch": true HANYA jika item dokumen jelas berbeda dari daftar "program_names".
+- Sertakan key opsional "cn_items": array pada JSON keluaran.
+MSI
+            : '';
+
+        $basePrompt = <<<'PROMPT'
 Kamu adalah sistem AI Analisis Dokumen Finansial & Operasional SCM khusus Program REALME.
 Tugasmu adalah menganalisis dokumen pendukung klaim program dealer:
 1. Credit Note (CN)
@@ -2536,7 +3039,7 @@ Analisis Finansial & Pajak:
   - "valid": Dokumen ada diunggah, murni sesuai jenis slotnya, tidak digabung, dan data dealer/program cocok.
   - "swapped": Dokumen ada diunggah, tetapi isinya tertukar antar slot (contoh: slot Faktur diisi file CN atau Agr).
   - "invalid": Dokumen ada diunggah, tetapi isinya tidak sesuai:
-    * DOKUMEN DIGABUNG / MERGED: File memuat lebih dari satu jenis dokumen (contoh: di slot CN memuat lembar Agreement atau Faktur Pajak). DOKUMEN TIDAK BOLEH DIGABUNG! Slot CN harus murni CN saja dan slot Faktur murni Faktur Pajak saja.
+    * DOKUMEN DIGABUNG / MERGED: File memuat lebih dari satu jenis dokumen (contoh: PDF multi-halaman di mana Halaman 1 adalah Credit Note / Invoice dan Halaman 2 adalah Faktur Pajak, atau sebaliknya, atau di slot CN memuat lembar Agreement / Faktur Pajak). PERIKSA SELURUH HALAMAN pada setiap file PDF yang diunggah. DOKUMEN TIDAK BOLEH DIGABUNG! Slot CN harus murni CN/Invoice saja (1 jenis dokumen) dan slot Faktur harus murni Faktur Pajak saja (1 jenis dokumen).
       Jika terdeteksi dokumen digabung:
       - Tandai slot tersebut sebagai "invalid" (actual_type: "merged").
       - message: "Dokumen terdeteksi digabung dalam satu file. Dokumen tidak boleh digabung! Harap pisahkan dokumen dan unggah khusus [CN / Faktur] saja."
@@ -2667,6 +3170,12 @@ Wajib mengembalikan JSON murni TANPA pembungkus markdown ```json ``` dengan key 
   }
 }
 PROMPT;
+
+        if ($multiProgramGuidance !== '') {
+            return str_replace("\nFormat Keluaran:", $multiProgramGuidance."\n\nFormat Keluaran:", $basePrompt);
+        }
+
+        return $basePrompt;
     }
 
     /**

@@ -119,6 +119,17 @@
           </button>
 
           <button
+            @click="downloadZip"
+            :disabled="downloadingZip || deletingBatch || sendingBatch"
+            :class="headerButtonClass"
+            :title="`Download ${selectedIds.length} invoice terpilih dalam bentuk ZIP (per folder Region)`"
+          >
+            <DownloadIcon class="w-3.5 h-3.5 mr-1 text-gray-600 shrink-0" />
+            <span class="sm:hidden">{{ downloadingZip ? 'Mengunduh...' : `ZIP (${selectedIds.length})` }}</span>
+            <span class="hidden sm:inline">{{ downloadingZip ? 'Menyiapkan ZIP...' : `Download ZIP (${selectedIds.length})` }}</span>
+          </button>
+
+          <button
             @click="selectedIds = []"
             :class="headerButtonClass"
             title="Batalkan pilihan"
@@ -132,6 +143,17 @@
         </template>
 
         <template v-else>
+          <button
+            @click="downloadZip"
+            :disabled="downloadingZip || pagination.total === 0"
+            :class="headerButtonClass"
+            title="Download semua invoice dalam bentuk ZIP yang dikelompokkan per folder Region"
+          >
+            <DownloadIcon class="w-3.5 h-3.5 mr-1 text-gray-600 shrink-0" />
+            <span class="sm:hidden">{{ downloadingZip ? 'Mengunduh...' : 'Download ZIP' }}</span>
+            <span class="hidden sm:inline">{{ downloadingZip ? 'Menyiapkan ZIP...' : 'Download ZIP Per Region' }}</span>
+          </button>
+
           <button
             v-if="canEdit"
             @click="askSendAll"
@@ -747,6 +769,7 @@ import {
   RotateCcw as RotateCcwIcon,
   Bell as BellIcon,
   Check as CheckIcon,
+  Download as DownloadIcon,
 } from '@lucide/vue';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Calendar } from '@/components/ui/calendar';
@@ -803,6 +826,7 @@ const sendingAll = ref(false);
 const sendingBatch = ref(false);
 const remindingBatch = ref(false);
 const deletingBatch = ref(false);
+const downloadingZip = ref(false);
 const selectedIds = ref([]);
 const alertMessage = ref(null);
 const alertSuccess = ref(true);
@@ -1307,9 +1331,60 @@ const fetchInvoices = async (page = 1, { silent = false } = {}) => {
   }
 };
 
+const downloadZip = async () => {
+  if (downloadingZip.value) return;
+  downloadingZip.value = true;
+  alertMessage.value = null;
+
+  try {
+    const params = selectedIds.value.length > 0
+      ? { ids: selectedIds.value }
+      : { ...filters };
+
+    const res = await axios.get('/api/invoices/download-zip', {
+      params,
+      responseType: 'blob',
+    });
+
+    const disposition = res.headers['content-disposition'] || '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    const filename = match?.[1] || 'invoices-per-region.zip';
+
+    const blobUrl = window.URL.createObjectURL(new Blob([res.data], { type: 'application/zip' }));
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+
+    alertSuccess.value = true;
+    alertMessage.value = selectedIds.value.length > 0
+      ? `Berhasil mengunduh ZIP (${selectedIds.value.length} invoice terpilih) per region.`
+      : 'Berhasil mengunduh ZIP semua invoice per region.';
+  } catch (err) {
+    let message = 'Gagal mengunduh file ZIP invoice.';
+    if (err.response?.data instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await err.response.data.text());
+        if (parsed?.message) message = parsed.message;
+      } catch {
+        // Keep fallback error text
+      }
+    } else if (err.response?.data?.message) {
+      message = err.response.data.message;
+    }
+    alertSuccess.value = false;
+    alertMessage.value = message;
+  } finally {
+    downloadingZip.value = false;
+  }
+};
+
 // Daftar invoice dimuat ulang otomatis; berhenti selama modal terbuka atau pengiriman berjalan
 useAutoRefresh(() => fetchInvoices(pagination.current_page, { silent: true }), {
-  isPaused: () => loading.value || showEmailModal.value || confirmState.show || sendingAll.value || sendingBatch.value || deletingBatch.value || sendingId.value !== null,
+  isPaused: () => loading.value || showEmailModal.value || confirmState.show || sendingAll.value || sendingBatch.value || deletingBatch.value || downloadingZip.value || sendingId.value !== null,
 });
 
 const resetFilters = () => {

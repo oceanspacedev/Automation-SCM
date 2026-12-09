@@ -61,6 +61,22 @@ class CompanyIsolationTest extends TestCase
         $this->getJson('/api/data-program', ['X-Company' => 'msi'])->assertOk();
     }
 
+    public function test_msi_data_program_keeps_both_check_columns_independent(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $row = $this->msi(fn () => DataProgram::create(['row_hash' => 'msi-grid', 'kode_bt' => 'SHOP-01']));
+        $this->msi(fn () => Dealer::create(['kode_bt' => 'SHOP-01', 'dealer_name' => 'Dealer MSI', 'asm' => 'Ayu']));
+        foreach (['msi_cek_1' => 'A', 'msi_cek_2' => 'B'] as $field => $value) {
+            $payload = ['field' => $field, 'rows' => [['id' => $row->id, 'value' => $value]]];
+            $this->putJson('/api/data-program/bulk', $payload, ['X-Company' => 'msi'])->assertOk();
+            $this->putJson('/api/data-program/bulk', $payload, ['X-Company' => 'top'])->assertUnprocessable();
+        }
+        $this->getJson('/api/data-program', ['X-Company' => 'msi'])->assertOk()
+            ->assertJsonPath('items.0.asm', 'Ayu')
+            ->assertJsonPath('items.0.msi_cek_1', 'A')
+            ->assertJsonPath('items.0.msi_cek_2', 'B');
+    }
+
     public function test_brand_lists_and_public_lookup_follow_the_requested_company(): void
     {
         $this->getJson('/api/brands')->assertJsonPath('data.0.slug', 'realme');

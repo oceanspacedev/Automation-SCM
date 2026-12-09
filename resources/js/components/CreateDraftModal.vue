@@ -271,9 +271,12 @@
                       required
                       class="w-full h-8.5 px-3 pr-7 rounded-lg border border-gray-300 bg-white text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900 appearance-none cursor-pointer"
                     >
-                      <option value="NPS FL">NPS FL</option>
-                      <option value="DSA">DSA</option>
-                      <option value="REGULAR">REGULAR</option>
+                      <option v-if="isMsi" value="REGULAR">REGULAR</option>
+                      <template v-else>
+                        <option value="NPS FL">NPS FL</option>
+                        <option value="DSA">DSA</option>
+                        <option value="REGULAR">REGULAR</option>
+                      </template>
                     </select>
                     <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
                   </div>
@@ -515,6 +518,7 @@ import { ref, reactive, watch, onMounted, onUnmounted } from 'vue';
 import axios from 'axios';
 import { useArea } from '@/composables/useArea';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug } from '@/composables/useCompany';
 import {
   X as XIcon,
   Search as SearchIcon,
@@ -533,6 +537,7 @@ const emit = defineEmits(['close', 'created']);
 
 // Hanya Admin & SCM yang boleh menambah draft
 const { canCreate } = useAuth();
+const isMsi = companySlug === 'msi';
 
 const isSubmitting = ref(false);
 const errorMessage = ref('');
@@ -610,7 +615,7 @@ const form = reactive({
   area: area.value.value,
   program_code: '',
   program_period: '',
-  invoice_type: 'NPS FL',
+  invoice_type: isMsi ? 'REGULAR' : 'NPS FL',
   invoice_date: new Date().toISOString().split('T')[0],
   cn_number: '',
   support_amount: 0,
@@ -784,7 +789,7 @@ function resetForm() {
   form.program_name = '';
   form.program_code = '';
   form.program_period = '';
-  form.invoice_type = 'NPS FL';
+  form.invoice_type = isMsi ? 'REGULAR' : 'NPS FL';
   form.area = area.value.value;
   form.invoice_date = new Date().toISOString().split('T')[0],
   form.cn_number = '';

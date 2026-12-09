@@ -546,7 +546,6 @@ class DraftImportTest extends TestCase
 
         $response = $this->postJson('/api/drafts/import', [
             'file' => new UploadedFile($tempPath, 'msi_inv_tecno.csv', 'text/csv', null, true),
-            'invoice_type' => 'REGULAR',
         ], ['X-Company' => 'msi']);
 
         $response->assertOk()
@@ -557,6 +556,7 @@ class DraftImportTest extends TestCase
         $draft = Draft::withoutGlobalScopes()->where('company_id', $msi->id)->where('cn_number', '2611000999')->first();
         $this->assertNotNull($draft);
         $this->assertSame('004.046', $draft->kode_bt);
+        $this->assertSame('REGULAR', $draft->invoice_type);
 
         @unlink($tempPath);
     }
@@ -575,5 +575,72 @@ class DraftImportTest extends TestCase
         $cvTopResponse = $this->get('/api/drafts/import/template');
         $cvTopResponse->assertOk();
         $this->assertStringContainsString('template_import_draft_cv_top.xlsx', (string) $cvTopResponse->headers->get('Content-Disposition'));
+    }
+
+    public function test_msi_draft_index_searches_msi_columns_without_affecting_cv_top(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        Draft::create([
+            'area' => 'jabar',
+            'kode_bt' => 'BT-TOP-1',
+            'dealer_code' => 'DLR-TOP-1',
+            'dealer_name' => 'TOKO TOP',
+            'dsa' => 'SALES TOP',
+            'rsm' => 'RSM TOP',
+            'support_amount' => 500000,
+            'dpp' => 450450,
+            'item_name' => 'REMARK TOP SPECIAL',
+            'program_name' => 'PROGRAM TOP',
+            'cn_number' => 'CN-TOP-1',
+            'status' => 'ready',
+        ]);
+
+        app(CompanyContext::class)->run($msi->id, function () {
+            Draft::create([
+                'area' => 'jabar',
+                'kode_bt' => '004.046',
+                'dealer_code' => 'ID409841',
+                'dealer_name' => 'BSC PONSEL',
+                'dsa' => 'ANGGA FRANSISKA',
+                'rsm' => 'JOHAN ARIF',
+                'support_amount' => 120000,
+                'region' => 'BENGKULU',
+                'dpp' => 108108.11,
+                'item_name' => 'Marketing Service Fee September 2026 BSC PONSEL',
+                'program_name' => 'September 2026 Key Model Sell Through Program',
+                'npwp_type' => 'NON PKP',
+                'cn_number' => '2611000272',
+                'invoice_date' => '2026-11-11',
+                'address' => 'JL YOSS SUDARSO LUBUK LINGGAU',
+                'status' => 'ready',
+            ]);
+        });
+
+        // Search by MSI Shop Code (kode_bt), Sales (dsa), ASM (rsm), and Remark (item_name)
+        foreach (['004.046', 'ANGGA FRANSISKA', 'JOHAN ARIF', 'Marketing Service Fee'] as $term) {
+            $this->getJson('/api/drafts?search='.urlencode($term), ['X-Company' => 'msi'])
+                ->assertOk()
+                ->assertJsonPath('total', 1)
+                ->assertJsonPath('data.0.kode_bt', '004.046')
+                ->assertJsonPath('data.0.dealer_name', 'BSC PONSEL')
+                ->assertJsonPath('data.0.dsa', 'ANGGA FRANSISKA')
+                ->assertJsonPath('data.0.rsm', 'JOHAN ARIF')
+                ->assertJsonPath('data.0.npwp_type', 'NON PKP')
+                ->assertJsonPath('data.0.address', 'JL YOSS SUDARSO LUBUK LINGGAU');
+        }
+
+        // CV TOP SELULAR keeps its existing search scope (does not match item_name)
+        $this->getJson('/api/drafts?search='.urlencode('REMARK TOP SPECIAL'))
+            ->assertOk()
+            ->assertJsonPath('total', 0);
+
+        $this->getJson('/api/drafts?search='.urlencode('DLR-TOP-1'))
+            ->assertOk()
+            ->assertJsonPath('total', 1)
+            ->assertJsonPath('data.0.dealer_name', 'TOKO TOP');
     }
 }

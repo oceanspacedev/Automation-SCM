@@ -273,7 +273,8 @@
                 <div class="flex items-start justify-between gap-3">
                   <router-link :to="`/drafts/${draft.id}`" class="min-w-0">
                     <p class="text-sm font-medium text-gray-900 truncate">{{ draft.dealer_name || '-' }}</p>
-                    <p class="mt-0.5 text-gray-500">{{ draft.dealer_code || '-' }} · {{ draft.invoice_type || '-' }}</p>
+                    <p v-if="isMsi" class="mt-0.5 text-gray-500">{{ draft.kode_bt || draft.dealer_code || '-' }} · {{ draft.cn_number || '-' }}</p>
+                    <p v-else class="mt-0.5 text-gray-500">{{ draft.dealer_code || '-' }} · {{ draft.invoice_type || '-' }}</p>
                   </router-link>
                   <div class="text-right shrink-0">
                     <span class="inline-flex items-center gap-1.5 text-gray-900">
@@ -287,10 +288,15 @@
                   </div>
                 </div>
 
-                <p class="text-gray-500 truncate">{{ draft.customer_name || '-' }} · {{ draft.invoice_date || '-' }}</p>
+                <p v-if="isMsi" class="text-gray-500 truncate">{{ draft.dsa || '-' }} · {{ draft.region || '-' }} · {{ draft.invoice_date || '-' }}</p>
+                <p v-else class="text-gray-500 truncate">{{ draft.customer_name || '-' }} · {{ draft.invoice_date || '-' }}</p>
 
                 <div class="flex items-end justify-between gap-3">
-                  <div>
+                  <div v-if="isMsi">
+                    <p class="text-sm font-semibold text-gray-950">UFP {{ formatCurrency(draft.support_amount) }}</p>
+                    <p class="text-gray-500">DPP {{ formatCurrency(draft.dpp) }} · {{ draft.npwp_type || '-' }}</p>
+                  </div>
+                  <div v-else>
                     <p class="text-sm font-semibold text-gray-950">{{ formatCurrency(draft.netpay) }}</p>
                     <p class="text-gray-500">Support {{ formatCurrency(draft.support_amount) }}</p>
                   </div>
@@ -346,7 +352,11 @@
 
           <div class="px-4 py-3 border-t border-gray-200 bg-gray-50/80 flex items-center justify-between gap-3 text-xs">
             <span class="font-semibold text-gray-900">Total</span>
-            <span class="text-right">
+            <span v-if="isMsi" class="text-right">
+              <span class="font-semibold text-gray-950">UFP {{ formatCurrency(totalSupport) }}</span>
+              <span class="block text-gray-500">DPP {{ formatCurrency(totalDpp) }}</span>
+            </span>
+            <span v-else class="text-right">
               <span class="font-semibold text-gray-950">{{ formatCurrency(totalNetpay) }}</span>
               <span class="block text-gray-500">Support {{ formatCurrency(totalSupport) }}</span>
             </span>
@@ -370,6 +380,21 @@
                   title="Pilih semua draft Ready di halaman ini"
                 />
               </th>
+              <template v-if="isMsi">
+                <th scope="col" class="py-2.5 px-3 text-center w-[50px] border-r border-gray-200">No</th>
+                <th
+                  v-for="column in msiDraftColumns"
+                  :key="column.field"
+                  scope="col"
+                  class="py-2.5 px-3 border-r border-gray-200"
+                  :class="column.type === 'amount' && 'text-right'"
+                >
+                  {{ column.label }}
+                </th>
+                <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Status</th>
+                <th scope="col" class="py-2.5 px-3 text-center bg-gray-50 border-l border-gray-200 sticky right-0 z-20 shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.06)]">Action</th>
+              </template>
+              <template v-else>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">
                 <span class="inline-flex items-center gap-1.5 select-none cursor-pointer">
                   Dealer Code
@@ -404,12 +429,13 @@
                 </span>
               </th>
               <th scope="col" class="py-2.5 px-3 text-center">Action</th>
+              </template>
             </tr>
           </thead>
 
           <tbody class="divide-y divide-gray-200 bg-white">
             <tr v-if="loading">
-              <td :colspan="canEdit ? 10 : 9" class="py-8 text-center text-gray-500">
+              <td :colspan="isMsi ? (canEdit ? msiDraftColumns.length + 4 : msiDraftColumns.length + 3) : (canEdit ? 10 : 9)" class="py-8 text-center text-gray-500">
                 <div class="inline-flex items-center gap-2">
                   <span class="inline-block w-4 h-4 border-2 border-gray-300 border-t-gray-900 rounded-full animate-spin"></span>
                   <span>Memuat data draft...</span>
@@ -418,17 +444,17 @@
             </tr>
 
             <tr v-else-if="drafts.length === 0">
-              <td :colspan="canEdit ? 10 : 9" class="py-8 text-center text-gray-500">
+              <td :colspan="isMsi ? (canEdit ? msiDraftColumns.length + 4 : msiDraftColumns.length + 3) : (canEdit ? 10 : 9)" class="py-8 text-center text-gray-500">
                 Belum ada data draft.<template v-if="canEdit"> Silakan klik tombol <strong>Import Excel</strong>.</template>
               </td>
             </tr>
 
             <tr
               v-else
-              v-for="draft in drafts"
+              v-for="(draft, idx) in drafts"
               :key="draft.id"
               :class="selectedIds.includes(draft.id) ? 'bg-gray-50/90' : 'hover:bg-gray-50/70'"
-              class="text-gray-700 font-normal transition"
+              class="group text-gray-700 font-normal transition"
             >
               <!-- Checkbox Selection -->
               <td v-if="canEdit" class="py-2.5 px-3 text-center border-r border-gray-100 whitespace-nowrap">
@@ -442,6 +468,53 @@
                 />
               </td>
 
+              <template v-if="isMsi">
+                <!-- No -->
+                <td class="py-2.5 px-3 text-center border-r border-gray-100 whitespace-nowrap tabular-nums text-gray-600">
+                  {{ (pagination.current_page - 1) * pagination.per_page + idx + 1 }}
+                </td>
+
+                <td
+                  v-for="column in msiDraftColumns"
+                  :key="column.field"
+                  class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap"
+                  :class="[
+                    column.type === 'amount' && 'text-right tabular-nums font-medium text-gray-800',
+                    column.maxWidth && `${column.maxWidth} truncate`,
+                  ]"
+                  :title="column.maxWidth ? (msiDraftCellValue(draft, column) || '') : undefined"
+                >
+                  <router-link
+                    v-if="column.isLink"
+                    :to="`/drafts/${draft.id}`"
+                    class="font-semibold text-gray-900 text-xs hover:underline"
+                  >
+                    {{ msiDraftCellValue(draft, column) }}
+                  </router-link>
+                  <template v-else>{{ msiDraftCellValue(draft, column) }}</template>
+                </td>
+
+                <!-- Status -->
+                <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
+                  <div class="flex items-center gap-1.5">
+                    <span
+                      class="w-1.5 h-1.5 rounded-full shrink-0"
+                      :class="draft.status === 'invoiced' ? 'bg-emerald-500' : draft.status === 'ready' ? 'bg-amber-500' : 'bg-rose-500'"
+                    ></span>
+                    <span class="text-xs text-gray-900">
+                      {{ draft.status === 'invoiced' ? 'Invoiced' : draft.status === 'ready' ? 'Ready' : 'Error' }}
+                    </span>
+                  </div>
+                  <p
+                    v-if="draft.data_program"
+                    class="mt-0.5 pl-3 text-[11px] text-gray-500"
+                    title="Sudah tersinkron di Data Program & Google Spreadsheet"
+                  >
+                    Masuk Data Program
+                  </p>
+                </td>
+              </template>
+              <template v-else>
               <!-- Dealer Code -->
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
                 <router-link
@@ -501,9 +574,13 @@
               <td class="py-2.5 px-3 text-right border-r border-gray-100 whitespace-nowrap font-bold text-gray-950">
                 {{ formatCurrency(draft.netpay) }}
               </td>
+              </template>
 
               <!-- Action Buttons -->
-              <td class="py-2.5 px-3 text-center whitespace-nowrap">
+              <td
+                class="py-2.5 px-3 text-center whitespace-nowrap"
+                :class="isMsi && 'border-l border-gray-100 sticky right-0 z-10 bg-white group-hover:bg-gray-50 shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.06)]'"
+              >
                 <div class="inline-flex items-center rounded-md border border-gray-200 bg-white shadow-2xs divide-x divide-gray-200 overflow-hidden">
                   <!-- 1. View Button -->
                   <router-link
@@ -578,7 +655,21 @@
           </tbody>
 
           <tfoot v-if="drafts.length > 0" class="border-t border-gray-200 bg-gray-50/80 font-medium">
-            <tr>
+            <tr v-if="isMsi">
+              <td :colspan="canEdit ? 6 : 5" class="py-2.5 px-3 text-xs font-semibold text-gray-900 border-r border-gray-200">
+                Total
+              </td>
+              <td class="py-2.5 px-3 text-right whitespace-nowrap text-xs text-gray-800 border-r border-gray-200 font-medium tabular-nums">
+                {{ formatCurrency(totalSupport) }}
+              </td>
+              <td class="py-2.5 px-3 border-r border-gray-200"></td>
+              <td class="py-2.5 px-3 text-right whitespace-nowrap text-xs font-bold text-gray-950 border-r border-gray-200 tabular-nums">
+                {{ formatCurrency(totalDpp) }}
+              </td>
+              <td colspan="7" class="py-2.5 px-3 border-r border-gray-200"></td>
+              <td class="py-2.5 px-3 sticky right-0 z-10 bg-gray-50 border-l border-gray-200 shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.06)]"></td>
+            </tr>
+            <tr v-else>
               <td :colspan="canEdit ? 7 : 6" class="py-2.5 px-3 text-xs font-semibold text-gray-900 border-r border-gray-200">
                 Total
               </td>
@@ -669,6 +760,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useAutoRefresh, createRequestTracker } from '@/composables/useAutoRefresh';
 import { canPerform } from '@/lib/access';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug } from '@/composables/useCompany';
 import ImportModal from '@/components/ImportModal.vue';
 import CreateDraftModal from '@/components/CreateDraftModal.vue';
 import ConfirmModal from '@/components/ConfirmModal.vue';
@@ -677,6 +769,38 @@ import FilamentPagination from '@/components/ui/FilamentPagination.vue';
 
 // Tombol header: tanpa ikon, satu gaya untuk semua aksi
 const headerButtonClass = 'h-9 px-2 sm:px-3.5 inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-medium text-gray-700 shadow-2xs disabled:opacity-50 transition cursor-pointer whitespace-nowrap';
+
+const isMsi = companySlug === 'msi';
+// Kolom tabel Draft khusus PT MEDIA SELULAR INDONESIA agar sesuai template Excel INV TECNO (Lembar1)
+const msiDraftColumns = [
+  { label: 'Shop Code', field: 'kode_bt', fallbackField: 'dealer_code', isLink: true },
+  { label: 'Shop Name', field: 'dealer_name', maxWidth: 'max-w-[200px]' },
+  { label: 'Sales', field: 'dsa' },
+  { label: 'ASM', field: 'rsm' },
+  { label: 'UFP', field: 'support_amount', type: 'amount' },
+  { label: 'Region Code', field: 'region' },
+  { label: 'DPP', field: 'dpp', type: 'amount' },
+  { label: 'Remark', field: 'item_name', maxWidth: 'max-w-[260px]' },
+  { label: 'Remark I', field: 'program_name' },
+  { label: 'Remark II', field: 'npwp_type' },
+  { label: 'No. CN', field: 'cn_number' },
+  { label: 'TANGGAL INVOICE', field: 'invoice_date' },
+  { label: 'ALAMAT', field: 'address', maxWidth: 'max-w-[240px]' },
+];
+
+const msiDraftCellValue = (draft, column) => {
+  if (column.type === 'amount') {
+    return formatCurrency(draft[column.field]);
+  }
+  const primary = draft[column.field];
+  if (primary !== null && primary !== undefined && primary !== '') {
+    return primary;
+  }
+  if (column.fallbackField && draft[column.fallbackField]) {
+    return draft[column.fallbackField];
+  }
+  return '-';
+};
 
 // AR & Telemarketing hanya melihat: tombol generate, kirim, import, tambah, validasi & hapus disembunyikan
 const { canEdit, canDelete, canCreate, user } = useAuth();
@@ -821,6 +945,10 @@ const pagination = reactive({
 
 const totalSupport = computed(() => {
   return drafts.value.reduce((acc, d) => acc + (Number(d.support_amount) || 0), 0);
+});
+
+const totalDpp = computed(() => {
+  return drafts.value.reduce((acc, d) => acc + (Number(d.dpp) || 0), 0);
 });
 
 const totalNetpay = computed(() => {

@@ -9,6 +9,7 @@ use App\Models\Dealer;
 use App\Models\Draft;
 use App\Models\MasterProgram;
 use App\Services\CompanyCache as Cache;
+use Carbon\Carbon;
 use Closure;
 use Exception;
 use Illuminate\Support\Facades\DB;
@@ -470,6 +471,20 @@ class DataProgramSyncService
         foreach (['sales_person', 'telemarketing', 'telemarketing_phone'] as $column) {
             if (! empty($dealer?->{$column})) {
                 $attributes[$column] = $dealer->{$column};
+            }
+        }
+
+        // Khusus MSI: isi default TANGGAL PROGRAM & REMARK II bila belum diisi manual di grid
+        if (! app(CompanyContext::class)->isLegacy()) {
+            if (blank($dp?->msi_tanggal_program) && filled($shareCnDateStr)) {
+                try {
+                    $attributes['msi_tanggal_program'] = Carbon::parse($shareCnDateStr)->format('j/n/Y');
+                } catch (\Throwable) {
+                    $attributes['msi_tanggal_program'] = $shareCnDateStr;
+                }
+            }
+            if (blank($dp?->msi_remark_ii) && filled($draft->program_name)) {
+                $attributes['msi_remark_ii'] = $draft->program_name;
             }
         }
 

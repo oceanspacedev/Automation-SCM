@@ -120,10 +120,11 @@ class DraftImportService
      * Import draft Excel file. With $previewOnly nothing is saved: the result also lists every row ("rows") with
      * whether it will become a draft or why not, so the file can be checked before importing it.
      */
-    public function import(UploadedFile|string $file, string $defaultInvoiceType = 'NPS FL', bool $previewOnly = false): array
+    public function import(UploadedFile|string $file, ?string $defaultInvoiceType = null, bool $previewOnly = false): array
     {
         $filePath = is_string($file) ? $file : $file->getRealPath();
         $isMsi = ! app(CompanyContext::class)->isLegacy();
+        $defaultInvoiceType ??= $isMsi ? 'REGULAR' : 'NPS FL';
         $activeAliases = $this->resolveAliases($isMsi);
 
         $allRows = $this->loadWorksheetRows($filePath, $isMsi, $activeAliases);
@@ -289,14 +290,7 @@ class DraftImportService
                     }
                 } elseif ($rawDsa === '') {
                     // Gracefully fallback to default invoice type
-                    $normDefault = strtoupper(trim($defaultInvoiceType ?? ''));
-                    if ($normDefault === 'DSA') {
-                        $cleanData['invoice_type'] = 'DSA';
-                    } elseif (str_contains($normDefault, 'REGUL')) {
-                        $cleanData['invoice_type'] = 'REGULAR';
-                    } else {
-                        $cleanData['invoice_type'] = 'NPS FL';
-                    }
+                    $cleanData['invoice_type'] = $this->normalizeDefaultInvoiceType($defaultInvoiceType);
                 } elseif ($isMsi || str_starts_with($rawDsa, '_') || str_contains($rawDsa, ' ')) {
                     // Salesperson name like "_DODI SUPRIATNA", "DODI SUPRIATNA", or single-word MSI Sales ("WANDITO")
                     $cleanData['invoice_type'] = $this->normalizeDefaultInvoiceType($defaultInvoiceType);

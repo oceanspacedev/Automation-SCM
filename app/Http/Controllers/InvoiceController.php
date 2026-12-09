@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Mail\InvoiceMail;
+use App\Models\Company;
 use App\Models\DataProgram;
 use App\Models\Draft;
 use App\Models\EmailAccount;
@@ -23,6 +24,7 @@ use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -133,36 +135,7 @@ class InvoiceController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = Invoice::query()->with('draft');
-
-        if ($search = $request->input('search')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('invoice_number', 'like', "%{$search}%")
-                    ->orWhere('dealer_code', 'like', "%{$search}%")
-                    ->orWhere('dealer_name', 'like', "%{$search}%")
-                    ->orWhere('customer_name', 'like', "%{$search}%")
-                    ->orWhere('cn_number', 'like', "%{$search}%");
-            });
-        }
-
-        if ($type = $request->input('invoice_type')) {
-            $query->where('invoice_type', $type);
-        }
-
-        if ($status = $request->input('status')) {
-            $query->where('status', $status);
-        }
-
-        if ($uploadStatus = $request->input('upload_status')) {
-            if ($uploadStatus === 'uploaded' || $uploadStatus === 'yes') {
-                $query->whereUploadedToForm();
-            } elseif ($uploadStatus === 'unuploaded' || $uploadStatus === 'no') {
-                $query->whereNotUploadedToForm();
-            }
-        }
-
-        if ($date = $request->input('date')) {
-            $query->where('invoice_date', $date);
-        }
+        $this->applyIndexFilters($query, $request);
 
         $perPage = min((int) $request->input('per_page', 15), 100);
         $invoices = $query->orderByDesc('id')->paginate($perPage);
@@ -467,6 +440,81 @@ class InvoiceController extends Controller
         $invoice = Invoice::with('draft')->findOrFail($id);
 
         return view($invoice->templateView(), ['invoice' => $invoice]);
+    }
+
+    /**
+     * Download generated invoices as a ZIP archive grouped into folders by Region.
+     */
+    public function downloadZip(Request $request): Response|JsonResponse
+    {
+        $query = Invoice::query()->with(['draft', 'company']);
+
+        $rawIds = $request->input('ids');
+        $ids = is_array($rawIds)
+            ? array_filter(array_map('intval', $rawIds))
+            : (is_string($rawIds) && trim($rawIds) !== ''
+                ? array_filter(array_map('intval', explode(',', $rawIds)))
+                : []);
+
+        if ($ids !== []) {
+            $query->whereIn('id', $ids);
+        } else {
+            $this->applyIndexFilters($query, $request);
+        }
+
+        $invoices = $query->orderBy('id')->get();
+
+        if ($invoices->isEmpty()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tidak ada invoice yang dapat diunduh.',
+            ], 422);
+        }
+
+        $companySlug = Company::query()->whereKey(app(CompanyContext::class)->id())->value('slug') ?: 'invoice';
+        $filename = sprintf('invoices-%s-per-region-%s.zip', Str::slug($companySlug), now()->format('Ymd-His'));
+
+        return response($this->generator->renderZipByRegion($invoices), 200, [
+            'Content-Type' => 'application/zip',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+            'Cache-Control' => 'no-store, no-cache, must-revalidate',
+        ]);
+    }
+
+    /**
+     * Apply the index page search & filter criteria consistently for listing and ZIP downloads.
+     */
+    private function applyIndexFilters(Builder $query, Request $request): void
+    {
+        if ($search = $request->input('search')) {
+            $query->where(function ($q) use ($search) {
+                $q->where('invoice_number', 'like', "%{$search}%")
+                    ->orWhere('dealer_code', 'like', "%{$search}%")
+                    ->orWhere('dealer_name', 'like', "%{$search}%")
+                    ->orWhere('customer_name', 'like', "%{$search}%")
+                    ->orWhere('cn_number', 'like', "%{$search}%");
+            });
+        }
+
+        if ($type = $request->input('invoice_type')) {
+            $query->where('invoice_type', $type);
+        }
+
+        if ($status = $request->input('status')) {
+            $query->where('status', $status);
+        }
+
+        if ($uploadStatus = $request->input('upload_status')) {
+            if ($uploadStatus === 'uploaded' || $uploadStatus === 'yes') {
+                $query->whereUploadedToForm();
+            } elseif ($uploadStatus === 'unuploaded' || $uploadStatus === 'no') {
+                $query->whereNotUploadedToForm();
+            }
+        }
+
+        if ($date = $request->input('date')) {
+            $query->where('invoice_date', $date);
+        }
     }
 
     /**
