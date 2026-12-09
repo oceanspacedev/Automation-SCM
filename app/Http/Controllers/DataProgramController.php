@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Company;
 use App\Models\DataProgram;
+use App\Models\Dealer;
 use App\Models\ProgramApprovalLog;
 use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
@@ -16,6 +18,7 @@ use App\Services\ProgramApprovalFlow;
 use App\Services\ProgramReconciliationService;
 use App\Services\SpreadsheetExport;
 use App\Services\WhatsAppService;
+use Carbon\Carbon;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -35,6 +38,13 @@ class DataProgramController extends Controller
      * @var array<int, string>
      */
     private const GRID_FIELDS = ['no_po', 'no_po_sj', 'no_transaksi', 'no_sj'];
+
+    private const MSI_GRID_FIELDS = ['msi_remark_ii', 'msi_tanggal_program', 'msi_no_referensi_cn', 'msi_keterangan_potong_cn', 'msi_ket_tgl_status', 'msi_po_wo', 'msi_no_bill_wo', 'msi_cek_puput', 'msi_cek_1', 'msi_cek_2'];
+
+    private function isMsi(): bool
+    {
+        return Company::query()->whereKey(app(CompanyContext::class)->id())->value('slug') === 'msi';
+    }
 
     public function __construct(
         protected DataProgramSyncService $syncService,
@@ -132,6 +142,34 @@ class DataProgramController extends Controller
         $perPage = min(100, max(10, (int) $request->input('per_page', 50)));
         $items = $query->paginate($perPage);
         $this->attachTglFp($items->getCollection());
+        if ($this->isMsi()) {
+            $rows = $items->getCollection();
+            $dealers = Dealer::whereIn('kode_bt', $rows->pluck('kode_bt')->filter())
+                ->get(['area', 'kode_bt', 'asm'])
+                ->keyBy(fn (Dealer $dealer): string => $dealer->area.'|'.$dealer->kode_bt);
+            $rows->load('draft:id,cn_number,item_name,program_name,invoice_date');
+            foreach ($rows as $row) {
+                $row->asm = $dealers->get($row->area.'|'.$row->kode_bt)?->asm;
+                $row->invoice_number = $row->draft?->cn_number;
+                $row->msi_remark = filled($row->draft?->item_name)
+                    ? $row->draft->item_name
+                    : trim(implode(' ', array_filter(['Marketing Service Fee', $row->program_name, $row->dealer_name])));
+                if (blank($row->msi_tanggal_program)) {
+                    $rawDate = $row->draft?->invoice_date ?: $row->tgl_share_cn;
+                    if (filled($rawDate)) {
+                        try {
+                            $row->msi_tanggal_program = Carbon::parse($rawDate)->format('j/n/Y');
+                        } catch (\Throwable) {
+                            $row->msi_tanggal_program = $rawDate;
+                        }
+                    }
+                }
+                if (blank($row->msi_remark_ii)) {
+                    $row->msi_remark_ii = $row->program_name ?: $row->draft?->program_name;
+                }
+                $row->unsetRelation('draft');
+            }
+        }
 
         // Filter options for dropdowns (cached briefly or fetched distinctly)
         $regionOptions = DataProgram::whereNotNull('region')
@@ -805,9 +843,14 @@ class DataProgramController extends Controller
     {
         $rules = $this->editableRules();
         $field = $request->input('field');
+        $gridFields = self::GRID_FIELDS;
+        if (in_array($field, self::MSI_GRID_FIELDS, true) && $this->isMsi()) {
+            $gridFields[] = $field;
+            $rules[$field] = 'nullable|string|max:255';
+        }
 
         $validated = $request->validate([
-            'field' => ['required', 'string', Rule::in(self::GRID_FIELDS)],
+            'field' => ['required', 'string', Rule::in($gridFields)],
             'rows' => ['required', 'array', 'min:1', 'max:500'],
             'rows.*.id' => ['required', 'integer'],
             'rows.*.value' => is_string($field) ? ($rules[$field] ?? 'nullable') : 'nullable',
@@ -832,7 +875,8 @@ class DataProgramController extends Controller
         }
 
         $sheetPushResults = [];
-        foreach ($dataPrograms->groupBy(fn (DataProgram $dp) => $dp->brand.'|'.$dp->areaEnum()->value) as $areaRows) {
+        $rowsForSpreadsheet = in_array($field, self::MSI_GRID_FIELDS, true) ? collect() : $dataPrograms;
+        foreach ($rowsForSpreadsheet->groupBy(fn (DataProgram $dp) => $dp->brand.'|'.$dp->areaEnum()->value) as $areaRows) {
             try {
                 $sheetPushResults[] = $this->syncService->pushUpdatesToSpreadsheet(
                     $areaRows->map(fn (DataProgram $dp) => $this->syncService->spreadsheetRow($dp))->values()->all(),

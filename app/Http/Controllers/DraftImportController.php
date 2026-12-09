@@ -63,7 +63,8 @@ class DraftImportController extends Controller
         }
 
         try {
-            $defaultType = $request->input('invoice_type', 'NPS FL');
+            $fallbackType = ! app(CompanyContext::class)->isLegacy() ? 'REGULAR' : 'NPS FL';
+            $defaultType = $request->input('invoice_type') ?: $fallbackType;
             // preview=1: cek isi file tanpa menyimpan, untuk ditampilkan sebelum import
             $preview = $request->boolean('preview');
             $result = $this->importService->import($file, $defaultType, previewOnly: $preview);

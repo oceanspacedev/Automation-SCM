@@ -28,6 +28,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -985,10 +986,13 @@ class ProgramSubmissionController extends Controller
     public function sendWaToTelemarketing(Request $request, int|string $id): JsonResponse
     {
         $submission = ProgramSubmission::findOrFail($id);
-        $phone = $request->input('phone');
+        $reconciler = app(ProgramReconciliationService::class);
+        $dataProgram = $reconciler->dataProgramForSubmission($submission);
+        $phone = $request->input('phone')
+            ?: $dataProgram?->telemarketing_phone
+            ?: $reconciler->masterDealer($submission)?->telemarketing_phone;
 
         $result = $this->waService->sendProgramClaimNotificationToTelemarketing($submission, $phone);
-        $dataProgram = app(ProgramReconciliationService::class)->dataProgramForSubmission($submission);
         ProgramApprovalLog::record($dataProgram, ProgramApprovalLog::TELEMARKETING_NOTIFIED, $result['success'],
             actor: $request->user()?->email, recipient: $phone ?: null, note: $result['message'], submission: $submission);
 
@@ -1152,6 +1156,10 @@ class ProgramSubmissionController extends Controller
      */
     private function dataProgramOfAmounts(Request $request, array $formData, array $inspection): ?string
     {
+        if (! app(CompanyContext::class)->isLegacy() && (! empty($formData['auto_detect_programs']) || count((array) ($inspection['cn_items'] ?? [])) > 1 || count((array) ($formData['program_names'] ?? [])) > 1)) {
+            return null;
+        }
+
         if (filled($inspection['cn_program_name'] ?? null) || trim($formData['program_name']) === '') {
             return null;
         }
@@ -1198,6 +1206,10 @@ class ProgramSubmissionController extends Controller
     {
         $masterDealer = $this->masterDealer($request);
 
+        $isMsi = ! app(CompanyContext::class)->isLegacy();
+        $programNames = $isMsi ? $this->extractProgramNamesInput($request) : [];
+        $autoDetectPrograms = $isMsi && $request->boolean('auto_detect_programs', false);
+
         $formData = [
             'program_name' => (string) $request->input('program_name', ''),
             'region' => (string) $request->input('region', ''),
@@ -1211,6 +1223,13 @@ class ProgramSubmissionController extends Controller
             'npwp_name' => $masterDealer?->npwp_name,
             'npwp' => $masterDealer?->npwp,
         ];
+        if ($isMsi) {
+            if ($formData['program_name'] === '' && $programNames !== []) {
+                $formData['program_name'] = implode(', ', $programNames);
+            }
+            $formData['program_names'] = $programNames;
+            $formData['auto_detect_programs'] = $autoDetectPrograms;
+        }
 
         $files = [
             'cn' => $request->file('credit_note_file') ?: $request->input('credit_note_url'),
@@ -1254,54 +1273,6 @@ class ProgramSubmissionController extends Controller
         $usesMasterAgreement = app(BrandContext::class)->resolve() === Brand::DEFAULT_SLUG;
         $masterAgreement = $usesMasterAgreement ? $masterDealer?->agreement_url : null;
 
-        $request->validate([
-            'program_name' => ['required', 'string', 'max:255'],
-            'region' => ['required', 'string', 'max:100'],
-            'id_real' => [
-                'required',
-                'string',
-                'max:100',
-                function ($attribute, $value, $fail) {
-                    $val = trim((string) $value);
-                    if ($val === '' || trim($val, "- \t\n\r\0\x0B") === '') {
-                        $fail('ID REALME wajib diisi dan tidak boleh hanya berisi tanda hubung (-).');
-                    }
-                },
-            ],
-            'dealer_name' => ['required', 'string', 'max:255'],
-            'sales_name' => ['required', 'string', 'max:255'],
-            'whatsapp' => ['nullable', 'string', 'max:30'],
-            // Wajib selama toko belum punya email di Master Dealer (lalu tersimpan ke sana)
-            'email' => [Rule::requiredIf(blank($masterDealer?->email)), 'nullable', 'string', 'email', 'max:255'],
-            'credit_note_file' => ['required_without:credit_note_url', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
-            'agreement_file' => [$masterAgreement ? 'nullable' : 'required_without:agreement_url', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
-            'tax_invoice_file' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
-        ], [
-            'program_name.required' => 'Nama Program wajib dipilih atau diisi.',
-            'region.required' => 'Region wajib dipilih.',
-            'id_real.required' => 'ID REALME wajib diisi.',
-            'dealer_name.required' => 'Nama Dealer wajib diisi.',
-            'sales_name.required' => 'Nama Sales (DM) wajib dipilih atau diisi.',
-            'email.required' => 'Email toko wajib diisi karena toko ini belum punya email di Master Dealer.',
-            'email.email' => 'Format email tidak valid, contoh: toko@gmail.com.',
-            'credit_note_file.required_without' => 'Dokumen Credit Note/Invoice wajib diunggah.',
-            'agreement_file.required_without' => 'Dokumen Agreement wajib diunggah.',
-        ]);
-
-        $formData = [
-            'program_name' => trim((string) $request->input('program_name')),
-            'region' => trim((string) $request->input('region')),
-            'id_real' => trim((string) $request->input('id_real')),
-            'dealer_name' => trim((string) $request->input('dealer_name')),
-            'sales_name' => trim((string) $request->input('sales_name')),
-            'whatsapp' => trim((string) $request->input('whatsapp')),
-            'is_pkp' => $request->boolean('is_pkp', false),
-            'is_pkp_master' => $masterDealer?->isPkp(),
-            'npwp_type' => $masterDealer?->npwp_type,
-            'npwp_name' => $masterDealer?->npwp_name,
-            'npwp' => $masterDealer?->npwp,
-        ];
-
         $cnFile = $request->file('credit_note_file');
         $agrFile = $request->file('agreement_file');
         $taxFile = $request->file('tax_invoice_file');
@@ -1332,6 +1303,75 @@ class ProgramSubmissionController extends Controller
                     'error_type' => 'MERGED_DOCUMENTS',
                 ], 422);
             }
+        }
+
+        $isMsi = ! app(CompanyContext::class)->isLegacy();
+        $programNames = $isMsi ? $this->extractProgramNamesInput($request) : [];
+        $autoDetectPrograms = $isMsi && $request->boolean('auto_detect_programs', false);
+
+        $request->validate([
+            'program_name' => [
+                $isMsi ? Rule::requiredIf(! $autoDetectPrograms && $programNames === []) : 'required',
+                'nullable',
+                'string',
+                'max:1000',
+            ],
+            'program_names' => [$isMsi ? 'nullable' : 'prohibited', 'array'],
+            'program_names.*' => ['string', 'max:255'],
+            'auto_detect_programs' => [$isMsi ? 'nullable' : 'prohibited', 'boolean'],
+            'region' => ['required', 'string', 'max:100'],
+            'id_real' => [
+                'required',
+                'string',
+                'max:100',
+                function ($attribute, $value, $fail) {
+                    $val = trim((string) $value);
+                    if ($val === '' || trim($val, "- \t\n\r\0\x0B") === '') {
+                        $fail('ID REALME wajib diisi dan tidak boleh hanya berisi tanda hubung (-).');
+                    }
+                },
+            ],
+            'dealer_name' => ['required', 'string', 'max:255'],
+            'sales_name' => ['required', 'string', 'max:255'],
+            'whatsapp' => ['nullable', 'string', 'max:30'],
+            // Wajib selama toko belum punya email di Master Dealer (lalu tersimpan ke sana)
+            'email' => [Rule::requiredIf(blank($masterDealer?->email)), 'nullable', 'string', 'email', 'max:255'],
+            'credit_note_file' => ['required_without:credit_note_url', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
+            'merged_credit_note_file' => [$isMsi ? 'nullable' : 'prohibited', 'file', 'mimes:pdf', 'max:30720'],
+            'dealer_credit_notes_count' => [$isMsi ? 'nullable' : 'prohibited', 'integer', 'min:0', 'max:20'],
+            'agreement_file' => [$masterAgreement ? 'nullable' : 'required_without:agreement_url', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
+            'tax_invoice_file' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
+        ], [
+            'program_name.required' => 'Nama Program wajib dipilih atau diisi.',
+            'region.required' => 'Region wajib dipilih.',
+            'id_real.required' => 'ID REALME wajib diisi.',
+            'dealer_name.required' => 'Nama Dealer wajib diisi.',
+            'sales_name.required' => 'Nama Sales (DM) wajib dipilih atau diisi.',
+            'email.required' => 'Email toko wajib diisi karena toko ini belum punya email di Master Dealer.',
+            'email.email' => 'Format email tidak valid, contoh: toko@gmail.com.',
+            'credit_note_file.required_without' => 'Dokumen Credit Note/Invoice wajib diunggah.',
+            'agreement_file.required_without' => 'Dokumen Agreement wajib diunggah.',
+        ]);
+
+        $formData = [
+            'program_name' => trim((string) $request->input('program_name', '')),
+            'region' => trim((string) $request->input('region')),
+            'id_real' => trim((string) $request->input('id_real')),
+            'dealer_name' => trim((string) $request->input('dealer_name')),
+            'sales_name' => trim((string) $request->input('sales_name')),
+            'whatsapp' => trim((string) $request->input('whatsapp')),
+            'is_pkp' => $request->boolean('is_pkp', false),
+            'is_pkp_master' => $masterDealer?->isPkp(),
+            'npwp_type' => $masterDealer?->npwp_type,
+            'npwp_name' => $masterDealer?->npwp_name,
+            'npwp' => $masterDealer?->npwp,
+        ];
+        if ($isMsi) {
+            if ($formData['program_name'] === '' && $programNames !== []) {
+                $formData['program_name'] = implode(', ', $programNames);
+            }
+            $formData['program_names'] = $programNames;
+            $formData['auto_detect_programs'] = $autoDetectPrograms;
         }
 
         // 1. Inspect documents with AI first before storing or creating submission
@@ -1436,12 +1476,32 @@ class ProgramSubmissionController extends Controller
             ], 422);
         }
 
-        // 3. Documents are verified clean - store to SeaweedFS / S3 (Dealer / Program / File)
-        $documents = app(ProgramDocumentStorage::class);
-        $store = fn (string $field, string $prefix) => $documents->store($request->file($field), $prefix, $formData['dealer_name'], $formData['program_name']);
+        if ($isMsi && $autoDetectPrograms && empty($inspection['cn_items']) && empty($inspection['cn_program_name']) && $formData['program_name'] === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sistem tidak dapat mendeteksi nama program otomatis dari dokumen Credit Note / Invoice. Silakan pilih program secara manual atau unggah dokumen yang lebih jelas.',
+                'error_type' => 'CN_PROGRAM_MISMATCH',
+                'doc_validation' => $inspection['doc_validation'] ?? [],
+                'cek_dokumen' => $inspection['cek_dokumen'] ?? '',
+            ], 422);
+        }
 
-        $cnUrl = $request->hasFile('credit_note_file')
-            ? $store('credit_note_file', 'CN')
+        // 3. Documents are verified clean - store to SeaweedFS / S3 (Dealer / Program / File)
+        $cnItems = $isMsi ? array_values((array) ($inspection['cn_items'] ?? [])) : [];
+        $isMultiProgramSpread = $isMsi && count($cnItems) > 1;
+        $storeProgramFolder = $isMultiProgramSpread
+            ? 'MULTI_PROGRAM'
+            : ($formData['program_name'] ?: ($cnItems[0]['program_name'] ?? 'PROGRAM'));
+
+        $documents = app(ProgramDocumentStorage::class);
+        $store = fn (string $field, string $prefix) => $documents->store($request->file($field), $prefix, $formData['dealer_name'], $storeProgramFolder);
+
+        $isMsiPkp = $isMsi && ($formData['is_pkp'] || $formData['is_pkp_master'] === true);
+        $hasMergedPkpCn = $isMsiPkp && $request->hasFile('merged_credit_note_file');
+        $cnStorageField = $hasMergedPkpCn ? 'merged_credit_note_file' : 'credit_note_file';
+
+        $cnUrl = $request->hasFile($cnStorageField)
+            ? $store($cnStorageField, 'CN')
             : $request->input('credit_note_url');
         $agrUrl = $request->hasFile('agreement_file')
             ? $store('agreement_file', 'AGR')
@@ -1451,49 +1511,108 @@ class ProgramSubmissionController extends Controller
             : $request->input('tax_invoice_url');
 
         $timestamp = date('d/m/Y H:i:s');
-        $hashString = "{$timestamp}|{$formData['region']}|{$formData['id_real']}|{$formData['dealer_name']}|{$formData['program_name']}|".uniqid();
-        $rowHash = sha1($hashString);
-
         $financial = $inspection['financial'];
         $fakturAmounts = app(ProgramReconciliationService::class)->fakturAmountsFromFinancial($financial);
+        $baseEmail = strtolower(trim((string) $request->input('email'))) ?: ($masterDealer?->email ?: null);
+        $multiProgramGroupId = $isMultiProgramSpread ? (string) Str::uuid() : null;
 
-        $submission = ProgramSubmission::create([
-            'submission_timestamp' => $timestamp,
-            'region' => $formData['region'],
-            'id_real' => $formData['id_real'],
-            'dealer_name' => $formData['dealer_name'],
-            'program_name' => $formData['program_name'],
-            'sales_name' => $formData['sales_name'],
-            'whatsapp' => $formData['whatsapp'] ?: null,
-            // Email yang diketik menggantikan; kosong berarti memakai email toko di Master Dealer
-            'email' => strtolower(trim((string) $request->input('email'))) ?: ($masterDealer?->email ?: null),
-            'credit_note_url' => $cnUrl,
-            'agreement_url' => $agrUrl,
-            'tax_invoice_url' => $taxUrl,
-            'row_hash' => $rowHash,
-            'cek_dokumen' => $inspection['cek_dokumen'],
-            'status_potong_purchase' => $inspection['status_potong_purchase'],
-            'keterangan' => $inspection['keterangan'],
-            'doc_validation' => $inspection['doc_validation'],
-            'incentive' => $financial['incentive'] ?? null,
-            'dpp' => $financial['dpp'] ?? null,
-            'dpp_lain' => $financial['dpp_lain'] ?? 0.0,
-            'ppn' => $financial['ppn'] ?? 0.0,
-            'nilai_pph' => $financial['nilai_pph'] ?? null,
-            'net_pay' => $financial['net_pay'] ?? null,
-            'cek_pajak_tarif_pph' => $financial['cek_pajak_tarif_pph'] ?? 0.0,
-            'selisih' => $financial['selisih'] ?? 0.0,
-            'no_faktur' => $financial['no_faktur'] ?? null,
-            'tgl_faktur' => $financial['tgl_faktur'] ?? null,
-            'note_pph' => $inspection['audit']['note_pph'] ?? 'ok',
-            'raw_data' => array_filter([
+        $recordsSpec = $isMultiProgramSpread
+            ? $cnItems
+            : [[
+                'program_name' => ($isMsi && $autoDetectPrograms && ! empty($cnItems[0]['program_name']))
+                    ? $cnItems[0]['program_name']
+                    : ($formData['program_name'] ?: ($inspection['cn_program_name'] ?? '')),
+                'incentive' => $financial['incentive'] ?? null,
+                'dpp' => $financial['dpp'] ?? null,
+                'dpp_lain' => $financial['dpp_lain'] ?? 0.0,
+                'ppn' => $financial['ppn'] ?? 0.0,
+                'nilai_pph' => $financial['nilai_pph'] ?? null,
+                'net_pay' => $financial['net_pay'] ?? null,
+            ]];
+
+        $createdSubmissions = [];
+        $matchedCount = 0;
+        $sheetResult = null;
+        $reconciler = app(ProgramReconciliationService::class);
+
+        foreach ($recordsSpec as $idx => $itemSpec) {
+            $itemProgram = trim((string) ($itemSpec['program_name'] ?? $formData['program_name']));
+            $hashString = "{$timestamp}|{$formData['region']}|{$formData['id_real']}|{$formData['dealer_name']}|{$itemProgram}|{$idx}|".uniqid();
+            $rowHash = sha1($hashString);
+
+            $rawData = array_filter([
                 'source' => 'web_form',
                 'faktur_amounts' => ($fakturAmounts['dpp'] !== null || $fakturAmounts['dpp_lain'] !== null || $fakturAmounts['ppn'] !== null) ? $fakturAmounts : null,
+                'is_multi_program_item' => $isMultiProgramSpread ? true : null,
+                'multi_program_group_id' => $multiProgramGroupId,
+                'multi_program_item_index' => $isMultiProgramSpread ? $idx : null,
+                'cn_items' => $isMultiProgramSpread ? $cnItems : null,
+                'has_dealer_nota_merged' => $hasMergedPkpCn ? true : null,
+                'dealer_credit_notes_count' => $hasMergedPkpCn && $request->filled('dealer_credit_notes_count')
+                    ? (int) $request->input('dealer_credit_notes_count')
+                    : null,
+                'item_faktur_amounts' => $isMultiProgramSpread ? [
+                    'dpp' => $itemSpec['dpp'] ?? null,
+                    'dpp_lain' => $itemSpec['dpp_lain'] ?? null,
+                    'ppn' => $itemSpec['ppn'] ?? null,
+                ] : null,
                 'inspection' => $inspection,
                 'client_ip' => $request->ip(),
                 'user_agent' => $request->userAgent(),
-            ], static fn ($value): bool => $value !== null),
-        ]);
+            ], static fn ($value): bool => $value !== null);
+
+            $itemSubmission = ProgramSubmission::create([
+                'submission_timestamp' => $timestamp,
+                'region' => $formData['region'],
+                'id_real' => $formData['id_real'],
+                'dealer_name' => $formData['dealer_name'],
+                'program_name' => $itemProgram,
+                'sales_name' => $formData['sales_name'],
+                'whatsapp' => $formData['whatsapp'] ?: null,
+                // Email yang diketik menggantikan; kosong berarti memakai email toko di Master Dealer
+                'email' => $baseEmail,
+                'credit_note_url' => $cnUrl,
+                'agreement_url' => $agrUrl,
+                'tax_invoice_url' => $taxUrl,
+                'row_hash' => $rowHash,
+                'cek_dokumen' => $inspection['cek_dokumen'],
+                'status_potong_purchase' => $inspection['status_potong_purchase'],
+                'keterangan' => $inspection['keterangan'],
+                'doc_validation' => $inspection['doc_validation'],
+                'incentive' => $itemSpec['incentive'] ?? null,
+                'dpp' => $itemSpec['dpp'] ?? null,
+                'dpp_lain' => $itemSpec['dpp_lain'] ?? 0.0,
+                'ppn' => $itemSpec['ppn'] ?? 0.0,
+                'nilai_pph' => $itemSpec['nilai_pph'] ?? null,
+                'net_pay' => $itemSpec['net_pay'] ?? null,
+                'cek_pajak_tarif_pph' => $financial['cek_pajak_tarif_pph'] ?? 0.0,
+                'selisih' => $financial['selisih'] ?? 0.0,
+                'no_faktur' => $financial['no_faktur'] ?? null,
+                'tgl_faktur' => $financial['tgl_faktur'] ?? null,
+                'note_pph' => $inspection['audit']['note_pph'] ?? 'ok',
+                'raw_data' => $rawData,
+            ]);
+
+            $createdSubmissions[] = $itemSubmission;
+
+            // Langsung cocokkan dengan Data Program agar status & tombol WA langsung tersedia tanpa menunggu cron / klik Lihat
+            try {
+                if ($reconciler->reconcileFromSubmission($itemSubmission) !== null) {
+                    $matchedCount++;
+                }
+            } catch (\Throwable $e) {
+                Log::warning("Auto-reconcile on submitForm failed for submission #{$itemSubmission->id}: ".$e->getMessage());
+            }
+
+            // Otomatis push data pengajuan ke Google Spreadsheet
+            try {
+                $sheetResult = $this->service->appendSubmissionToSpreadsheet($itemSubmission);
+            } catch (\Throwable $e) {
+                Log::warning('Push submission to Google Spreadsheet failed: '.$e->getMessage());
+            }
+        }
+
+        $submission = $createdSubmissions[0];
 
         // Agreement yang baru diunggah menjadi agreement toko di Master Dealer (menggantikan yang lama)
         if ($usesMasterAgreement && $request->hasFile('agreement_file')) {
@@ -1503,32 +1622,44 @@ class ProgramSubmissionController extends Controller
         // Email toko mengisi Master Dealer hanya bila toko itu belum punya email
         $masterDealer?->rememberEmail($submission->email);
 
-        // Langsung cocokkan dengan Data Program agar status & tombol WA langsung tersedia tanpa menunggu cron / klik Lihat
-        try {
-            app(ProgramReconciliationService::class)->reconcileFromSubmission($submission);
-        } catch (\Throwable $e) {
-            Log::warning("Auto-reconcile on submitForm failed for submission #{$submission->id}: ".$e->getMessage());
-        }
-
-        // Otomatis push data pengajuan ke Google Spreadsheet
-        $sheetResult = null;
-        try {
-            $sheetResult = $this->service->appendSubmissionToSpreadsheet($submission);
-        } catch (\Throwable $e) {
-            Log::warning('Push submission to Google Spreadsheet failed: '.$e->getMessage());
-        }
-
         return response()->json([
             'success' => true,
-            'message' => 'Pengajuan Program REALME berhasil dikirim dan diverifikasi AI.',
+            'message' => $isMultiProgramSpread
+                ? sprintf('Pengajuan Multi-Program berhasil dikirim (%d program disebar, %d cocok ke Data Program).', count($createdSubmissions), $matchedCount)
+                : 'Pengajuan Program REALME berhasil dikirim dan diverifikasi AI.',
             'id' => $submission->id,
             'submission' => $submission,
+            'submissions' => $createdSubmissions,
+            'spread_count' => count($createdSubmissions),
+            'matched_count' => $matchedCount,
             'is_clean' => $inspection['is_clean'],
             'status_potong_purchase' => $submission->status_potong_purchase,
             'cek_dokumen' => $submission->cek_dokumen,
             'doc_validation' => $submission->doc_validation,
             'spreadsheet_pushed' => $sheetResult['success'] ?? false,
         ]);
+    }
+
+    /**
+     * Extract normalized program_names list from FormData or JSON input for MSI multi-program submissions.
+     *
+     * @return list<string>
+     */
+    private function extractProgramNamesInput(Request $request): array
+    {
+        $raw = $request->input('program_names', []);
+        if (is_string($raw)) {
+            $decoded = json_decode($raw, true);
+            $raw = is_array($decoded) ? $decoded : [$raw];
+        }
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        return array_values(array_unique(array_filter(array_map(
+            static fn (mixed $v): string => trim((string) $v),
+            $raw
+        ), static fn (string $v): bool => $v !== '')));
     }
 
     /**

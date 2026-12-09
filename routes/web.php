@@ -196,6 +196,7 @@ Route::prefix('api')->middleware([SetCompanyContext::class, SetAreaContext::clas
         Route::get('/email-accounts', [InvoiceController::class, 'emailAccounts']);
         Route::get('/bill-to-options', [InvoiceController::class, 'billToOptions']);
         Route::get('/invoices', [InvoiceController::class, 'index']);
+        Route::get('/invoices/download-zip', [InvoiceController::class, 'downloadZip']);
         Route::get('/invoices/{id}', [InvoiceController::class, 'show']);
         Route::post('/invoices/generate-all', [InvoiceController::class, 'generateAll']);
         Route::post('/invoices/generate-batch', [InvoiceController::class, 'generateAll']);

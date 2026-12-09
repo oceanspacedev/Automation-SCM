@@ -174,6 +174,32 @@ class InvoiceGenerator
      */
     public function renderZip(iterable $invoices): string
     {
+        return $this->buildZip($invoices, fn (Invoice $invoice): string => $this->pdfFilename($invoice));
+    }
+
+    /**
+     * One ZIP holding invoice PDFs grouped into folders by region, e.g. "BENGKULU/2611000272 - BSC PONSEL - ...pdf".
+     *
+     * @param  iterable<Invoice>  $invoices
+     */
+    public function renderZipByRegion(iterable $invoices): string
+    {
+        return $this->buildZip($invoices, function (Invoice $invoice): string {
+            $region = $invoice->draft?->region ?: $invoice->dealer()?->region;
+            $folder = $this->sanitizeArchiveSegment($region ?: 'TANPA REGION', true) ?: 'TANPA REGION';
+
+            return "{$folder}/{$this->pdfFilename($invoice)}";
+        });
+    }
+
+    /**
+     * Assemble a ZIP archive from invoices using a caller-provided relative archive path per invoice.
+     *
+     * @param  iterable<Invoice>  $invoices
+     * @param  callable(Invoice): string  $entryPathResolver
+     */
+    private function buildZip(iterable $invoices, callable $entryPathResolver): string
+    {
         $path = tempnam(sys_get_temp_dir(), 'invoices');
         $zip = new ZipArchive;
 
@@ -182,8 +208,10 @@ class InvoiceGenerator
                 throw new RuntimeException('File ZIP invoice tidak bisa dibuat.');
             }
 
+            $usedPaths = [];
             foreach ($invoices as $invoice) {
-                $zip->addFromString($this->pdfFilename($invoice), $this->storedOrRenderedPdf($invoice));
+                $entryPath = $this->uniqueArchivePath($entryPathResolver($invoice), $usedPaths);
+                $zip->addFromString($entryPath, $this->storedOrRenderedPdf($invoice));
             }
             $zip->close();
 
@@ -191,6 +219,45 @@ class InvoiceGenerator
         } finally {
             @unlink($path);
         }
+    }
+
+    /**
+     * Prevent filename collisions within the same ZIP folder when multiple invoices resolve to the same entry name.
+     *
+     * @param  array<string, bool>  $usedPaths
+     */
+    private function uniqueArchivePath(string $entryPath, array &$usedPaths): string
+    {
+        if (! isset($usedPaths[$entryPath])) {
+            $usedPaths[$entryPath] = true;
+
+            return $entryPath;
+        }
+
+        $dotPos = strrpos($entryPath, '.');
+        $base = $dotPos !== false ? substr($entryPath, 0, $dotPos) : $entryPath;
+        $ext = $dotPos !== false ? substr($entryPath, $dotPos) : '';
+        $counter = 2;
+
+        do {
+            $candidate = "{$base} ({$counter}){$ext}";
+            $counter++;
+        } while (isset($usedPaths[$candidate]));
+
+        $usedPaths[$candidate] = true;
+
+        return $candidate;
+    }
+
+    /**
+     * Strip characters disallowed in ZIP directory/file names.
+     */
+    private function sanitizeArchiveSegment(string $value, bool $uppercase = false): string
+    {
+        $clean = Str::squish(preg_replace('#[\x00-\x1F\\\\/:*?"<>|]+#', ' ', $value) ?? '');
+        $clean = trim($clean, '. ');
+
+        return $uppercase ? strtoupper($clean) : $clean;
     }
 
     /**
@@ -212,7 +279,7 @@ class InvoiceGenerator
     private function pdfFilename(Invoice $invoice): string
     {
         $parts = array_filter([$invoice->invoice_number, $invoice->dealer_name, $invoice->program_name], 'filled');
-        $name = Str::squish(preg_replace('#[\\\\/:*?"<>|]+#', ' ', implode(' - ', $parts)));
+        $name = $this->sanitizeArchiveSegment(implode(' - ', $parts)) ?: "invoice-{$invoice->id}";
 
         return "{$name}.pdf";
     }

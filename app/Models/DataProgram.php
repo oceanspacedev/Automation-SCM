@@ -68,7 +68,7 @@ class DataProgram extends Model
      */
     public function draft(): BelongsTo
     {
-        return $this->belongsTo(Draft::class, 'draft_id')->withoutGlobalScopes(['area', 'brand']);
+        return $this->belongsTo(Draft::class, 'draft_id')->withoutGlobalScopes(['area', 'brand', 'company']);
     }
 
     /**

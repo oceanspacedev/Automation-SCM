@@ -220,7 +220,7 @@
       </div>
 
       <!-- Layar kecil: satu kartu per data program -->
-      <div class="md:hidden">
+      <div v-if="!isMsi" class="md:hidden">
         <p v-if="isLoading && items.length === 0" class="py-8 text-center text-xs text-gray-500">Memuat data program...</p>
         <div v-else-if="items.length === 0" class="py-8 px-4 space-y-1.5 text-center text-xs text-gray-500">
           <p class="font-medium text-gray-800">Belum ada data program yang tersimpan.</p>
@@ -324,10 +324,27 @@
       </div>
 
       <!-- Table: Styled identically to Test Program for clean spreadsheet look -->
-      <div ref="gridContainer" class="hidden md:block relative isolate overflow-auto max-h-[calc(100vh-330px)] min-h-[280px]" @scroll="refreshBoxes">
+      <div ref="gridContainer" :class="isMsi ? 'block' : 'hidden md:block'" class="relative isolate overflow-auto max-h-[calc(100vh-330px)] min-h-[280px]" @scroll="refreshBoxes">
         <table class="w-full text-left text-xs text-gray-900 border-separate border-spacing-0">
           <thead>
             <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold whitespace-nowrap">
+              <template v-if="isMsi">
+                <th
+                  v-for="column in msiColumns"
+                  :key="column.field"
+                  scope="col"
+                  class="sticky top-0 border-r border-b border-gray-200 bg-gray-50 px-3 py-2.5 text-center"
+                  :class="[
+                    column.field === 'kode_bt'
+                      ? 'sticky-th left-0 z-[45] w-[95px] min-w-[95px] max-w-[95px] shadow-[0_1px_0_0_#e5e7eb]'
+                      : column.field === 'dealer_name'
+                      ? 'sticky-th sticky-bridge-end z-[44]'
+                      : 'z-30',
+                  ]"
+                  :style="column.field === 'kode_bt' ? 'left: 0px;' : column.field === 'dealer_name' ? 'left: 95px;' : undefined"
+                >{{ column.label }}</th>
+              </template>
+              <template v-else>
               <!-- 1. No (Locked Top-Left) -->
               <th scope="col" class="sticky-th sticky-col-1 py-2.5 px-3 text-center w-[50px] min-w-[50px] max-w-[50px] border-r border-b border-gray-200 bg-gray-50 sticky left-0 top-0 z-[45] shadow-[0_1px_0_0_#e5e7eb]" style="left: 0px; top: 0px;">No</th>
               <!-- 2. Nama Dealer (Locked Top-Left) -->
@@ -413,14 +430,15 @@
               <th scope="col" class="py-2.5 px-3 border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Namrek</th>
               <th scope="col" class="py-2.5 px-3 border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Bank</th>
               <th scope="col" class="py-2.5 px-3 border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Big Region</th>
+              </template>
               <!-- Kolom Aksi (Sticky Right di pojok kanan) -->
-              <th scope="col" class="py-2.5 px-3 text-center border-l border-b border-gray-200 bg-gray-50 sticky right-0 top-0 z-40 min-w-[205px] shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.08),0_1px_0_0_#e5e7eb]" style="right: 0px; top: 0px;">Aksi</th>
+              <th scope="col" class="py-2.5 px-3 text-center border-l border-b border-gray-200 bg-gray-50 sticky md:right-0 top-0 z-40 min-w-[205px] shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.08),0_1px_0_0_#e5e7eb]" style="top: 0px;">Aksi</th>
             </tr>
           </thead>
           <tbody class="bg-white dark:bg-[#131D2F] [&>tr>td]:border-b [&>tr>td]:border-gray-200" @click="canEdit && onGridClick($event)">
             <!-- Loading State -->
             <tr v-if="isLoading && items.length === 0">
-              <td colspan="59" class="py-8 text-center text-gray-500">
+              <td :colspan="isMsi ? msiColumns.length + 1 : 59" class="py-8 text-center text-gray-500">
                 <div class="inline-flex items-center gap-2">
                   <RefreshCwIcon class="w-4 h-4 animate-spin text-gray-400" />
                   <span>Memuat data program...</span>
@@ -430,7 +448,7 @@
 
             <!-- Empty State -->
             <tr v-else-if="items.length === 0">
-              <td colspan="59" class="py-8 text-center text-gray-500">
+              <td :colspan="isMsi ? msiColumns.length + 1 : 59" class="py-8 text-center text-gray-500">
                 <div class="max-w-md mx-auto space-y-1.5 text-center">
                   <p class="font-medium text-gray-800 text-xs">Belum ada data program yang tersimpan.</p>
                 </div>
@@ -446,6 +464,44 @@
               @dblclick="(canEdit && onGridDblClick($event)) || openEditModal(row)"
               class="group hover:bg-gray-50/70 text-gray-700 font-normal cursor-cell"
             >
+              <template v-if="isMsi">
+                <td
+                  v-for="column in msiColumns"
+                  :key="column.field"
+                  :data-field="column.editable ? column.field : undefined"
+                  :title="column.truncate ? msiCellValue(row, column) : undefined"
+                  class="border-r border-gray-100 px-3 py-2.5 whitespace-nowrap"
+                  :class="[
+                    column.type === 'amount' && 'tabular-nums',
+                    !['dealer_name', 'sales_person', 'asm', 'telemarketing', 'region', 'msi_remark', 'msi_remark_ii', 'noted', 'program_name'].includes(column.field) && 'text-center',
+                    column.truncate && 'max-w-[260px] truncate',
+                    column.field === 'kode_bt' && 'sticky-td sticky left-0 z-[25] w-[95px] min-w-[95px] max-w-[95px] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]',
+                    column.field === 'dealer_name' && 'sticky-td sticky-bridge-end sticky z-[24] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]',
+                  ]"
+                  :style="column.field === 'kode_bt' ? 'left: 0px;' : column.field === 'dealer_name' ? 'left: 95px;' : undefined"
+                >
+                  <a v-if="column.type === 'link' && isValidUrl(row[column.field])" :href="row[column.field]" target="_blank" rel="noopener noreferrer" class="underline">Lihat dokumen</a>
+                  <template v-else-if="column.type === 'cn_check'">
+                    <CheckIcon v-if="isValidUrl(row.cn)" class="w-4 h-4 mx-auto text-emerald-600 dark:text-emerald-400 stroke-[2.5]" title="CN / Invoice tersedia" />
+                    <span v-else class="text-gray-300">-</span>
+                  </template>
+                  <template v-else-if="column.badge">
+                    <span
+                      v-if="msiBadgeValue(row, column)"
+                      :class="[
+                        'px-2 py-0.5 rounded text-xs border inline-block',
+                        column.field === 'cek_dokumen' ? 'font-medium' : 'font-normal',
+                        msiBadgeClass(msiBadgeValue(row, column), column.field),
+                      ]"
+                    >
+                      {{ msiBadgeValue(row, column) }}
+                    </span>
+                    <span v-else class="text-gray-300">-</span>
+                  </template>
+                  <template v-else>{{ msiCellValue(row, column) }}</template>
+                </td>
+              </template>
+              <template v-else>
               <!-- 1. No (Locked) -->
               <td class="sticky-td py-2.5 px-3 text-center w-[50px] min-w-[50px] max-w-[50px] overflow-hidden border-r border-gray-100 whitespace-nowrap sticky left-0 z-[25] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]" style="left: 0px;">
                 {{ (pagination.current_page - 1) * pagination.per_page + idx + 1 }}
@@ -616,12 +672,7 @@
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap text-gray-700">
                 <span
                   v-if="row.cek_dokumen"
-                  :class="[
-                    'px-2 py-0.5 rounded text-xs font-medium border inline-block',
-                    row.cek_dokumen === 'LENGKAP' || row.cek_dokumen === 'OK'
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-amber-50 text-amber-700 border-amber-200'
-                  ]"
+                  :class="['px-2 py-0.5 rounded text-xs font-medium border inline-block', cekDokumenBadgeClass(row.cek_dokumen)]"
                 >
                   {{ row.cek_dokumen }}
                 </span>
@@ -632,18 +683,7 @@
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
                 <span
                   v-if="row.status_potong_purchase"
-                  :class="[
-                    'px-2 py-0.5 rounded text-xs font-normal border inline-block',
-                    row.status_potong_purchase === 'BISA DI POTONG'
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : row.status_potong_purchase === 'SUDAH POTONG'
-                      ? 'bg-sky-50 text-sky-700 border-sky-200'
-                      : row.status_potong_purchase === 'DONE TRANSFER'
-                      ? 'bg-violet-50 text-violet-700 border-violet-200'
-                      : row.status_potong_purchase === 'BELUM BISA POTONG'
-                      ? 'bg-rose-50 text-rose-700 border-rose-200'
-                      : 'bg-gray-50 text-gray-600 border-gray-200'
-                  ]"
+                  :class="['px-2 py-0.5 rounded text-xs font-normal border inline-block', purchaseStatusBadgeClass(row.status_potong_purchase)]"
                 >
                   {{ row.status_potong_purchase }}
                 </span>
@@ -654,18 +694,7 @@
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap text-gray-700">
                 <span
                   v-if="row.status_potong_ar"
-                  :class="[
-                    'px-2 py-0.5 rounded text-xs font-normal border inline-block',
-                    row.status_potong_ar.includes('DEALER SETUJU')
-                      ? 'bg-sky-50 text-sky-700 border-sky-200'
-                      : row.status_potong_ar === 'DONE'
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : row.status_potong_ar === 'DONE TRANSFER'
-                      ? 'bg-violet-50 text-violet-700 border-violet-200'
-                      : row.status_potong_ar.includes('PENDING')
-                      ? 'bg-amber-50 text-amber-700 border-amber-200'
-                      : 'bg-gray-50 text-gray-600 border-gray-200'
-                  ]"
+                  :class="['px-2 py-0.5 rounded text-xs font-normal border inline-block', arStatusBadgeClass(row.status_potong_ar)]"
                 >
                   {{ row.status_potong_ar }}
                 </span>
@@ -831,9 +860,10 @@
                 {{ row.big_region || '-' }}
               </td>
 
+              </template>
               <!-- Kolom Aksi (Sticky Right di pojok kanan) -->
               <td
-                class="py-2 px-2.5 text-center border-l border-gray-100 whitespace-nowrap sticky right-0 z-20 bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D] transition-colors shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.08)] dark:shadow-[-3px_0_8px_-2px_rgba(0,0,0,0.45)] min-w-[205px]"
+                class="py-2 px-2.5 text-center border-l border-gray-100 whitespace-nowrap md:sticky md:right-0 z-20 bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D] transition-colors shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.08)] dark:shadow-[-3px_0_8px_-2px_rgba(0,0,0,0.45)] min-w-[205px]"
                 style="right: 0px;"
               >
                 <div class="flex items-center justify-center gap-1">
@@ -1195,6 +1225,7 @@ import AreaTabs from '@/components/AreaTabs.vue';
 import WhatsAppIcon from '@/components/WhatsAppIcon.vue';
 import TelemarketingSelectModal from '@/components/TelemarketingSelectModal.vue';
 import { useArea } from '@/composables/useArea';
+import { companySlug } from '@/composables/useCompany';
 import { useAuth } from '@/composables/useAuth';
 import EditDataProgramModal from '@/components/EditDataProgramModal.vue';
 import SearchableFilterSelect from '@/components/SearchableFilterSelect.vue';
@@ -1205,6 +1236,7 @@ import {
   RefreshCw as RefreshCwIcon,
   ExternalLink as ExternalLinkIcon,
   AlertCircle as AlertCircleIcon,
+  Check as CheckIcon,
   CheckCircle as CheckCircleIcon,
   FileSpreadsheet as FileSpreadsheetIcon,
   FileText as FileTextIcon,
@@ -1464,6 +1496,152 @@ const formatDateTime = (value) => {
   return Number.isNaN(date.getTime())
     ? String(value)
     : `${date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })} ${date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`;
+};
+
+const isMsi = companySlug === 'msi';
+const msiColumns = [
+  { label: 'CODE SHOP', field: 'kode_bt' },
+  { label: 'DEALER', field: 'dealer_name' },
+  { label: 'SALES', field: 'sales_person' },
+  { label: 'ASM', field: 'asm' },
+  { label: 'TELEMARKETING', field: 'telemarketing' },
+  { label: 'REGION', field: 'region' },
+  { label: 'REBATE PROGRAM', field: 'incentive', type: 'amount' },
+  { label: 'DPP', field: 'dpp', type: 'amount' },
+  { label: 'DPP LAINNYA', field: 'dpp_lain', type: 'amount' },
+  { label: 'PPN', field: 'ppn', type: 'amount' },
+  { label: 'PPH 23', field: 'pph23', type: 'amount' },
+  { label: 'PPH 21', field: 'pph21', type: 'amount' },
+  { label: 'NETPAY', field: 'net_pay', type: 'amount' },
+  { label: 'REMARK', field: 'msi_remark', truncate: true },
+  { label: 'TANGGAL PROGRAM', field: 'msi_tanggal_program', editable: true },
+  { label: 'REMARK II', field: 'msi_remark_ii', editable: true },
+  { label: 'STATUS', field: 'wajib_pajak', badge: true },
+  { label: 'TANGGAL POTONG CN', field: 'tgl_potong_tf' },
+  { label: 'NO REFERENSI CN', field: 'msi_no_referensi_cn', editable: true },
+  { label: 'KETERANGAN POTONG CN', field: 'msi_keterangan_potong_cn', editable: true, truncate: true, badge: true },
+  { label: 'INVOICE', field: 'invoice_number', type: 'cn_check' },
+  { label: 'FAKTUR PAJAK', field: 'no_faktur_pajak' },
+  { label: 'STATUS BY PURCHASE', field: 'status_potong_purchase', badge: true },
+  { label: 'KET TGL STATUS', field: 'msi_ket_tgl_status', editable: true },
+  { label: 'PO / SJ', field: 'no_po_sj', editable: true },
+  { label: 'NO TRANSAKSI', field: 'no_transaksi', editable: true },
+  { label: 'PO (WO)', field: 'msi_po_wo', editable: true },
+  { label: 'NO BILL (WO)', field: 'msi_no_bill_wo', editable: true },
+  { label: 'LINK INVOICE', field: 'cn', type: 'link' },
+  { label: 'LINK FAKTUR PAJAK', field: 'cek_fp', type: 'link' },
+  { label: 'LINK', field: 'cek_evidance', type: 'link' },
+  { label: 'CEK PUPUT', field: 'msi_cek_puput', editable: true },
+  { label: 'CEK PAJAK', field: 'cek_pajak_tarif' },
+  { label: 'CEK', field: 'msi_cek_1', editable: true },
+  { label: 'CEK', field: 'msi_cek_2', editable: true },
+  { label: 'R-NOTE', field: 'noted', truncate: true },
+  { label: 'PROGRAM HQ', field: 'program_name' },
+  { label: 'PRIODE PROGRAM', field: 'periode' },
+  { label: 'DAY', field: 'lama_pending' },
+];
+
+const normalizeStatus = (status) => String(status || '').trim().toUpperCase();
+
+const cekDokumenBadgeClass = (value) => {
+  const normalized = normalizeStatus(value);
+  return normalized === 'LENGKAP' || normalized === 'OK'
+    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    : 'bg-amber-50 text-amber-700 border-amber-200';
+};
+
+const purchaseStatusBadgeClass = (value) => {
+  const normalized = normalizeStatus(value);
+  if (normalized === 'BISA DI POTONG') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (normalized === 'SUDAH POTONG') return 'bg-sky-50 text-sky-700 border-sky-200';
+  if (normalized === 'DONE TRANSFER') return 'bg-violet-50 text-violet-700 border-violet-200';
+  if (normalized === 'BELUM BISA POTONG') return 'bg-rose-50 text-rose-700 border-rose-200';
+  return 'bg-gray-50 text-gray-600 border-gray-200';
+};
+
+const arStatusBadgeClass = (value) => {
+  const normalized = normalizeStatus(value);
+  if (normalized.includes('DEALER SETUJU')) return 'bg-sky-50 text-sky-700 border-sky-200';
+  if (normalized === 'DONE') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (normalized === 'DONE TRANSFER') return 'bg-violet-50 text-violet-700 border-violet-200';
+  if (normalized.includes('PENDING')) return 'bg-amber-50 text-amber-700 border-amber-200';
+  return 'bg-gray-50 text-gray-600 border-gray-200';
+};
+
+const msiBadgeValue = (row, column) => {
+  if (column.field === 'wajib_pajak') {
+    const raw = normalizeStatus(row.wajib_pajak || row.trf_pph);
+    if (raw === '') return null;
+    if (raw.includes('NON') || raw.includes('PRIBADI')) return 'NON PKP';
+    if (raw.includes('PKP') || raw.includes('BADAN')) return 'PKP';
+    return row.wajib_pajak;
+  }
+
+  if (column.field === 'msi_keterangan_potong_cn') {
+    const manual = String(row.msi_keterangan_potong_cn || '').trim();
+    if (manual !== '') return manual;
+
+    const purchase = normalizeStatus(row.status_potong_purchase);
+    const ar = normalizeStatus(row.status_potong_ar);
+    if (
+      purchase === 'SUDAH POTONG' ||
+      purchase === 'DONE TRANSFER' ||
+      ar === 'DONE' ||
+      ar === 'DONE TRANSFER' ||
+      ar === 'SUDAH POTONG'
+    ) {
+      return 'SUDAH POTONG';
+    }
+
+    return 'BELUM POTONG';
+  }
+
+  if (column.field === 'status_potong_purchase') {
+    const purchase = normalizeStatus(row.status_potong_purchase);
+    if (['BISA DI POTONG', 'SUDAH POTONG', 'DONE TRANSFER'].includes(purchase)) {
+      return 'APPROVED';
+    }
+  }
+
+  return row[column.field];
+};
+
+const msiBadgeClass = (value, field) => {
+  if (field === 'wajib_pajak') {
+    const normalized = normalizeStatus(value);
+    if (normalized === 'PKP') return 'bg-sky-50 text-sky-700 border-sky-200';
+    return 'bg-gray-50 text-gray-600 border-gray-200';
+  }
+  if (field === 'cek_dokumen') return cekDokumenBadgeClass(value);
+  if (field === 'msi_keterangan_potong_cn') {
+    const normalized = normalizeStatus(value);
+    if (normalized === 'SUDAH POTONG') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    if (normalized === 'BELUM POTONG') return 'bg-amber-50 text-amber-700 border-amber-200';
+    return 'bg-gray-50 text-gray-600 border-gray-200';
+  }
+  if (field === 'status_potong_purchase') {
+    if (normalizeStatus(value) === 'APPROVED') return 'bg-sky-50 text-sky-700 border-sky-200';
+    return purchaseStatusBadgeClass(value);
+  }
+  if (field === 'status_potong_ar') return arStatusBadgeClass(value);
+  return 'bg-gray-50 text-gray-600 border-gray-200';
+};
+
+const msiCellValue = (row, column) => {
+  if (column.field === 'no_po_sj') {
+    const val = row.no_po_sj || row.invoice_number;
+    return val !== null && val !== undefined && val !== '' ? val : '-';
+  }
+  if (column.field === 'no_transaksi') {
+    const val = row.no_transaksi || row.no_pembayaran;
+    return val !== null && val !== undefined && val !== '' ? val : '-';
+  }
+  if (column.field === 'pph23' || column.field === 'pph21') {
+    const type = String(row.trf_pph || row.wajib_pajak || '').toUpperCase();
+    const applies = column.field === 'pph23' ? /BADAN|PPH\s*23/.test(type) : /PRIBADI|PPH\s*21/.test(type);
+    return applies ? formatRupiah(row.nilai_pph) : '-';
+  }
+  return column.type === 'amount' ? formatRupiah(row[column.field]) : (row[column.field] ?? '-');
 };
 
 const formatRupiah = (val) => {

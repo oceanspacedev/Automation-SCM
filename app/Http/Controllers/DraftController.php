@@ -29,13 +29,24 @@ class DraftController extends Controller
         $query = Draft::query()->with(['invoice', 'dataProgram']);
 
         // Search query
+        $isMsi = ! app(CompanyContext::class)->isLegacy();
         if ($search = $request->input('search')) {
-            $query->where(function ($q) use ($search) {
+            $query->where(function ($q) use ($search, $isMsi) {
                 $q->where('dealer_code', 'like', "%{$search}%")
                     ->orWhere('dealer_name', 'like', "%{$search}%")
                     ->orWhere('customer_name', 'like', "%{$search}%")
                     ->orWhere('cn_number', 'like', "%{$search}%")
                     ->orWhere('program_name', 'like', "%{$search}%");
+
+                if ($isMsi) {
+                    $q->orWhere('kode_bt', 'like', "%{$search}%")
+                        ->orWhere('dsa', 'like', "%{$search}%")
+                        ->orWhere('rsm', 'like', "%{$search}%")
+                        ->orWhere('region', 'like', "%{$search}%")
+                        ->orWhere('item_name', 'like', "%{$search}%")
+                        ->orWhere('npwp_type', 'like', "%{$search}%")
+                        ->orWhere('address', 'like', "%{$search}%");
+                }
             });
         }
 
@@ -173,9 +184,10 @@ class DraftController extends Controller
         $supportAmount = (float) $validated['support_amount'];
         $pphType = $validated['pph_type'] ?? 'BADAN';
         $npwpType = $validated['npwp_type'] ?? 'BADAN';
-        $invoiceType = strtoupper(trim((string) ($validated['invoice_type'] ?? 'NPS FL')));
+        $fallbackType = ! app(CompanyContext::class)->isLegacy() ? 'REGULAR' : 'NPS FL';
+        $invoiceType = strtoupper(trim((string) ($validated['invoice_type'] ?? $fallbackType)));
         if (! in_array($invoiceType, ['DSA', 'NPS FL', 'REGULAR'], true)) {
-            $invoiceType = 'NPS FL';
+            $invoiceType = $fallbackType;
         }
 
         // Draft masuk ke area halaman Draft yang sedang dibuka (default Jawa Barat)

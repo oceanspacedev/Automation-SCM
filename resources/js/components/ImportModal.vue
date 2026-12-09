@@ -171,9 +171,12 @@
                 v-model="selectedInvoiceType"
                 class="h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-800 focus:outline-none focus:ring-1 focus:ring-black focus:border-black transition cursor-pointer"
               >
-                <option value="NPS FL">NPS FL (National Program Scheme - Front Line)</option>
-                <option value="DSA">DSA (Direct Sales Agent)</option>
-                <option value="REGULAR">REGULAR</option>
+                <option v-if="isMsi" value="REGULAR">REGULAR</option>
+                <template v-else>
+                  <option value="NPS FL">NPS FL (National Program Scheme - Front Line)</option>
+                  <option value="DSA">DSA (Direct Sales Agent)</option>
+                  <option value="REGULAR">REGULAR</option>
+                </template>
               </select>
             </div>
 
@@ -462,7 +465,7 @@ const selectedFile = ref(null);
 const uploading = ref(false);
 const uploadError = ref(null);
 const result = ref(null);
-const selectedInvoiceType = ref('NPS FL');
+const selectedInvoiceType = ref(isMsi.value ? 'REGULAR' : 'NPS FL');
 const isDragging = ref(false);
 
 // Preview: isi file dicek dulu tanpa disimpan, lalu diimport bila sudah sesuai
