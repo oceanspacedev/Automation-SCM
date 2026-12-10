@@ -1107,7 +1107,7 @@
                   Tutup
                 </button>
                 <button
-                  v-if="canEdit && testModalStatus === 'BISA DI POTONG'"
+                  v-if="canEdit && canSendWaRow(testRow)"
                   type="button"
                   @click="sendWaToTelemarketing(testRow)"
                   :disabled="sendingWaId === testRow?.id"
@@ -1857,7 +1857,16 @@ const testResultClass = (result) => {
 };
 
 const normalizePurchaseStatus = (status) => String(status || '').trim().toUpperCase();
-const canSendWaRow = (row) => normalizePurchaseStatus(row?.status_potong_purchase) === 'BISA DI POTONG';
+const canSendWaRow = (row) => {
+  if (normalizePurchaseStatus(row?.status_potong_purchase) !== 'BISA DI POTONG') return false;
+  if (isMsi) {
+    const ar = normalizePurchaseStatus(row?.status_potong_ar);
+    if (['DEALER SETUJU (PROSES AR)', 'DEALER SETUJU (PROSES TRANSFER)', 'DONE', 'SUDAH POTONG', 'DONE TRANSFER'].includes(ar)) {
+      return false;
+    }
+  }
+  return true;
+};
 const testModalStatus = computed(() =>
   normalizePurchaseStatus(testRow.value?.status_potong_purchase || testResult.value?.details?.status_potong_purchase)
 );

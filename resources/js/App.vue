@@ -771,6 +771,7 @@ const masterColumns = computed(() => [
   [
     canAccess('master_dealer') && { label: 'Dealer', to: '/dealers' },
     canAccess('master_customer') && { label: 'Badan Usaha', to: '/badan-usaha' },
+    companySlug === 'msi' && canAccess('master_program') && { label: 'Telemarketing', to: '/telemarketing' },
     canAccess('master_program') && { label: 'Tim Pajak, SCM & AP', to: '/tim-pajak-scm' },
   ],
 ].map((column) => column.filter(Boolean)).filter((column) => column.length > 0));

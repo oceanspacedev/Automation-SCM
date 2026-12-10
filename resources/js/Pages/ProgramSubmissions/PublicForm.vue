@@ -20,6 +20,9 @@
                 Tanggapan Anda telah direkam.
               </template>
             </p>
+            <p v-if="isMsiCompany && submittedSpreadSummary?.settlementMethod" class="text-xs text-gray-600">
+              Metode pencairan: <strong>{{ submittedSpreadSummary.settlementMethod === 'transfer' ? 'Transfer' : 'Potong' }}</strong>
+            </p>
             <ul
               v-if="isMsiCompany && submittedSpreadSummary && submittedSpreadSummary.submissions.length > 1"
               class="text-xs text-gray-700 bg-gray-50 border border-gray-200 rounded-lg divide-y divide-gray-200"
@@ -531,6 +534,178 @@
           <div v-if="validationErrors.email" class="flex items-center gap-1.5 text-xs text-rose-600 pt-1">
             <AlertCircleIcon class="w-4 h-4 shrink-0" />
             <span>{{ validationErrors.email }}</span>
+          </div>
+        </div>
+
+        <!-- CARD 6C: METODE PENCAIRAN KLAIM (KHUSUS MSI: langsung ke AR atau Tim SCM tanpa lewat Telemarketing) -->
+        <div
+          v-if="isMsiCompany"
+          class="bg-white rounded-xl shadow-xs border p-6 space-y-4 transition"
+          :class="validationErrors.settlement_method ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200'"
+        >
+          <div class="space-y-1">
+            <label class="block text-sm sm:text-base font-medium text-gray-900">
+              METODE PENCAIRAN KLAIM <span class="text-rose-500">*</span>
+            </label>
+            <p class="text-xs text-gray-500">
+              Pilih metode pencairan klaim yang diinginkan.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label
+              class="flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition"
+              :class="form.settlement_method === 'potong' ? 'border-[#1a73e8] bg-blue-50/40 ring-1 ring-[#1a73e8]' : 'border-gray-200 hover:border-gray-300'"
+            >
+              <input
+                type="radio"
+                name="settlement_method"
+                value="potong"
+                v-model="form.settlement_method"
+                @change="onSettlementMethodChange"
+                class="mt-0.5 text-[#1a73e8] focus:ring-[#1a73e8] cursor-pointer"
+              />
+              <div class="text-xs">
+                <p class="font-medium text-gray-900">Potong</p>
+                <p class="text-[11px] text-gray-500 mt-0.5">Dipotong langsung dari tagihan dealer</p>
+              </div>
+            </label>
+
+            <label
+              class="flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition"
+              :class="form.settlement_method === 'transfer' ? 'border-[#1a73e8] bg-blue-50/40 ring-1 ring-[#1a73e8]' : 'border-gray-200 hover:border-gray-300'"
+            >
+              <input
+                type="radio"
+                name="settlement_method"
+                value="transfer"
+                v-model="form.settlement_method"
+                @change="onSettlementMethodChange"
+                class="mt-0.5 text-[#1a73e8] focus:ring-[#1a73e8] cursor-pointer"
+              />
+              <div class="text-xs">
+                <p class="font-medium text-gray-900">Transfer</p>
+                <p class="text-[11px] text-gray-500 mt-0.5">Ditransfer ke rekening dealer</p>
+              </div>
+            </label>
+          </div>
+
+          <div v-if="validationErrors.settlement_method" class="flex items-center gap-1.5 text-xs text-rose-600">
+            <AlertCircleIcon class="w-4 h-4 shrink-0" />
+            <span>{{ validationErrors.settlement_method }}</span>
+          </div>
+
+          <!-- Detail Rekening & KTP/NPWP saat memilih Transfer -->
+          <div v-if="form.settlement_method === 'transfer'" class="pt-4 border-t border-dashed border-gray-200 space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="settlement-bank" class="block text-xs font-medium text-gray-900 mb-1">
+                  Nama Bank <span class="text-rose-500">*</span>
+                </label>
+                <input
+                  id="settlement-bank"
+                  type="text"
+                  v-model="form.bank"
+                  @input="validationErrors.bank = ''"
+                  placeholder="Contoh: BCA"
+                  class="w-full text-xs sm:text-sm border-b pb-1.5 focus:outline-none transition bg-transparent placeholder:text-gray-400"
+                  :class="validationErrors.bank ? 'border-rose-400 focus:border-rose-500' : 'border-gray-300 focus:border-[#1a73e8]'"
+                />
+                <p v-if="validationErrors.bank" class="text-[11px] text-rose-600 mt-1">{{ validationErrors.bank }}</p>
+              </div>
+
+              <div>
+                <label for="settlement-norek" class="block text-xs font-medium text-gray-900 mb-1">
+                  No. Rekening <span class="text-rose-500">*</span>
+                </label>
+                <input
+                  id="settlement-norek"
+                  type="text"
+                  inputmode="numeric"
+                  v-model="form.norek"
+                  @input="validationErrors.norek = ''"
+                  placeholder="Contoh: 0213245888"
+                  class="w-full text-xs sm:text-sm border-b pb-1.5 focus:outline-none transition bg-transparent placeholder:text-gray-400 tabular-nums"
+                  :class="validationErrors.norek ? 'border-rose-400 focus:border-rose-500' : 'border-gray-300 focus:border-[#1a73e8]'"
+                />
+                <p v-if="validationErrors.norek" class="text-[11px] text-rose-600 mt-1">{{ validationErrors.norek }}</p>
+              </div>
+            </div>
+
+            <div>
+              <label for="settlement-namrek" class="block text-xs font-medium text-gray-900 mb-1">
+                Nama Pemilik Rekening <span class="text-rose-500">*</span>
+              </label>
+              <input
+                id="settlement-namrek"
+                type="text"
+                v-model="form.namrek"
+                @input="validationErrors.namrek = ''"
+                placeholder="Contoh: CV ATHENS CELULLAR"
+                class="w-full text-xs sm:text-sm border-b pb-1.5 focus:outline-none transition bg-transparent placeholder:text-gray-400"
+                :class="validationErrors.namrek ? 'border-rose-400 focus:border-rose-500' : 'border-gray-300 focus:border-[#1a73e8]'"
+              />
+              <p v-if="validationErrors.namrek" class="text-[11px] text-rose-600 mt-1">{{ validationErrors.namrek }}</p>
+            </div>
+
+            <div class="space-y-2">
+              <div>
+                <label class="block text-xs font-medium text-gray-900">
+                  KTP / NPWP Pemilik Rekening <span class="text-rose-500">*</span>
+                </label>
+                <p class="text-[11px] text-gray-500 mt-0.5">Upload PDF atau gambar (JPG, PNG, WEBP, maks 15 MB).</p>
+              </div>
+
+              <input
+                type="file"
+                ref="ktpNpwpFileInputRef"
+                @change="handleFileChange($event, 'ktp_npwp')"
+                accept=".pdf,.jpg,.jpeg,.png,.webp"
+                class="hidden"
+              />
+
+              <div
+                v-if="filePreviews.ktp_npwp"
+                class="flex items-center justify-between p-3 rounded-lg border border-gray-200 bg-white text-xs"
+              >
+                <div class="flex items-center gap-2.5 min-w-0 pr-2">
+                  <FileTextIcon class="w-5 h-5 text-gray-500 shrink-0" />
+                  <div class="min-w-0">
+                    <p class="font-medium text-gray-900 truncate">{{ filePreviews.ktp_npwp.name }}</p>
+                    <p class="text-[11px] text-gray-400">{{ formatFileSize(filePreviews.ktp_npwp.size) }}</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    @click="openFilePicker('ktp_npwp')"
+                    class="text-xs text-gray-600 hover:text-gray-900 underline cursor-pointer"
+                  >
+                    Ganti
+                  </button>
+                  <button
+                    type="button"
+                    @click="removeFile('ktp_npwp')"
+                    class="p-1 text-gray-400 hover:text-rose-600 rounded-md transition cursor-pointer"
+                    title="Hapus file"
+                  >
+                    <XIcon class="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <button
+                v-else
+                type="button"
+                @click="openFilePicker('ktp_npwp')"
+                class="h-9 px-4 inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-medium text-gray-700 shadow-2xs transition cursor-pointer"
+              >
+                <UploadCloudIcon class="w-4 h-4 text-gray-500" />
+                <span>Upload KTP / NPWP</span>
+              </button>
+
+              <p v-if="validationErrors.ktp_npwp" class="text-[11px] text-rose-600">{{ validationErrors.ktp_npwp }}</p>
+            </div>
           </div>
         </div>
 
@@ -1069,6 +1244,10 @@ const form = reactive({
   whatsapp: '',
   email: '',
   is_pkp: false,
+  settlement_method: '',
+  bank: '',
+  norek: '',
+  namrek: '',
 });
 
 // Jenis NPWP toko dari Master Dealer: menentukan wajib/tidaknya Faktur Pajak (null bila toko/jenisnya tidak dikenali)
@@ -1133,12 +1312,14 @@ const files = reactive({
   dealer_credit_notes: [],
   agreement: null,
   tax_invoice: null,
+  ktp_npwp: null,
 });
 
 const filePreviews = reactive({
   credit_note: null,
   agreement: null,
   tax_invoice: null,
+  ktp_npwp: null,
 });
 
 const isScanningDoc = reactive({
@@ -1155,6 +1336,11 @@ const validationErrors = reactive({
   program_name: '',
   sales_name: '',
   email: '',
+  settlement_method: '',
+  bank: '',
+  norek: '',
+  namrek: '',
+  ktp_npwp: '',
   credit_note: '',
   agreement: '',
 });
@@ -1378,6 +1564,7 @@ const cnFileInputRef = ref(null);
 const dealerCnFileInputRef = ref(null);
 const agrFileInputRef = ref(null);
 const taxFileInputRef = ref(null);
+const ktpNpwpFileInputRef = ref(null);
 
 // Computed list of sales filtered by search
 const filteredSalesList = computed(() => {
@@ -1596,6 +1783,16 @@ function selectDealerSuggestion(dealer) {
   aiAnalysis.dealerMismatch = false;
 }
 
+function onSettlementMethodChange() {
+  validationErrors.settlement_method = '';
+  if (form.settlement_method !== 'transfer') {
+    validationErrors.bank = '';
+    validationErrors.norek = '';
+    validationErrors.namrek = '';
+    validationErrors.ktp_npwp = '';
+  }
+}
+
 function openFilePicker(slot) {
   if (slot === 'cn' && cnFileInputRef.value) {
     cnFileInputRef.value.click();
@@ -1605,6 +1802,8 @@ function openFilePicker(slot) {
     agrFileInputRef.value.click();
   } else if (slot === 'faktur' && taxFileInputRef.value) {
     taxFileInputRef.value.click();
+  } else if (slot === 'ktp_npwp' && ktpNpwpFileInputRef.value) {
+    ktpNpwpFileInputRef.value.click();
   }
 }
 
@@ -1652,6 +1851,7 @@ function handleFileChange(event, slot) {
 
   if (slot === 'credit_note') validationErrors.credit_note = '';
   if (slot === 'agreement') validationErrors.agreement = '';
+  if (slot === 'ktp_npwp') validationErrors.ktp_npwp = '';
 
   clearDocumentAnalysis(DOCUMENT_SLOTS.find(item => item.slot === slot)?.docKey);
 }
@@ -1664,6 +1864,7 @@ function removeFile(slot) {
   if (slot === 'credit_note' && cnFileInputRef.value) cnFileInputRef.value.value = '';
   if (slot === 'agreement' && agrFileInputRef.value) agrFileInputRef.value.value = '';
   if (slot === 'tax_invoice' && taxFileInputRef.value) taxFileInputRef.value.value = '';
+  if (slot === 'ktp_npwp' && ktpNpwpFileInputRef.value) ktpNpwpFileInputRef.value.value = '';
 
   clearDocumentAnalysis(DOCUMENT_SLOTS.find(item => item.slot === slot)?.docKey);
 }
@@ -1760,6 +1961,49 @@ function validateAllFields() {
     isValid = false;
   } else {
     validationErrors.agreement = '';
+  }
+
+  if (isMsiCompany.value) {
+    if (!['potong', 'transfer'].includes(form.settlement_method)) {
+      validationErrors.settlement_method = 'Pilih metode pencairan klaim (Potong atau Transfer).';
+      isValid = false;
+    } else {
+      validationErrors.settlement_method = '';
+    }
+
+    if (form.settlement_method === 'transfer') {
+      if (!form.bank.trim()) {
+        validationErrors.bank = 'Nama bank wajib diisi.';
+        isValid = false;
+      } else {
+        validationErrors.bank = '';
+      }
+
+      const norekDigits = form.norek.replace(/\D/g, '');
+      if (!form.norek.trim()) {
+        validationErrors.norek = 'No. rekening wajib diisi.';
+        isValid = false;
+      } else if (!/^[\d\s.\-]+$/.test(form.norek.trim()) || norekDigits.length < 5) {
+        validationErrors.norek = 'No. rekening minimal 5 angka.';
+        isValid = false;
+      } else {
+        validationErrors.norek = '';
+      }
+
+      if (!form.namrek.trim()) {
+        validationErrors.namrek = 'Nama pemilik rekening wajib diisi.';
+        isValid = false;
+      } else {
+        validationErrors.namrek = '';
+      }
+
+      if (!files.ktp_npwp) {
+        validationErrors.ktp_npwp = 'Foto KTP atau NPWP pemilik rekening wajib diunggah.';
+        isValid = false;
+      } else {
+        validationErrors.ktp_npwp = '';
+      }
+    }
   }
 
   return isValid;
@@ -1939,6 +2183,16 @@ async function handleSubmit() {
   if (files.agreement) formData.append('agreement_file', files.agreement);
   if (files.tax_invoice) formData.append('tax_invoice_file', files.tax_invoice);
 
+  if (isMsiCompany.value && form.settlement_method) {
+    formData.append('settlement_method', form.settlement_method);
+    if (form.settlement_method === 'transfer') {
+      formData.append('bank', form.bank.trim());
+      formData.append('norek', form.norek.trim());
+      formData.append('namrek', form.namrek.trim());
+      if (files.ktp_npwp) formData.append('ktp_npwp_file', files.ktp_npwp);
+    }
+  }
+
   if (showMsiPkpDealerNota.value && files.credit_note && files.dealer_credit_notes.length > 0) {
     try {
       submitProgressText.value = 'Menggabungkan Invoice MSI & Nota Dealer...';
@@ -1981,6 +2235,7 @@ async function handleSubmit() {
         spreadCount: Number(res.data.spread_count || 1),
         matchedCount: Number(res.data.matched_count || 0),
         submissions: Array.isArray(res.data.submissions) ? res.data.submissions : [],
+        settlementMethod: form.settlement_method,
       } : null;
       isSubmitted.value = true;
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2016,16 +2271,23 @@ async function handleClearForm() {
     form.sales_custom = '';
     form.whatsapp = '';
     form.email = '';
+    form.settlement_method = '';
+    form.bank = '';
+    form.norek = '';
+    form.namrek = '';
 
     files.credit_note = null;
     files.dealer_credit_notes = [];
     files.agreement = null;
     files.tax_invoice = null;
+    files.ktp_npwp = null;
     if (dealerCnFileInputRef.value) dealerCnFileInputRef.value.value = '';
+    if (ktpNpwpFileInputRef.value) ktpNpwpFileInputRef.value.value = '';
 
     filePreviews.credit_note = null;
     filePreviews.agreement = null;
     filePreviews.tax_invoice = null;
+    filePreviews.ktp_npwp = null;
 
     Object.keys(validationErrors).forEach(k => validationErrors[k] = '');
     isAutoFilledDealer.value = false;

@@ -22,6 +22,7 @@ use App\Http\Controllers\ProgramClaimConfirmationController;
 use App\Http\Controllers\ProgramSubmissionController;
 use App\Http\Controllers\RegionController;
 use App\Http\Controllers\TeamContactController;
+use App\Http\Controllers\TelemarketingContactController;
 use App\Http\Controllers\UserController;
 use App\Http\Middleware\EnsureUserCanEdit;
 use App\Http\Middleware\SetAreaContext;
@@ -118,6 +119,15 @@ Route::prefix('api')->middleware([SetCompanyContext::class, SetAreaContext::clas
         Route::put('/ar-contacts/{id}', [ArContactController::class, 'update']);
         Route::delete('/ar-contacts/{id}', [ArContactController::class, 'destroy']);
         Route::patch('/ar-contacts/{id}/toggle-status', [ArContactController::class, 'toggleStatus']);
+
+        // Master Telemarketing (per region, otomatis sinkron ke Dealer & User)
+        Route::get('/telemarketing-masters', [TelemarketingContactController::class, 'index']);
+        Route::get('/telemarketing-masters/export', [TelemarketingContactController::class, 'export']);
+        Route::post('/telemarketing-masters/import', [TelemarketingContactController::class, 'import']);
+        Route::post('/telemarketing-masters', [TelemarketingContactController::class, 'store']);
+        Route::put('/telemarketing-masters/{id}', [TelemarketingContactController::class, 'update']);
+        Route::delete('/telemarketing-masters/{id}', [TelemarketingContactController::class, 'destroy']);
+        Route::patch('/telemarketing-masters/{id}/toggle-status', [TelemarketingContactController::class, 'toggleStatus']);
 
         // Master Tim Pajak & SCM (satu daftar untuk semua area)
         Route::get('/team-contacts', [TeamContactController::class, 'index']);

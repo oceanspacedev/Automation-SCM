@@ -3,10 +3,15 @@
 namespace Tests\Feature;
 
 use App\Area;
+use App\Models\ArContact;
 use App\Models\DataProgram;
 use App\Models\Dealer;
+use App\Models\ProgramApprovalLog;
 use App\Models\ProgramSubmission;
+use App\Models\TeamContact;
+use App\Services\AutoMatchService;
 use App\Services\CompanyContext;
+use App\Services\ProgramApprovalFlow;
 use App\Services\ProgramReconciliationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -524,5 +529,275 @@ class MsiMultiProgramSubmissionTest extends TestCase
             'agreement_file' => $this->createMinimalPdf('AGR_TOP'),
         ])->assertStatus(422)
             ->assertJsonValidationErrors(['merged_credit_note_file']);
+    }
+
+    public function test_msi_potong_selected_in_form_routes_directly_to_ar_without_telemarketing_while_cv_top_is_untouched(): void
+    {
+        Storage::fake('public');
+        Cache::flush();
+        config([
+            'services.openai_compatible.api_key' => 'test-key',
+            'services.openai_compatible.base_url' => 'https://ai.test/v1',
+            'services.wag.token' => 'fake-wag-token',
+        ]);
+
+        app(CompanyContext::class)->run(2, function (): void {
+            ArContact::create([
+                'area' => Area::Jabar->value,
+                'name' => 'AR MSI',
+                'whatsapp' => '081311112222',
+                'is_active' => true,
+            ]);
+
+            Dealer::create([
+                'kode_bt' => '028.028',
+                'id_realme' => 'ID403660',
+                'dealer_name' => 'CV ATHENS CELULLAR',
+                'region' => 'SUMATERA SELATAN',
+                'npwp_type' => 'NON PKP',
+                'telemarketing' => 'TRIA LESTARI',
+                'telemarketing_phone' => '085117763913',
+                'email' => 'athens@contoh.test',
+                'is_active' => true,
+            ]);
+
+            DataProgram::create([
+                'row_hash' => 'msi_dp_direct_potong',
+                'brand' => 'tecno',
+                'area' => Area::Jabar->value,
+                'dealer_name' => 'CV ATHENS CELULLAR',
+                'kode_bt' => '028.028',
+                'program_name' => 'July 2026 Key Model Sell Out Program',
+                'region' => 'SUMATERA SELATAN',
+                'telemarketing' => 'TRIA LESTARI',
+                'telemarketing_phone' => '085117763913',
+                'incentive' => 620000,
+                'dpp' => 558559,
+                'nilai_pph' => 11171,
+                'net_pay' => 547388,
+                'status_potong_purchase' => 'BELUM BISA POTONG',
+                'status_potong_ar' => 'BELUM POTONG',
+            ]);
+        });
+
+        Http::fake([
+            '*/chat/completions' => Http::response([
+                'choices' => [[
+                    'message' => [
+                        'content' => json_encode([
+                            'dealer_name' => 'CV ATHENS CELULLAR',
+                            'dealer_mismatch' => false,
+                            'cn_program_name' => 'July 2026 Key Model Sell Out Program',
+                            'cn_program_mismatch' => false,
+                            'is_complete' => true,
+                            'cek_dokumen' => 'LENGKAP',
+                            'status_potong_purchase' => 'BISA DI POTONG',
+                            'keterangan' => 'Lengkap',
+                            'dpp' => 558559,
+                            'nilai_pph' => 11171,
+                            'net_pay' => 547388,
+                            'has_stamp' => true,
+                            'has_signature' => true,
+                            'doc_validation' => [
+                                'cn' => ['status' => 'valid', 'actual_type' => 'cn', 'message' => 'OK'],
+                                'agreement' => ['status' => 'valid', 'actual_type' => 'agreement', 'message' => 'OK'],
+                            ],
+                        ]),
+                    ],
+                ]],
+            ], 200),
+            '*/api/v1/messages' => Http::response(['data' => ['id' => 'wa-msg-1']], 201),
+            '*' => Http::response(['success' => true], 200),
+        ]);
+
+        $this->postJson('/api/program-submissions/submit-form', [
+            'program_names' => ['July 2026 Key Model Sell Out Program'],
+            'region' => 'SUMATERA SELATAN',
+            'id_real' => '028.028',
+            'dealer_name' => 'CV ATHENS CELULLAR',
+            'sales_name' => 'FERI DAHLER',
+            'is_pkp' => '0',
+            'settlement_method' => 'potong',
+            'credit_note_file' => $this->createMinimalPdf('CN_ATHENS_POTONG'),
+            'agreement_file' => $this->createMinimalPdf('AGR_ATHENS_POTONG'),
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('matched_count', 1);
+
+        // WA sent straight to AR (6281311112222), NEVER to Telemarketing (6285117763913)
+        Http::assertSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
+            && $req['recipient']['value'] === '6281311112222');
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
+            && $req['recipient']['value'] === '6285117763913');
+
+        app(CompanyContext::class)->run(2, function (): void {
+            $dp = DataProgram::query()->where('row_hash', 'msi_dp_direct_potong')->firstOrFail();
+            $this->assertSame('BISA DI POTONG', $dp->status_potong_purchase);
+            $this->assertSame('DEALER SETUJU (PROSES AR)', $dp->status_potong_ar);
+            $this->assertSame('POTONG', $dp->tf_status);
+            $this->assertNull($dp->telemarketing_notified_at);
+
+            $notifySummary = app(AutoMatchService::class)->notifyTelemarketing();
+            $this->assertSame(0, $notifySummary['notified']);
+
+            $logs = $dp->approvalLogs()->get();
+            $steps = app(ProgramApprovalFlow::class)->steps($dp, $logs, 'AR MSI');
+            $this->assertFalse(collect($steps)->contains('key', 'telemarketing'));
+            $this->assertSame('Metode dipilih di Form Program', $steps[1]['label']);
+            $this->assertSame('approved', app(ProgramApprovalFlow::class)->stage($dp));
+        });
+
+        // CV TOP SELULAR rejects settlement_method and keeps its original flow untouched
+        $this->postJson('/api/program-submissions/submit-form', [
+            'program_name' => 'PROGRAM TEST',
+            'region' => 'BIG BANDUNG',
+            'id_real' => 'BTTOP01',
+            'dealer_name' => 'TOKO TOP',
+            'sales_name' => 'SALES TOP',
+            'email' => 'top@contoh.test',
+            'settlement_method' => 'potong',
+            'credit_note_file' => $this->createMinimalPdf('CN_TOP'),
+            'agreement_file' => $this->createMinimalPdf('AGR_TOP'),
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['settlement_method']);
+    }
+
+    public function test_msi_transfer_selected_in_form_routes_directly_to_scm_with_bank_and_ktp(): void
+    {
+        Storage::fake('public');
+        Cache::flush();
+        config([
+            'services.openai_compatible.api_key' => 'test-key',
+            'services.openai_compatible.base_url' => 'https://ai.test/v1',
+            'services.wag.token' => 'fake-wag-token',
+        ]);
+
+        app(CompanyContext::class)->run(2, function (): void {
+            TeamContact::create([
+                'team' => TeamContact::SCM,
+                'name' => 'TIM SCM MSI',
+                'whatsapp' => '081355556666',
+                'is_active' => true,
+            ]);
+
+            Dealer::create([
+                'kode_bt' => '028.028',
+                'id_realme' => 'ID403660',
+                'dealer_name' => 'CV ATHENS CELULLAR',
+                'region' => 'SUMATERA SELATAN',
+                'npwp_type' => 'NON PKP',
+                'telemarketing' => 'TRIA LESTARI',
+                'telemarketing_phone' => '085117763913',
+                'email' => 'athens@contoh.test',
+                'is_active' => true,
+            ]);
+
+            DataProgram::create([
+                'row_hash' => 'msi_dp_direct_transfer',
+                'brand' => 'tecno',
+                'area' => Area::Jabar->value,
+                'dealer_name' => 'CV ATHENS CELULLAR',
+                'kode_bt' => '028.028',
+                'program_name' => 'August 2026 Key Model Sell Out Program',
+                'region' => 'SUMATERA SELATAN',
+                'telemarketing' => 'TRIA LESTARI',
+                'telemarketing_phone' => '085117763913',
+                'incentive' => 160000,
+                'dpp' => 144144,
+                'nilai_pph' => 2883,
+                'net_pay' => 141261,
+                'status_potong_purchase' => 'BELUM BISA POTONG',
+                'status_potong_ar' => 'BELUM POTONG',
+            ]);
+        });
+
+        Http::fake([
+            '*/chat/completions' => Http::response([
+                'choices' => [[
+                    'message' => [
+                        'content' => json_encode([
+                            'dealer_name' => 'CV ATHENS CELULLAR',
+                            'dealer_mismatch' => false,
+                            'cn_program_name' => 'August 2026 Key Model Sell Out Program',
+                            'cn_program_mismatch' => false,
+                            'is_complete' => true,
+                            'cek_dokumen' => 'LENGKAP',
+                            'status_potong_purchase' => 'BISA DI POTONG',
+                            'keterangan' => 'Lengkap',
+                            'dpp' => 144144,
+                            'nilai_pph' => 2883,
+                            'net_pay' => 141261,
+                            'has_stamp' => true,
+                            'has_signature' => true,
+                            'doc_validation' => [
+                                'cn' => ['status' => 'valid', 'actual_type' => 'cn', 'message' => 'OK'],
+                                'agreement' => ['status' => 'valid', 'actual_type' => 'agreement', 'message' => 'OK'],
+                            ],
+                        ]),
+                    ],
+                ]],
+            ], 200),
+            '*/api/v1/messages' => Http::response(['data' => ['id' => 'wa-msg-2']], 201),
+            '*' => Http::response(['success' => true], 200),
+        ]);
+
+        // Selecting transfer without bank/KTP is rejected
+        $this->postJson('/api/program-submissions/submit-form', [
+            'program_names' => ['August 2026 Key Model Sell Out Program'],
+            'region' => 'SUMATERA SELATAN',
+            'id_real' => '028.028',
+            'dealer_name' => 'CV ATHENS CELULLAR',
+            'sales_name' => 'FERI DAHLER',
+            'is_pkp' => '0',
+            'settlement_method' => 'transfer',
+            'credit_note_file' => $this->createMinimalPdf('CN_ATHENS_TF_MISSING'),
+            'agreement_file' => $this->createMinimalPdf('AGR_ATHENS_TF_MISSING'),
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['bank', 'norek', 'namrek', 'ktp_npwp_file']);
+
+        $this->postJson('/api/program-submissions/submit-form', [
+            'program_names' => ['August 2026 Key Model Sell Out Program'],
+            'region' => 'SUMATERA SELATAN',
+            'id_real' => '028.028',
+            'dealer_name' => 'CV ATHENS CELULLAR',
+            'sales_name' => 'FERI DAHLER',
+            'is_pkp' => '0',
+            'settlement_method' => 'transfer',
+            'bank' => 'BCA',
+            'norek' => '0213245888',
+            'namrek' => 'CV ATHENS CELULLAR',
+            'ktp_npwp_file' => $this->createMinimalPdf('KTP_ATHENS'),
+            'credit_note_file' => $this->createMinimalPdf('CN_ATHENS_TF'),
+            'agreement_file' => $this->createMinimalPdf('AGR_ATHENS_TF'),
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('matched_count', 1);
+
+        // WA sent straight to SCM team (6281355556666), NEVER to Telemarketing (6285117763913)
+        Http::assertSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
+            && $req['recipient']['value'] === '6281355556666');
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
+            && $req['recipient']['value'] === '6285117763913');
+
+        app(CompanyContext::class)->run(2, function (): void {
+            $dp = DataProgram::query()->where('row_hash', 'msi_dp_direct_transfer')->firstOrFail();
+            $this->assertSame('BISA DI POTONG', $dp->status_potong_purchase);
+            $this->assertSame(DataProgram::TRANSFER_APPROVED, $dp->status_potong_ar);
+            $this->assertSame('TF', $dp->tf_status);
+            $this->assertSame('BCA', $dp->bank);
+            $this->assertSame('0213245888', $dp->norek);
+            $this->assertSame('CV ATHENS CELULLAR', $dp->namrek);
+            $this->assertNotEmpty($dp->cek_evidance);
+            $this->assertNull($dp->telemarketing_notified_at);
+
+            $logs = $dp->approvalLogs()->get();
+            $steps = app(ProgramApprovalFlow::class)->steps($dp, $logs, scmName: 'TIM SCM MSI');
+            $this->assertFalse(collect($steps)->contains('key', 'telemarketing'));
+            $this->assertSame('awaiting_transfer', app(ProgramApprovalFlow::class)->stage($dp));
+            $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::SCM_TRANSFER_NOTIFIED)->where('success', true)->count());
+        });
     }
 }

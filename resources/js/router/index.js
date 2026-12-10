@@ -21,6 +21,7 @@ import DealersIndex from '../Pages/Dealers/Index.vue';
 import ProgramsIndex from '../Pages/Programs/Index.vue';
 import RegionsIndex from '../Pages/Regions/Index.vue';
 import ArContactsIndex from '../Pages/ArContacts/Index.vue';
+import TelemarketingContactsIndex from '../Pages/TelemarketingContacts/Index.vue';
 import TeamContactsIndex from '../Pages/TeamContacts/Index.vue';
 import ProfileIndex from '../Pages/Profile/Index.vue';
 import BrandsIndex from '../Pages/Brands/Index.vue';
@@ -93,6 +94,8 @@ const routes = [
   // Master AR satu halaman untuk Jawa Barat & Jawa Tengah (satu AR per area); link lama per area diarahkan ke sini
   { path: '/ar', name: 'ar-contacts.index', component: ArContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   { path: `/ar/:area(${AREA_ROUTE_PATTERN})`, redirect: '/ar' },
+  // Master Telemarketing per region (MSI)
+  { path: '/telemarketing', name: 'telemarketing-contacts.index', component: TelemarketingContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   // Tim Pajak & SCM satu untuk semua area; link per area diarahkan ke halaman yang sama
   { path: '/tim-pajak-scm', name: 'team-contacts.index', component: TeamContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   { path: `/tim-pajak-scm/:area(${AREA_ROUTE_PATTERN})`, redirect: '/tim-pajak-scm' },
