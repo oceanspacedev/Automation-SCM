@@ -5,9 +5,11 @@ namespace App\Services;
 use App\Area;
 use App\Models\DataProgram;
 use App\Models\Dealer;
+use App\Models\ProgramApprovalLog;
 use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
 use App\Models\Region;
+use App\Models\TeamContact;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -1697,6 +1699,10 @@ class ProgramReconciliationService
 
         $dataProgram->save();
 
+        if (! app(CompanyContext::class)->isLegacy() && $dataProgram->status_potong_purchase === 'BISA DI POTONG') {
+            $this->applyMsiDirectSettlement($dataProgram, $submission);
+        }
+
         $allFinancialMatch = $hasFinancialMatch && $hasFakturMatch;
         $reportedSelisih = ! $hasFinancialMatch ? $selisih : ($fakturComparison['max_diff'] > 0 && ! $hasFakturMatch ? $fakturComparison['max_diff'] : $selisih);
 
@@ -2088,5 +2094,111 @@ class ProgramReconciliationService
         }
 
         return null;
+    }
+
+    /**
+     * In MSI, when the form already chose Potong or Transfer, route directly to AR or SCM without going through Telemarketing.
+     */
+    protected function applyMsiDirectSettlement(DataProgram $dp, ProgramSubmission $submission): void
+    {
+        $settlement = $submission->raw_data['settlement'] ?? null;
+        $method = is_array($settlement) ? ($settlement['method'] ?? null) : null;
+        if (! in_array($method, ['potong', 'transfer'], true)) {
+            return;
+        }
+
+        $arUpper = strtoupper(trim((string) $dp->status_potong_ar));
+        $purchaseUpper = strtoupper(trim((string) $dp->status_potong_purchase));
+        if (
+            in_array($purchaseUpper, ['SUDAH POTONG', DataProgram::DONE_TRANSFER], true)
+            || in_array($arUpper, ['DEALER SETUJU (PROSES AR)', DataProgram::TRANSFER_APPROVED, 'DONE', 'SUDAH POTONG', DataProgram::DONE_TRANSFER], true)
+        ) {
+            return;
+        }
+
+        $whatsApp = app(WhatsAppService::class);
+
+        if ($method === 'potong') {
+            $dp->update([
+                'status_potong_ar' => 'DEALER SETUJU (PROSES AR)',
+                'tf_status' => 'POTONG',
+            ]);
+            ProgramApprovalLog::record($dp, ProgramApprovalLog::APPROVED, actor: 'Form Program', note: 'Potong tagihan (dipilih di Form Program)', submission: $submission);
+
+            $alreadyNotified = ProgramApprovalLog::query()
+                ->where('data_program_id', $dp->id)
+                ->where('event', ProgramApprovalLog::AR_NOTIFIED)
+                ->where('success', true)
+                ->exists();
+
+            if (! $alreadyNotified) {
+                try {
+                    $arNotification = $whatsApp->sendDataProgramClaimNotificationToAr($dp);
+                } catch (\Throwable $e) {
+                    $arNotification = ['success' => false, 'message' => $e->getMessage()];
+                }
+
+                if (! ($arNotification['success'] ?? false)) {
+                    Log::warning("Gagal auto-forward WA ke AR untuk DataProgram ID {$dp->id}: ".($arNotification['message'] ?? 'Unknown error'));
+                }
+
+                ProgramApprovalLog::record(
+                    $dp,
+                    ProgramApprovalLog::AR_NOTIFIED,
+                    (bool) ($arNotification['success'] ?? false),
+                    actor: ProgramApprovalLog::AUTOMATIC,
+                    recipient: ProgramApprovalLog::arRecipient($dp),
+                    note: $arNotification['message'] ?? null,
+                    submission: $submission,
+                );
+            }
+
+            return;
+        }
+
+        $ktpUrl = trim((string) ($settlement['ktp_npwp_url'] ?? ''));
+        $dp->update([
+            'status_potong_ar' => DataProgram::TRANSFER_APPROVED,
+            'tf_status' => 'TF',
+            'bank' => trim((string) ($settlement['bank'] ?? '')),
+            'norek' => trim((string) ($settlement['norek'] ?? '')),
+            'namrek' => trim((string) ($settlement['namrek'] ?? '')),
+            'cek_evidance' => $ktpUrl !== '' ? $ktpUrl : $dp->cek_evidance,
+        ]);
+        ProgramApprovalLog::record(
+            $dp,
+            ProgramApprovalLog::TRANSFER_APPROVED,
+            actor: 'Form Program',
+            note: "Transfer ke {$dp->bank} {$dp->norek} a.n. {$dp->namrek}",
+            submission: $submission,
+        );
+
+        $alreadyNotified = ProgramApprovalLog::query()
+            ->where('data_program_id', $dp->id)
+            ->where('event', ProgramApprovalLog::SCM_TRANSFER_NOTIFIED)
+            ->where('success', true)
+            ->exists();
+
+        if (! $alreadyNotified) {
+            try {
+                $scmNotification = $whatsApp->sendDataProgramTransferRequestToScm($dp);
+            } catch (\Throwable $e) {
+                $scmNotification = ['success' => false, 'message' => $e->getMessage()];
+            }
+
+            if (! ($scmNotification['success'] ?? false)) {
+                Log::warning("Gagal auto-forward WA permintaan transfer ke SCM untuk DataProgram ID {$dp->id}: ".($scmNotification['message'] ?? 'Unknown error'));
+            }
+
+            ProgramApprovalLog::record(
+                $dp,
+                ProgramApprovalLog::SCM_TRANSFER_NOTIFIED,
+                (bool) ($scmNotification['success'] ?? false),
+                actor: ProgramApprovalLog::AUTOMATIC,
+                recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::SCM),
+                note: $scmNotification['message'] ?? null,
+                submission: $submission,
+            );
+        }
     }
 }

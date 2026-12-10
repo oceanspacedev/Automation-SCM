@@ -144,6 +144,14 @@ class Dealer extends Model
             return null;
         }
 
+        $master = TelemarketingContact::forRegion($region);
+        if ($master !== null) {
+            return [
+                'telemarketing' => $master->name,
+                'telemarketing_phone' => $master->whatsapp,
+            ];
+        }
+
         $rows = static::withoutGlobalScope('area')
             ->where('region', $region)
             ->whereNotNull('telemarketing')

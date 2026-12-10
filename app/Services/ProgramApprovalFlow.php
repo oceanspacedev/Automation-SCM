@@ -164,18 +164,25 @@ class ProgramApprovalFlow
         $apName = trim((string) $apName) ?: 'Tim AP';
 
         $isTransfer = $row->isTransfer();
+        $directFromForm = $telemarketing === null && $row->telemarketing_notified_at === null && $answered && $answer?->actor === 'Form Program';
 
         $steps = [
             $this->step('ready', 'Klaim bisa dipotong', true, note: $row->cek_dokumen ? "Cek dokumen: {$row->cek_dokumen}" : null,
                 person: $row->cek_dokumen ? 'Dokumen '.strtolower(trim($row->cek_dokumen)) : null),
-            $this->step('telemarketing', 'Notifikasi WhatsApp ke Telemarketing', $telemarketing !== null || $row->telemarketing_notified_at !== null || $answered,
-                log: $telemarketing ?? ($telemarketingFailed?->success === false ? $telemarketingFailed : null),
-                at: $telemarketing?->created_at?->toIso8601String() ?? $row->telemarketing_notified_at?->toIso8601String(),
-                failed: $telemarketing === null && $row->telemarketing_notified_at === null && ! $answered && $telemarketingFailed?->success === false,
-                person: $telemarketingName, role: 'Telemarketing'),
-            $this->step('approval', $stage === 'postponed' ? 'Ditunda dealer' : 'Persetujuan dealer', $isCut || in_array($stage, ['approved', 'awaiting_transfer'], true),
-                log: $answer, postponed: $stage === 'postponed', person: $telemarketingName, role: 'Telemarketing',
-                note: $row->telemarketing_reminder_count > 0 ? "{$row->telemarketing_reminder_count} pengingat terkirim ke telemarketing" : null),
+            ...($directFromForm ? [
+                $this->step('approval', 'Metode dipilih di Form Program', true,
+                    log: $answer, person: 'Form Program',
+                    note: $answer?->note ?: ($isTransfer ? 'Transfer ke rekening dealer' : 'Potong tagihan')),
+            ] : [
+                $this->step('telemarketing', 'Notifikasi WhatsApp ke Telemarketing', $telemarketing !== null || $row->telemarketing_notified_at !== null || $answered,
+                    log: $telemarketing ?? ($telemarketingFailed?->success === false ? $telemarketingFailed : null),
+                    at: $telemarketing?->created_at?->toIso8601String() ?? $row->telemarketing_notified_at?->toIso8601String(),
+                    failed: $telemarketing === null && $row->telemarketing_notified_at === null && ! $answered && $telemarketingFailed?->success === false,
+                    person: $telemarketingName, role: 'Telemarketing'),
+                $this->step('approval', $stage === 'postponed' ? 'Ditunda dealer' : 'Persetujuan dealer', $isCut || in_array($stage, ['approved', 'awaiting_transfer'], true),
+                    log: $answer, postponed: $stage === 'postponed', person: $telemarketingName, role: 'Telemarketing',
+                    note: $row->telemarketing_reminder_count > 0 ? "{$row->telemarketing_reminder_count} pengingat terkirim ke telemarketing" : null),
+            ]),
             ...($isTransfer
                 ? $this->transferSteps($row, $latest, $stage, $isCut, $scmName)
                 : $this->cutSteps($row, $latest, $stage, $isCut, $arName)),

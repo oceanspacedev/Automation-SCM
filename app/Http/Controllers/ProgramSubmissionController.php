@@ -1339,6 +1339,15 @@ class ProgramSubmissionController extends Controller
             'credit_note_file' => ['required_without:credit_note_url', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
             'merged_credit_note_file' => [$isMsi ? 'nullable' : 'prohibited', 'file', 'mimes:pdf', 'max:30720'],
             'dealer_credit_notes_count' => [$isMsi ? 'nullable' : 'prohibited', 'integer', 'min:0', 'max:20'],
+            'settlement_method' => [$isMsi ? 'nullable' : 'prohibited', Rule::in(['potong', 'transfer'])],
+            'bank' => [$isMsi && $request->input('settlement_method') === 'transfer' ? 'required' : 'nullable', 'string', 'max:100', 'regex:/[\pL\pN]/u'],
+            'norek' => [$isMsi && $request->input('settlement_method') === 'transfer' ? 'required' : 'nullable', 'string', 'max:100', 'regex:/^[\d\s.\-]+$/', function ($attribute, $value, $fail) use ($isMsi, $request) {
+                if ($isMsi && $request->input('settlement_method') === 'transfer' && strlen(preg_replace('/\D/', '', (string) $value)) < 5) {
+                    $fail('No. rekening minimal 5 angka.');
+                }
+            }],
+            'namrek' => [$isMsi && $request->input('settlement_method') === 'transfer' ? 'required' : 'nullable', 'string', 'max:255', 'regex:/[\pL\pN]/u'],
+            'ktp_npwp_file' => [$isMsi && $request->input('settlement_method') === 'transfer' ? 'required' : 'prohibited', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
             'agreement_file' => [$masterAgreement ? 'nullable' : 'required_without:agreement_url', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
             'tax_invoice_file' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
         ], [
@@ -1351,6 +1360,16 @@ class ProgramSubmissionController extends Controller
             'email.email' => 'Format email tidak valid, contoh: toko@gmail.com.',
             'credit_note_file.required_without' => 'Dokumen Credit Note/Invoice wajib diunggah.',
             'agreement_file.required_without' => 'Dokumen Agreement wajib diunggah.',
+            'settlement_method.in' => 'Metode pencairan hanya boleh Potong atau Transfer.',
+            'bank.required' => 'Nama bank wajib diisi untuk metode Transfer.',
+            'bank.regex' => 'Nama bank wajib diisi.',
+            'norek.required' => 'No. rekening wajib diisi untuk metode Transfer.',
+            'norek.regex' => 'No. rekening hanya boleh berisi angka.',
+            'namrek.required' => 'Nama pemilik rekening wajib diisi untuk metode Transfer.',
+            'namrek.regex' => 'Nama pemilik rekening wajib diisi.',
+            'ktp_npwp_file.required' => 'Foto KTP atau NPWP pemilik rekening wajib diunggah untuk metode Transfer.',
+            'ktp_npwp_file.mimes' => 'KTP / NPWP harus berupa PDF atau gambar (JPG, PNG, WEBP).',
+            'ktp_npwp_file.max' => 'Ukuran file KTP / NPWP maksimal 15 MB.',
         ]);
 
         $formData = [
@@ -1510,6 +1529,23 @@ class ProgramSubmissionController extends Controller
             ? $store('tax_invoice_file', 'FAKTUR')
             : $request->input('tax_invoice_url');
 
+        $settlementMethod = $isMsi ? trim((string) $request->input('settlement_method', '')) : '';
+        $settlementData = null;
+        if ($settlementMethod === 'potong') {
+            $settlementData = ['method' => 'potong'];
+        } elseif ($settlementMethod === 'transfer') {
+            $ktpNpwpUrl = $request->hasFile('ktp_npwp_file')
+                ? $store('ktp_npwp_file', 'KTP_NPWP')
+                : null;
+            $settlementData = [
+                'method' => 'transfer',
+                'bank' => trim((string) $request->input('bank')),
+                'norek' => trim((string) $request->input('norek')),
+                'namrek' => trim((string) $request->input('namrek')),
+                'ktp_npwp_url' => $ktpNpwpUrl,
+            ];
+        }
+
         $timestamp = date('d/m/Y H:i:s');
         $financial = $inspection['financial'];
         $fakturAmounts = app(ProgramReconciliationService::class)->fakturAmountsFromFinancial($financial);
@@ -1551,6 +1587,7 @@ class ProgramSubmissionController extends Controller
                 'dealer_credit_notes_count' => $hasMergedPkpCn && $request->filled('dealer_credit_notes_count')
                     ? (int) $request->input('dealer_credit_notes_count')
                     : null,
+                'settlement' => $settlementData,
                 'item_faktur_amounts' => $isMultiProgramSpread ? [
                     'dpp' => $itemSpec['dpp'] ?? null,
                     'dpp_lain' => $itemSpec['dpp_lain'] ?? null,

@@ -20,7 +20,7 @@ class EnsureUserCanEdit
             'invoices' => 'invoices',
             'data-program' => $request->segment(3) === 'approval-history' ? 'riwayat_program' : 'data_program',
             'program-submissions' => 'form_program',
-            'brands', 'programs', 'regions', 'ar-contacts', 'team-contacts' => 'master_program',
+            'brands', 'programs', 'regions', 'ar-contacts', 'team-contacts', 'telemarketing-masters' => 'master_program',
             'dealers' => 'master_dealer',
             'customers' => 'master_customer',
             'users', 'automation-schedules' => 'master_user',
