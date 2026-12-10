@@ -6,6 +6,7 @@ use App\Jobs\ImportDealerFile;
 use App\Models\Customer;
 use App\Models\DataProgram;
 use App\Models\Dealer;
+use App\Models\Draft;
 use App\Models\GoogleToken;
 use App\Models\Invoice;
 use App\Models\User;
@@ -222,5 +223,104 @@ class CompanyIsolationTest extends TestCase
         $this->postJson('/api/google/disconnect', [], ['X-Company' => 'msi'])->assertOk();
         $this->assertDatabaseHas('google_tokens', ['id' => $top->id]);
         $this->assertDatabaseMissing('google_tokens', ['id' => $msi->id]);
+    }
+
+    public function test_msi_data_program_export_excludes_cv_top_and_uses_msi_layout(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+
+        DataProgram::create([
+            'row_hash' => 'top-export-1',
+            'brand' => 'realme',
+            'area' => 'jabar',
+            'kode_bt' => 'BT05875',
+            'dealer_name' => 'CV. GRACE MANDIRI UTAMA',
+            'program_name' => 'PROGRAM SO REALME STORE',
+            'net_pay' => 500000,
+        ]);
+
+        $this->msi(function (): void {
+            Dealer::create([
+                'area' => 'jabar',
+                'kode_bt' => '028.061',
+                'dealer_name' => 'RULLY CELL',
+                'asm' => 'A DESWAN FIRNANDO',
+            ]);
+
+            $draft = Draft::create([
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'cn_number' => '2612000101',
+                'kode_bt' => '028.061',
+                'dealer_name' => 'RULLY CELL',
+                'item_name' => 'MARKETING SERVICE FEE TECNO RULLY CELL',
+                'program_name' => 'PROGRAM TECNO DESEMBER 2026',
+                'invoice_type' => 'REGULAR',
+                'invoice_date' => '2026-12-09',
+                'support_amount' => 120000,
+                'status' => 'invoiced',
+            ]);
+
+            DataProgram::create([
+                'row_hash' => 'msi-tecno-1',
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'draft_id' => $draft->id,
+                'kode_bt' => '028.061',
+                'dealer_name' => 'RULLY CELL',
+                'sales_person' => 'AGUS IZHA MAHENDRA',
+                'telemarketing' => 'TRIA LESTARI',
+                'region' => 'SUMATERA SELATAN',
+                'program_name' => 'PROGRAM TECNO DESEMBER 2026',
+                'wajib_pajak' => 'PRIBADI',
+                'trf_pph' => 'PRIBADI',
+                'incentive' => 120000,
+                'dpp' => 108108.11,
+                'nilai_pph' => 2702.70,
+                'net_pay' => 105405.41,
+                'status_potong_purchase' => 'BISA DI POTONG',
+            ]);
+
+            DataProgram::create([
+                'row_hash' => 'msi-itel-1',
+                'brand' => 'itel',
+                'area' => 'jabar',
+                'kode_bt' => '028.999',
+                'dealer_name' => 'ITEL ONLY STORE',
+                'program_name' => 'PROGRAM ITEL',
+            ]);
+        });
+
+        $msiExcel = $this->get('/api/data-program/export?company=msi&area=jabar&brand=tecno&format=xlsx')->assertOk();
+        $this->assertStringContainsString('data_program_msi_', (string) $msiExcel->headers->get('Content-Disposition'));
+        $rows = $this->downloadedSpreadsheetRows($msiExcel);
+
+        $this->assertCount(2, $rows);
+        $this->assertSame('CODE SHOP', $rows[0][0]);
+        $this->assertSame('DEALER', $rows[0][1]);
+        $this->assertSame('ASM', $rows[0][3]);
+        $this->assertSame('PPH 23', $rows[0][10]);
+        $this->assertSame('PPH 21', $rows[0][11]);
+        $this->assertSame('028.061', $rows[1][0]);
+        $this->assertSame('RULLY CELL', $rows[1][1]);
+        $this->assertSame('A DESWAN FIRNANDO', $rows[1][3]);
+        $this->assertNull($rows[1][10]);
+        $this->assertEquals(2702.70, $rows[1][11]);
+        $this->assertSame('MARKETING SERVICE FEE TECNO RULLY CELL', $rows[1][13]);
+        $this->assertSame('9/12/2026', $rows[1][14]);
+        $this->assertSame('NON PKP', $rows[1][16]);
+        $this->assertSame('2612000101', $rows[1][20]);
+        $this->assertSame('APPROVED', $rows[1][22]);
+
+        $msiCsv = $this->get('/api/data-program/export?company=msi&area=jabar&brand=tecno&format=csv')->assertOk()->streamedContent();
+        $this->assertStringContainsString('CODE SHOP', $msiCsv);
+        $this->assertStringContainsString('RULLY CELL', $msiCsv);
+        $this->assertStringNotContainsString('CV. GRACE MANDIRI UTAMA', $msiCsv);
+        $this->assertStringNotContainsString('ITEL ONLY STORE', $msiCsv);
+
+        $topCsv = $this->get('/api/data-program/export?company=top&area=jabar&brand=realme&format=csv')->assertOk()->streamedContent();
+        $this->assertStringContainsString('NAMA DEALER', $topCsv);
+        $this->assertStringContainsString('CV. GRACE MANDIRI UTAMA', $topCsv);
+        $this->assertStringNotContainsString('RULLY CELL', $topCsv);
     }
 }

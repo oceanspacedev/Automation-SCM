@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Company;
 use App\Models\DataProgram;
 use App\Models\Dealer;
+use App\Models\Draft;
 use App\Models\ProgramApprovalLog;
 use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
@@ -19,6 +20,7 @@ use App\Services\ProgramReconciliationService;
 use App\Services\SpreadsheetExport;
 use App\Services\WhatsAppService;
 use Carbon\Carbon;
+use Closure;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -143,32 +145,7 @@ class DataProgramController extends Controller
         $items = $query->paginate($perPage);
         $this->attachTglFp($items->getCollection());
         if ($this->isMsi()) {
-            $rows = $items->getCollection();
-            $dealers = Dealer::whereIn('kode_bt', $rows->pluck('kode_bt')->filter())
-                ->get(['area', 'kode_bt', 'asm'])
-                ->keyBy(fn (Dealer $dealer): string => $dealer->area.'|'.$dealer->kode_bt);
-            $rows->load('draft:id,cn_number,item_name,program_name,invoice_date');
-            foreach ($rows as $row) {
-                $row->asm = $dealers->get($row->area.'|'.$row->kode_bt)?->asm;
-                $row->invoice_number = $row->draft?->cn_number;
-                $row->msi_remark = filled($row->draft?->item_name)
-                    ? $row->draft->item_name
-                    : trim(implode(' ', array_filter(['Marketing Service Fee', $row->program_name, $row->dealer_name])));
-                if (blank($row->msi_tanggal_program)) {
-                    $rawDate = $row->draft?->invoice_date ?: $row->tgl_share_cn;
-                    if (filled($rawDate)) {
-                        try {
-                            $row->msi_tanggal_program = Carbon::parse($rawDate)->format('j/n/Y');
-                        } catch (\Throwable) {
-                            $row->msi_tanggal_program = $rawDate;
-                        }
-                    }
-                }
-                if (blank($row->msi_remark_ii)) {
-                    $row->msi_remark_ii = $row->program_name ?: $row->draft?->program_name;
-                }
-                $row->unsetRelation('draft');
-            }
+            $this->enrichMsiRows($items->getCollection());
         }
 
         // Filter options for dropdowns (cached briefly or fetched distinctly)
@@ -360,21 +337,9 @@ class DataProgramController extends Controller
             $query->where('keterangan', $keterangan);
         }
 
-        $headers = [
-            'NAMA DEALER', 'PROGRAM', 'Kode BT', 'NAMA PROGRAM', 'PERIODE',
-            'REGION', 'NO PO', 'ID GS', 'Status DL',
-            'SALES PERSON', 'TELEMARKETING', 'WAJIB PAJAK', 'TRF PPH',
-            'INCENTIVE', 'DPP', 'DPP LAIN', 'PPN', 'NILAI PPH', 'NET PAY',
-            'CEK PAJAK TARIF PPH', 'SELISIH', 'NOTE PPH', 'NO FAKTUR PAJAK', 'TGL FP',
-            'KET FAKTUR PAJAK', 'NO PO/SJ', 'NO TRANSAKSI', 'Tgl Input',
-            'Tgl Share CN', 'Lama Pending', 'Keterangan', 'CEK DOKUMEN',
-            'STATUS POTONG BY PURCHASE', 'STATUS POTONG BY AR', 'TANGGAL POTONG/TF',
-            'No. UID', 'NO. PEMBAYARAN', 'TGL INPUT BANK PPH', 'T/F',
-            'TGL PROSES', 'TGL SJ', 'NO.SJ', 'INFO BANK', 'PENDING POTONGAN',
-            'NPWP', 'NAMA NPWP', 'BUKTI TF', 'CN', 'AGREMENT', 'CEK FP',
-            'CEK EVIDANCE', 'Noted', 'Norek', 'Namrek', 'Bank', 'BIG REGION',
-        ];
-
+        $isMsi = $this->isMsi();
+        $headers = $this->exportHeaders($isMsi);
+        $filenamePrefix = $isMsi ? 'data_program_msi_' : 'data_program_';
         $format = strtolower(trim((string) $request->input('format', 'csv')));
 
         if (in_array($format, ['xlsx', 'excel'], true)) {
@@ -391,68 +356,225 @@ class DataProgramController extends Controller
                 return $trimmed;
             };
 
-            $rows = $query->lazy()->chunk(500)->flatMap(function ($chunk) use ($toLink) {
+            $rows = $query->lazy()->chunk(500)->flatMap(function ($chunk) use ($isMsi, $toLink) {
                 $chunkRows = $chunk->collect();
                 $this->attachTglFp($chunkRows);
+                if ($isMsi) {
+                    $this->enrichMsiRows($chunkRows);
+                }
 
-                return $chunkRows->map(fn (DataProgram $r) => [
-                    $r->dealer_name, $r->program, $r->kode_bt, $r->program_name, $r->periode,
-                    $r->region, $r->no_po, $r->id_gs, $r->status_dl,
-                    $r->sales_person, $r->telemarketing, $r->wajib_pajak, $r->trf_pph,
-                    $r->incentive, $r->dpp, $r->dpp_lain, $r->ppn, $r->nilai_pph, $r->net_pay,
-                    $r->cek_pajak_tarif, $r->selisih, $r->note_pph, $r->no_faktur_pajak, $r->tgl_fp,
-                    $r->ket_faktur_pajak, $r->no_po_sj, $r->no_transaksi, $r->tgl_input,
-                    $r->tgl_share_cn, $r->lama_pending, $r->keterangan, $r->cek_dokumen,
-                    $r->status_potong_purchase, $r->status_potong_ar, $r->tgl_potong_tf,
-                    $r->no_uid, $r->no_pembayaran, $r->tgl_input_bank_pph, $r->tf_status,
-                    $r->tgl_proses, $r->tgl_sj, $r->no_sj, $r->info_bank, $r->pending_potongan,
-                    $r->npwp, $r->nama_npwp,
-                    $toLink($r->program_2, 'Bukti TF'),
-                    $toLink($r->cn, 'CN'),
-                    $toLink($r->agrement, 'Agreement'),
-                    $toLink($r->cek_fp, 'Cek FP'),
-                    $toLink($r->cek_evidance, 'Cek Evidance'),
-                    $r->noted, $r->norek, $r->namrek, $r->bank, $r->big_region,
-                ]);
+                return $chunkRows->map(fn (DataProgram $r): array => $this->formatExportRow($r, $isMsi, $toLink));
             });
 
             return $spreadsheetExport->download(
-                'data_program_'.date('Ymd_His').'.xlsx',
+                $filenamePrefix.date('Ymd_His').'.xlsx',
                 'Data Program',
                 $headers,
                 $rows
             );
         }
 
-        return response()->streamDownload(function () use ($query, $headers) {
-            $output = fopen('php://output', 'w');
-            fputcsv($output, $headers);
+        $companyId = app(CompanyContext::class)->id();
 
-            $query->chunk(1000, function (Collection $rows) use ($output) {
-                $this->attachTglFp($rows);
+        return response()->streamDownload(function () use ($query, $headers, $isMsi, $companyId) {
+            app(CompanyContext::class)->run($companyId, function () use ($query, $headers, $isMsi): void {
+                $output = fopen('php://output', 'w');
+                fputcsv($output, $headers);
 
-                foreach ($rows as $r) {
-                    fputcsv($output, [
-                        $r->dealer_name, $r->program, $r->kode_bt, $r->program_name, $r->periode,
-                        $r->region, $r->no_po, $r->id_gs, $r->status_dl,
-                        $r->sales_person, $r->telemarketing, $r->wajib_pajak, $r->trf_pph,
-                        $r->incentive, $r->dpp, $r->dpp_lain, $r->ppn, $r->nilai_pph, $r->net_pay,
-                        $r->cek_pajak_tarif, $r->selisih, $r->note_pph, $r->no_faktur_pajak, $r->tgl_fp,
-                        $r->ket_faktur_pajak, $r->no_po_sj, $r->no_transaksi, $r->tgl_input,
-                        $r->tgl_share_cn, $r->lama_pending, $r->keterangan, $r->cek_dokumen,
-                        $r->status_potong_purchase, $r->status_potong_ar, $r->tgl_potong_tf,
-                        $r->no_uid, $r->no_pembayaran, $r->tgl_input_bank_pph, $r->tf_status,
-                        $r->tgl_proses, $r->tgl_sj, $r->no_sj, $r->info_bank, $r->pending_potongan,
-                        $r->npwp, $r->nama_npwp, $r->program_2, $r->cn, $r->agrement, $r->cek_fp,
-                        $r->cek_evidance, $r->noted, $r->norek, $r->namrek, $r->bank, $r->big_region,
-                    ]);
-                }
+                $query->chunk(1000, function (Collection $rows) use ($output, $isMsi) {
+                    $this->attachTglFp($rows);
+                    if ($isMsi) {
+                        $this->enrichMsiRows($rows);
+                    }
+
+                    foreach ($rows as $r) {
+                        fputcsv($output, $this->formatExportRow($r, $isMsi));
+                    }
+                });
+
+                fclose($output);
             });
-
-            fclose($output);
-        }, 'data_program_'.date('Ymd_His').'.csv', [
+        }, $filenamePrefix.date('Ymd_His').'.csv', [
             'Content-Type' => 'text/csv',
         ]);
+    }
+
+    /**
+     * Attach MSI-derived attributes (ASM, invoice number, remark, program date, remark II) to a collection of rows.
+     *
+     * @param  Collection<int, DataProgram>  $rows
+     */
+    protected function enrichMsiRows(Collection $rows): void
+    {
+        if ($rows->isEmpty()) {
+            return;
+        }
+
+        $dealers = Dealer::whereIn('kode_bt', $rows->pluck('kode_bt')->filter())
+            ->get(['area', 'kode_bt', 'asm'])
+            ->keyBy(fn (Dealer $dealer): string => $dealer->area.'|'.$dealer->kode_bt);
+        $drafts = Draft::withoutGlobalScopes(['area', 'brand', 'company'])
+            ->whereIn('id', $rows->pluck('draft_id')->filter())
+            ->get(['id', 'cn_number', 'item_name', 'program_name', 'invoice_date'])
+            ->keyBy('id');
+
+        foreach ($rows as $row) {
+            $draft = $drafts->get($row->draft_id);
+            $row->asm = $dealers->get($row->area.'|'.$row->kode_bt)?->asm;
+            $row->invoice_number = $draft?->cn_number;
+            $row->msi_remark = filled($draft?->item_name)
+                ? $draft->item_name
+                : trim(implode(' ', array_filter(['Marketing Service Fee', $row->program_name, $row->dealer_name])));
+            if (blank($row->msi_tanggal_program)) {
+                $rawDate = $draft?->invoice_date ?: $row->tgl_share_cn;
+                if (filled($rawDate)) {
+                    try {
+                        $row->msi_tanggal_program = Carbon::parse($rawDate)->format('j/n/Y');
+                    } catch (\Throwable) {
+                        $row->msi_tanggal_program = $rawDate;
+                    }
+                }
+            }
+            if (blank($row->msi_remark_ii)) {
+                $row->msi_remark_ii = $row->program_name ?: $draft?->program_name;
+            }
+        }
+    }
+
+    /**
+     * Column headings for Data Program export based on the active company layout.
+     *
+     * @return array<int, string>
+     */
+    protected function exportHeaders(bool $isMsi): array
+    {
+        if ($isMsi) {
+            return [
+                'CODE SHOP', 'DEALER', 'SALES', 'ASM', 'TELEMARKETING', 'REGION',
+                'REBATE PROGRAM', 'DPP', 'DPP LAINNYA', 'PPN', 'PPH 23', 'PPH 21', 'NETPAY',
+                'REMARK', 'TANGGAL PROGRAM', 'REMARK II', 'STATUS', 'TANGGAL POTONG CN',
+                'NO REFERENSI CN', 'KETERANGAN POTONG CN', 'INVOICE', 'FAKTUR PAJAK',
+                'STATUS BY PURCHASE', 'KET TGL STATUS', 'PO / SJ', 'NO TRANSAKSI',
+                'PO (WO)', 'NO BILL (WO)', 'LINK INVOICE', 'LINK FAKTUR PAJAK', 'LINK',
+                'CEK PUPUT', 'CEK PAJAK', 'CEK', 'CEK', 'R-NOTE', 'PROGRAM HQ',
+                'PRIODE PROGRAM', 'DAY',
+            ];
+        }
+
+        return [
+            'NAMA DEALER', 'PROGRAM', 'Kode BT', 'NAMA PROGRAM', 'PERIODE',
+            'REGION', 'NO PO', 'ID GS', 'Status DL',
+            'SALES PERSON', 'TELEMARKETING', 'WAJIB PAJAK', 'TRF PPH',
+            'INCENTIVE', 'DPP', 'DPP LAIN', 'PPN', 'NILAI PPH', 'NET PAY',
+            'CEK PAJAK TARIF PPH', 'SELISIH', 'NOTE PPH', 'NO FAKTUR PAJAK', 'TGL FP',
+            'KET FAKTUR PAJAK', 'NO PO/SJ', 'NO TRANSAKSI', 'Tgl Input',
+            'Tgl Share CN', 'Lama Pending', 'Keterangan', 'CEK DOKUMEN',
+            'STATUS POTONG BY PURCHASE', 'STATUS POTONG BY AR', 'TANGGAL POTONG/TF',
+            'No. UID', 'NO. PEMBAYARAN', 'TGL INPUT BANK PPH', 'T/F',
+            'TGL PROSES', 'TGL SJ', 'NO.SJ', 'INFO BANK', 'PENDING POTONGAN',
+            'NPWP', 'NAMA NPWP', 'BUKTI TF', 'CN', 'AGREMENT', 'CEK FP',
+            'CEK EVIDANCE', 'Noted', 'Norek', 'Namrek', 'Bank', 'BIG REGION',
+        ];
+    }
+
+    /**
+     * Format one Data Program record for CSV or Excel export.
+     *
+     * @param  (Closure(?string, string): (array|string|null))|null  $linkFormatter
+     * @return array<int, mixed>
+     */
+    protected function formatExportRow(DataProgram $r, bool $isMsi, ?Closure $linkFormatter = null): array
+    {
+        $formatLink = $linkFormatter ?? static fn (?string $url, string $label): ?string => $url;
+
+        if ($isMsi) {
+            $pphType = strtoupper(trim((string) ($r->trf_pph ?: $r->wajib_pajak)));
+            $pph23 = preg_match('/BADAN|PPH\s*23/', $pphType) === 1 ? $r->nilai_pph : null;
+            $pph21 = preg_match('/PRIBADI|PPH\s*21/', $pphType) === 1 ? $r->nilai_pph : null;
+
+            $rawStatus = strtoupper(trim((string) ($r->wajib_pajak ?: $r->trf_pph)));
+            $statusWp = match (true) {
+                $rawStatus === '' => null,
+                str_contains($rawStatus, 'NON') || str_contains($rawStatus, 'PRIBADI') => 'NON PKP',
+                str_contains($rawStatus, 'PKP') || str_contains($rawStatus, 'BADAN') => 'PKP',
+                default => $r->wajib_pajak,
+            };
+
+            $purchaseStatus = strtoupper(trim((string) $r->status_potong_purchase));
+            $arStatus = strtoupper(trim((string) $r->status_potong_ar));
+            $ketPotongCn = filled($r->msi_keterangan_potong_cn)
+                ? trim((string) $r->msi_keterangan_potong_cn)
+                : (in_array($purchaseStatus, ['SUDAH POTONG', DataProgram::DONE_TRANSFER], true)
+                    || in_array($arStatus, ['DONE', DataProgram::DONE_TRANSFER, 'SUDAH POTONG'], true)
+                    ? 'SUDAH POTONG'
+                    : 'BELUM POTONG');
+
+            $statusByPurchase = in_array($purchaseStatus, ['BISA DI POTONG', 'SUDAH POTONG', DataProgram::DONE_TRANSFER], true)
+                ? 'APPROVED'
+                : $r->status_potong_purchase;
+
+            return [
+                $r->kode_bt,
+                $r->dealer_name,
+                $r->sales_person,
+                $r->asm,
+                $r->telemarketing,
+                $r->region,
+                $r->incentive,
+                $r->dpp,
+                $r->dpp_lain,
+                $r->ppn,
+                $pph23,
+                $pph21,
+                $r->net_pay,
+                $r->msi_remark,
+                $r->msi_tanggal_program,
+                $r->msi_remark_ii,
+                $statusWp,
+                $r->tgl_potong_tf,
+                $r->msi_no_referensi_cn,
+                $ketPotongCn,
+                $r->invoice_number,
+                $r->no_faktur_pajak,
+                $statusByPurchase,
+                $r->msi_ket_tgl_status,
+                $r->no_po_sj ?: $r->invoice_number,
+                $r->no_transaksi ?: $r->no_pembayaran,
+                $r->msi_po_wo,
+                $r->msi_no_bill_wo,
+                $formatLink($r->cn, 'Lihat dokumen'),
+                $formatLink($r->cek_fp, 'Lihat dokumen'),
+                $formatLink($r->cek_evidance, 'Lihat dokumen'),
+                $r->msi_cek_puput,
+                $r->cek_pajak_tarif,
+                $r->msi_cek_1,
+                $r->msi_cek_2,
+                $r->noted,
+                $r->program_name,
+                $r->periode,
+                $r->lama_pending,
+            ];
+        }
+
+        return [
+            $r->dealer_name, $r->program, $r->kode_bt, $r->program_name, $r->periode,
+            $r->region, $r->no_po, $r->id_gs, $r->status_dl,
+            $r->sales_person, $r->telemarketing, $r->wajib_pajak, $r->trf_pph,
+            $r->incentive, $r->dpp, $r->dpp_lain, $r->ppn, $r->nilai_pph, $r->net_pay,
+            $r->cek_pajak_tarif, $r->selisih, $r->note_pph, $r->no_faktur_pajak, $r->tgl_fp,
+            $r->ket_faktur_pajak, $r->no_po_sj, $r->no_transaksi, $r->tgl_input,
+            $r->tgl_share_cn, $r->lama_pending, $r->keterangan, $r->cek_dokumen,
+            $r->status_potong_purchase, $r->status_potong_ar, $r->tgl_potong_tf,
+            $r->no_uid, $r->no_pembayaran, $r->tgl_input_bank_pph, $r->tf_status,
+            $r->tgl_proses, $r->tgl_sj, $r->no_sj, $r->info_bank, $r->pending_potongan,
+            $r->npwp, $r->nama_npwp,
+            $formatLink($r->program_2, 'Bukti TF'),
+            $formatLink($r->cn, 'CN'),
+            $formatLink($r->agrement, 'Agreement'),
+            $formatLink($r->cek_fp, 'Cek FP'),
+            $formatLink($r->cek_evidance, 'Cek Evidance'),
+            $r->noted, $r->norek, $r->namrek, $r->bank, $r->big_region,
+        ];
     }
 
     /**

@@ -1231,6 +1231,7 @@ import EditDataProgramModal from '@/components/EditDataProgramModal.vue';
 import SearchableFilterSelect from '@/components/SearchableFilterSelect.vue';
 import { useSpreadsheetGrid } from '@/composables/useSpreadsheetGrid';
 import { useAutoRefresh, createRequestTracker } from '@/composables/useAutoRefresh';
+import { downloadExport } from '@/lib/download';
 import {
   Search as SearchIcon,
   RefreshCw as RefreshCwIcon,
@@ -1752,24 +1753,15 @@ const exportData = (format = 'excel') => {
   if (isExporting.value) return;
   isExporting.value = true;
 
-  const params = new URLSearchParams();
-  if (filters.search) params.append('search', filters.search);
-  if (filters.region) params.append('region', filters.region);
-  if (filters.program) params.append('program', filters.program);
-  if (filters.dealer) params.append('dealer', filters.dealer);
-  if (filters.status_purchase) params.append('status_purchase', filters.status_purchase);
-  if (filters.status_ar) params.append('status_ar', filters.status_ar);
-  params.append('format', format === 'excel' ? 'xlsx' : 'csv');
-
-  const qs = params.toString();
-  const url = `/api/data-program/export${qs ? '?' + qs : ''}`;
-
-  const link = document.createElement('a');
-  link.href = url;
-  link.setAttribute('download', '');
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  downloadExport('/api/data-program/export', {
+    search: filters.search,
+    region: filters.region,
+    program: filters.program,
+    dealer: filters.dealer,
+    status_purchase: filters.status_purchase,
+    status_ar: filters.status_ar,
+    format: format === 'excel' ? 'xlsx' : 'csv',
+  });
 
   setTimeout(() => {
     isExporting.value = false;
