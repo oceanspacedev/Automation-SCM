@@ -635,11 +635,11 @@
                   NOTA / INVOICE DARI DEALER (PKP)
                 </label>
                 <span class="text-[11px] font-normal text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
-                  Opsional · Digabung ke CN
+                  Opsional
                 </span>
               </div>
               <p class="text-xs text-gray-500">
-                Unggah 1 PDF berisi 1–3 nota dealer atau beberapa foto nota sekaligus (PDF, JPG, PNG, WEBP). Saat dikirim, file akan digabung otomatis dengan CN/Invoice MSI menjadi 1 PDF; analisis AI tetap membaca CN/Invoice dari MSI.
+                Upload PDF atau gambar nota dealer (bisa lebih dari 1 file).
               </p>
             </div>
 

@@ -141,6 +141,7 @@ import { notify } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
 import { useArea } from '@/composables/useArea';
 import { useBrands } from '@/composables/useBrands';
+import { companySlug } from '@/composables/useCompany';
 import {
   Download as DownloadIcon,
   X as XIcon,
@@ -162,7 +163,7 @@ const { area } = useArea();
 const { brand } = useBrands();
 
 // Template berisi baris Data Program area & brand ini yang belum punya No PO/SJ
-const templateUrl = computed(() => `/api/data-program/import-po/template?area=${area.value.value}&brand=${brand.value.slug}`);
+const templateUrl = computed(() => `/api/data-program/import-po/template?company=${encodeURIComponent(companySlug)}&area=${area.value.value}&brand=${brand.value.slug}`);
 
 const fileInput = ref(null);
 const selectedFile = ref(null);

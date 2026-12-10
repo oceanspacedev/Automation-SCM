@@ -133,7 +133,7 @@
           <p v-if="importStatus.result.regions_created?.length" class="text-gray-700">Region baru di Master Region: {{ importStatus.result.regions_created.join(', ') }}</p>
           <p v-if="importStatus.result.skipped?.length" class="text-amber-700">
             {{ importStatus.result.skipped.length }} baris dilewati {{ isMsi ? '(Kode Cust kosong)' : '(Big Area / Reffnote kosong atau tidak dikenal)' }}.
-            <a href="/api/dealers/import/skipped" class="underline text-gray-800 hover:text-gray-950">Unduh daftar baris</a>,
+            <a :href="skippedRowsUrl" class="underline text-gray-800 hover:text-gray-950">Unduh daftar baris</a>,
             lengkapi, lalu import lagi dengan "Tambah & perbarui".
           </p>
         </template>
@@ -763,7 +763,7 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
-import { companySlug } from '@/composables/useCompany';
+import { companySlug, companyUrl } from '@/composables/useCompany';
 import AreaTabs from '@/components/AreaTabs.vue';
 import DealerImportModal from '@/components/DealerImportModal.vue';
 import DealerEmailImportModal from '@/components/DealerEmailImportModal.vue';
@@ -781,6 +781,7 @@ import {
 
 const { canEdit , canCreate, canDelete } = useAuth();
 const isMsi = companySlug === 'msi';
+const skippedRowsUrl = companyUrl('/api/dealers/import/skipped');
 
 const isImportModalOpen = ref(false);
 const isEmailImportOpen = ref(false);
