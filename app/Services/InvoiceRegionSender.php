@@ -106,7 +106,9 @@ class InvoiceRegionSender
                 'invoice_number' => $invoice->invoice_number,
                 'recipient_phone' => $phone,
                 'status' => $result['success'] ? 'sent' : 'failed',
+                'provider_status' => $result['provider_status'] ?? ($result['success'] ? 'queued' : 'failed'),
                 'provider_message_id' => $result['provider_id'] ?? null,
+                'message_id' => $result['message_id'] ?? null,
                 'error_message' => $result['success'] ? null : $result['message'],
             ]);
         }
@@ -120,15 +122,16 @@ class InvoiceRegionSender
      */
     private function publicUrl(string $zip, string $filename, string $region): string
     {
-        $path = 'invoices/regions/'.now()->format('Ymd-His').'-'.Str::slug($region).'-'.Str::lower(Str::random(6)).'.zip';
+        $archiveName = now()->format('Ymd-His').'-'.Str::slug($region).'-'.Str::lower(Str::random(6)).'.zip';
+        $path = 'invoices/regions/'.$archiveName;
         Storage::disk('public')->put($path, $zip);
 
         $baseUrl = $this->whatsApp->resolveBaseUrl();
         if ($this->whatsApp->isPublicUrl($baseUrl)) {
-            return "{$baseUrl}/storage/{$path}";
+            return "{$baseUrl}/invoices/regions/{$archiveName}";
         }
 
-        return $this->whatsApp->mirrorPublicly($zip, $filename) ?? url("storage/{$path}");
+        return $this->whatsApp->mirrorPublicly($zip, $filename) ?? url("invoices/regions/{$archiveName}");
     }
 
     /**

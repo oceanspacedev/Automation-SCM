@@ -16,6 +16,9 @@ class WhatsAppLog extends Model
 
     protected $casts = [
         'created_at' => 'datetime',
+        'updated_at' => 'datetime',
+        'delivered_at' => 'datetime',
+        'checked_at' => 'datetime',
     ];
 
     public function invoice(): BelongsTo

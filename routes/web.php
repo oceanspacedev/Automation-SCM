@@ -35,6 +35,7 @@ Route::get('/auth/google/redirect', [GoogleAuthController::class, 'redirect'])->
 Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback'])->middleware(SetCompanyContext::class)->name('google.callback');
 
 // Invoice preview & PDF download
+Route::get('/invoices/regions/{filename}', [InvoiceController::class, 'downloadRegionArchive'])->where('filename', '[A-Za-z0-9._-]+')->name('invoices.regions.download');
 Route::get('/invoices/{id}/preview', [InvoiceController::class, 'preview'])->middleware(SetCompanyContext::class)->name('invoices.preview');
 Route::get('/invoices/{id}/pdf', [InvoiceController::class, 'downloadPdf'])->middleware(SetCompanyContext::class)->name('invoices.pdf');
 
@@ -63,9 +64,10 @@ Route::prefix('api')->middleware([SetCompanyContext::class, SetAreaContext::clas
     Route::post('/program-submissions/pre-validate', [ProgramSubmissionController::class, 'preValidateForm']);
     Route::post('/program-submissions/submit-form', [ProgramSubmissionController::class, 'submitForm']);
 
-    // Webhook Google Apps Script (spreadsheet → aplikasi)
+    // Webhook Google Apps Script (spreadsheet → aplikasi) & WhatsApp Gateway
     Route::post('/webhooks/form-program', [ProgramSubmissionController::class, 'webhook']);
     Route::post('/webhooks/data-program', [DataProgramController::class, 'webhook']);
+    Route::post('/webhooks/whatsapp-status', [InvoiceController::class, 'whatsAppStatusWebhook']);
 
     // ===================== BUTUH LOGIN =====================
     // Hanya Admin & SCM yang bisa mengubah data; AR & Telemarketing hanya melihat (kecuali profil sendiri)
@@ -220,6 +222,8 @@ Route::prefix('api')->middleware([SetCompanyContext::class, SetAreaContext::clas
         Route::post('/invoices/{id}/remind-upload', [InvoiceController::class, 'remindUpload']);
         Route::get('/email-logs', [InvoiceController::class, 'emailLogs']);
         Route::get('/whatsapp-logs', [InvoiceController::class, 'whatsAppLogs']);
+        Route::post('/whatsapp-logs/check-status', [InvoiceController::class, 'checkWhatsAppLogsBatch']);
+        Route::post('/whatsapp-logs/{id}/check-status', [InvoiceController::class, 'checkWhatsAppLogStatus']);
 
         // Program Submissions (Google Sheets / Form REALME)
         Route::get('/program-submissions', [ProgramSubmissionController::class, 'index']);
@@ -271,4 +275,4 @@ Route::prefix('api')->middleware([SetCompanyContext::class, SetAreaContext::clas
 // SPA catch-all
 Route::get('/{any?}', function () {
     return view('app');
-})->where('any', '^(?!api|auth|p\/confirm|dp\/confirm|invoices\/[0-9]+\/(preview|pdf)|storage).*$');
+})->where('any', '^(?!api|auth|p\/confirm|dp\/confirm|invoices\/regions\/|invoices\/[0-9]+\/(preview|pdf)|storage).*$');
