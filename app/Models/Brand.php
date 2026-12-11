@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Area;
 use App\Models\Concerns\BelongsToCompany;
 use App\Services\CompanyContext;
+use App\Services\WhatsAppService;
 use Database\Factories\BrandFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -50,18 +51,45 @@ class Brand extends Model
      * Link where dealers upload a brand's program documents (CN, Agreement, Faktur Pajak) for an area: the brand's
      * public Form Program on the public site, e.g. https://scm-customer.oceanspace.co.id/form/realme/jabar.
      */
-    public static function documentUploadUrl(?string $slug, Area $area): string
+    public static function documentUploadUrl(?string $slug, Area $area, ?int $companyId = null): string
     {
         $slug ??= self::DEFAULT_SLUG;
-        $base = rtrim((string) config('services.program_form.url'), '/');
+        $base = self::resolvePublicFormBaseUrl();
+        $resolvedCompanyId = $companyId ?? app(CompanyContext::class)->id();
 
-        if (! app(CompanyContext::class)->isLegacy()) {
-            $companySlug = Company::findOrFail(app(CompanyContext::class)->id())->slug;
+        if ($resolvedCompanyId !== 1) {
+            $companySlug = Company::findOrFail($resolvedCompanyId)->slug;
 
             return "{$base}/form/{$slug}?company={$companySlug}";
         }
 
         return "{$base}/form/{$slug}/{$area->value}";
+    }
+
+    /**
+     * Prefer the active staging/production app host when PROGRAM_FORM_URL is blank or still uses the production default,
+     * keeping the production PROGRAM_FORM_URL fallback for local development (localhost / LAN IP / .test).
+     */
+    private static function resolvePublicFormBaseUrl(): string
+    {
+        $configured = rtrim((string) config('services.program_form.url'), '/');
+
+        if ($configured === '' || $configured === 'https://scm-customer.oceanspace.co.id') {
+            $whatsApp = app(WhatsAppService::class);
+            $candidates = [rtrim((string) config('app.url'), '/')];
+
+            if (function_exists('request') && request() && request()->hasHeader('Host')) {
+                $candidates[] = request()->getScheme().'://'.request()->getHttpHost();
+            }
+
+            foreach ($candidates as $candidate) {
+                if ($candidate !== '' && $whatsApp->isPublicUrl($candidate)) {
+                    return rtrim($candidate, '/');
+                }
+            }
+        }
+
+        return $configured !== '' ? $configured : 'https://scm-customer.oceanspace.co.id';
     }
 
     protected $casts = [
