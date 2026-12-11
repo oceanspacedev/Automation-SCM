@@ -7,8 +7,10 @@ use App\Models\Customer;
 use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\Draft;
+use App\Models\EmailAccount;
 use App\Models\GoogleToken;
 use App\Models\Invoice;
+use App\Models\TelemarketingContact;
 use App\Models\User;
 use App\Services\CompanyCache;
 use App\Services\CompanyContext;
@@ -322,5 +324,108 @@ class CompanyIsolationTest extends TestCase
         $this->assertStringContainsString('NAMA DEALER', $topCsv);
         $this->assertStringContainsString('CV. GRACE MANDIRI UTAMA', $topCsv);
         $this->assertStringNotContainsString('RULLY CELL', $topCsv);
+    }
+
+    public function test_msi_email_accounts_and_whatsapp_invoice_delivery_work_without_top_sender_error(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+
+        EmailAccount::create([
+            'name' => 'Rebate. MSI',
+            'email' => 'ade@mediaselulerindonesia.com',
+            'is_default' => true,
+            'is_active' => true,
+        ]);
+
+        // MSI seeds its own company-scoped email accounts (never returning empty or leaking TOP IDs)
+        $msiAccountsResponse = $this->getJson('/api/email-accounts', ['X-Company' => 'msi'])->assertOk();
+        $msiAccounts = $msiAccountsResponse->json('data');
+        $this->assertNotEmpty($msiAccounts);
+        $this->assertSame('ade@mediaselulerindonesia.com', $msiAccounts[0]['email']);
+        $this->assertNotSame(EmailAccount::firstOrFail()->id, $msiAccounts[0]['id']);
+
+        config([
+            'services.wag.token' => 'test-wag-token',
+            'services.wag.public_url' => 'https://example.test',
+        ]);
+
+        Http::fake([
+            'https://waghub.mekayastudio.com/api/v1/messages' => Http::response([
+                'data' => ['provider_message_id' => 'wa-msi-123'],
+            ], 200),
+        ]);
+
+        $invoice = $this->msi(function (): Invoice {
+            Dealer::create([
+                'kode_bt' => '028.061',
+                'dealer_name' => 'RULLY CELL',
+                'region' => 'SUMATERA SELATAN',
+            ]);
+
+            TelemarketingContact::create([
+                'region' => 'SUMATERA SELATAN',
+                'name' => 'TRIA LESTARI',
+                'whatsapp' => '085117763913',
+                'is_active' => true,
+            ]);
+
+            $draft = Draft::create([
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'kode_bt' => '028.061',
+                'dealer_name' => 'RULLY CELL',
+                'region' => 'SUMATERA SELATAN',
+                'whatsapp' => '081224290502',
+                'support_amount' => 120000,
+                'dpp' => 108108,
+                'netpay' => 105405,
+                'status' => 'invoiced',
+            ]);
+
+            return Invoice::create([
+                'draft_id' => $draft->id,
+                'invoice_number' => '2611000386',
+                'invoice_type' => 'REGULAR',
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'dealer_code' => '028.061',
+                'dealer_name' => 'RULLY CELL',
+                'netpay' => 105405,
+                'whatsapp' => '081224290502',
+                'status' => 'generated',
+            ]);
+        });
+
+        // WhatsApp-only send works even when email is blank and no valid MSI email sender_id is passed
+        $this->postJson("/api/invoices/{$invoice->id}/send", [
+            'sender_id' => 1, // CV TOP's sender_id
+            'email' => null,
+            'whatsapp' => '081224290502',
+        ], ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertDatabaseHas('whatsapp_logs', [
+            'company_id' => 2,
+            'invoice_id' => $invoice->id,
+            'recipient_phone' => '6281224290502',
+            'status' => 'sent',
+        ]);
+
+        // Batch send falls back to TelemarketingContact::forRegion when Dealer::telemarketing_phone is empty
+        Storage::fake('public');
+        $this->postJson('/api/invoices/send-batch', [
+            'ids' => [$invoice->id],
+            'resend' => true,
+        ], ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertDatabaseHas('whatsapp_logs', [
+            'company_id' => 2,
+            'invoice_id' => $invoice->id,
+            'recipient_phone' => '6285117763913',
+            'status' => 'sent',
+        ]);
     }
 }

@@ -10,6 +10,7 @@ use App\Models\Dealer;
 use App\Models\Invoice;
 use App\Models\ProgramSubmission;
 use App\Models\TeamContact;
+use App\Models\TelemarketingContact;
 use App\Models\WhatsAppLog;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Exception;
@@ -605,8 +606,10 @@ class WhatsAppService
     {
         $dealer = Dealer::findByIdReal($invoice->draft?->kode_bt, $invoice->dealer_name)
             ?? Dealer::findByIdReal($invoice->dealer_code ?: $invoice->draft?->dealer_code, $invoice->dealer_name);
+        $region = $invoice->draft?->region ?: $dealer?->region;
+        $telemarketingPhone = $dealer?->telemarketing_phone ?: TelemarketingContact::forRegion($region)?->whatsapp;
 
-        $phone = $overridePhone ?: ($dealer?->telemarketing_phone ?: config('services.wag.telemarketing_phone'));
+        $phone = $overridePhone ?: ($telemarketingPhone ?: config('services.wag.telemarketing_phone'));
         $text = $this->buildInvoiceUploadReminderMessage($invoice, $invoice->documentUploadUrl());
         $clientRef = "REMIND-UP-INV-{$invoice->id}-".now()->format('His');
 

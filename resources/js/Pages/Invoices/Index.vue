@@ -832,16 +832,8 @@ const alertMessage = ref(null);
 const alertSuccess = ref(true);
 const isFilterOpen = ref(false);
 
-const defaultFallbackAccounts = [
-  { id: 1, name: 'Rebate. MSI', email: 'ade@mediaselulerindonesia.com', is_default: true },
-  { id: 2, name: 'Program CS', email: 'admin.scm@completeselular.com', is_default: false },
-  { id: 3, name: 'Program MSI', email: 'admin.scm@mediaselulerindonesia.com', is_default: false },
-  { id: 4, name: 'Program SMI', email: 'admin.scm@satumediaindonesia.com', is_default: false },
-  { id: 5, name: 'Program Top', email: 'admin.scm@topselular.com', is_default: false },
-];
-
-const emailAccounts = ref([...defaultFallbackAccounts]);
-const batchSenderId = ref(1);
+const emailAccounts = ref([]);
+const batchSenderId = ref(null);
 
 const selectedBatchSender = computed(() => {
   return emailAccounts.value.find(acc => acc.id === batchSenderId.value) || emailAccounts.value[0] || null;
@@ -850,11 +842,15 @@ const selectedBatchSender = computed(() => {
 const fetchEmailAccounts = async () => {
   try {
     const res = await axios.get('/api/email-accounts');
-    if (Array.isArray(res.data.data) && res.data.data.length > 0) {
+    if (Array.isArray(res.data?.data)) {
       emailAccounts.value = res.data.data;
-      if (!batchSenderId.value || !emailAccounts.value.some(a => a.id === batchSenderId.value)) {
-        const def = emailAccounts.value.find(a => a.is_default);
-        batchSenderId.value = def ? def.id : emailAccounts.value[0].id;
+      if (emailAccounts.value.length > 0) {
+        if (!batchSenderId.value || !emailAccounts.value.some(a => a.id === batchSenderId.value)) {
+          const def = emailAccounts.value.find(a => a.is_default);
+          batchSenderId.value = def ? def.id : emailAccounts.value[0].id;
+        }
+      } else {
+        batchSenderId.value = null;
       }
     }
   } catch (err) {
