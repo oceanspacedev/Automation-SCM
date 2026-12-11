@@ -7,10 +7,12 @@ use App\Mail\InvoiceMail;
 use App\Models\Brand;
 use App\Models\DataProgram;
 use App\Models\Draft;
+use App\Models\Invoice;
 use App\Models\MasterProgram;
 use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
 use App\Models\User;
+use App\Services\CompanyContext;
 use App\Services\DataProgramSyncService;
 use App\Services\ProgramReconciliationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -195,5 +197,39 @@ class BrandTest extends TestCase
         $realmeJabar = $invoice->fresh();
         $this->assertSame('https://scm-customer.oceanspace.co.id/form/realme/jabar', $realmeJabar->documentUploadUrl());
         $this->assertStringContainsString('https://scm-customer.oceanspace.co.id/form/realme/jabar', (new InvoiceMail($realmeJabar))->render());
+    }
+
+    public function test_staging_msi_upload_link_uses_staging_app_url_and_loads_public_form(): void
+    {
+        config([
+            'app.url' => 'https://staging-scm-customer.oceanspace.co.id',
+            'services.program_form.url' => 'https://scm-customer.oceanspace.co.id',
+        ]);
+
+        $invoice = app(CompanyContext::class)->run(2, function (): Invoice {
+            $draft = Draft::create([
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'dealer_name' => 'RULLY CELL',
+                'support_amount' => 100000,
+                'status' => 'ready',
+            ]);
+
+            return $draft->invoice()->create([
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'invoice_number' => '2611000386',
+                'dealer_name' => 'RULLY CELL',
+                'invoice_type' => 'REGULAR',
+            ]);
+        });
+
+        $this->assertSame(
+            'https://staging-scm-customer.oceanspace.co.id/form/tecno?company=msi',
+            $invoice->documentUploadUrl()
+        );
+
+        $this->get('/form/tecno?company=msi')->assertOk();
+        $this->getJson('/api/program-submissions/form-options?company=msi&brand=tecno')->assertOk();
     }
 }

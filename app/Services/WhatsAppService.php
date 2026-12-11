@@ -1546,7 +1546,7 @@ class WhatsAppService
             || in_array($cekDokumenUpper, ['BELUM MATCH TEST', 'TIDAK LENGKAP'], true);
 
         if ($isNotUploaded) {
-            $uploadUrl = Brand::documentUploadUrl($dp->brand, $dp->areaEnum());
+            $uploadUrl = Brand::documentUploadUrl($dp->brand, $dp->areaEnum(), $dp->company_id);
             $title = $reminderNumber === null
                 ? '*PENGINGAT: DOKUMEN BELUM DI-UPLOAD KE FORM PROGRAM*'
                 : "*PENGINGAT KE-{$reminderNumber}: DOKUMEN BELUM DI-UPLOAD KE FORM PROGRAM*";

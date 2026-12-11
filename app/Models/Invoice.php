@@ -275,7 +275,7 @@ class Invoice extends Model
      */
     public function documentUploadUrl(): string
     {
-        return Brand::documentUploadUrl($this->brand, $this->areaEnum());
+        return Brand::documentUploadUrl($this->brand, $this->areaEnum(), $this->company_id);
     }
 
     public function getTerbilangAttribute(): string
