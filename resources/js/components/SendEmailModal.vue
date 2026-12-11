@@ -29,9 +29,12 @@
               <select
                 id="send-sender"
                 v-model="senderId"
-                :disabled="loading || accountsLoading"
+                :disabled="loading || accountsLoading || emailAccounts.length === 0"
                 :class="[inputClass, 'pr-8 cursor-pointer']"
               >
+                <option v-if="emailAccounts.length === 0" :value="null">
+                  {{ accountsLoading ? 'Memuat akun pengirim...' : 'Default pengirim (SMTP / WhatsApp tetap bisa dikirim)' }}
+                </option>
                 <option v-for="acc in emailAccounts" :key="acc.id" :value="acc.id">
                   {{ acc.name }} &lt;{{ acc.email }}&gt;{{ acc.is_default ? ' · Default' : '' }}
                 </option>
@@ -132,17 +135,9 @@ const emit = defineEmits(['update:modelValue', 'sent']);
 const labelClass = 'block text-xs font-medium text-gray-700 mb-1.5';
 const inputClass = 'w-full h-9 px-3 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-900 focus:border-gray-900 transition disabled:opacity-50';
 
-const defaultFallbackAccounts = [
-  { id: 1, name: 'Rebate. MSI', email: 'ade@mediaselulerindonesia.com', is_default: true },
-  { id: 2, name: 'Program CS', email: 'admin.scm@completeselular.com', is_default: false },
-  { id: 3, name: 'Program MSI', email: 'admin.scm@mediaselulerindonesia.com', is_default: false },
-  { id: 4, name: 'Program SMI', email: 'admin.scm@satumediaindonesia.com', is_default: false },
-  { id: 5, name: 'Program Top', email: 'admin.scm@topselular.com', is_default: false },
-];
-
-const emailAccounts = ref([...defaultFallbackAccounts]);
+const emailAccounts = ref([]);
 const accountsLoading = ref(false);
-const senderId = ref(1);
+const senderId = ref(null);
 const email = ref('');
 const whatsapp = ref('');
 const ccInput = ref('');
@@ -156,11 +151,15 @@ const fetchEmailAccounts = async () => {
   try {
     accountsLoading.value = true;
     const res = await axios.get('/api/email-accounts');
-    if (Array.isArray(res.data.data) && res.data.data.length > 0) {
+    if (Array.isArray(res.data?.data)) {
       emailAccounts.value = res.data.data;
-      if (!senderId.value || !emailAccounts.value.some(acc => acc.id === senderId.value)) {
-        const defaultAcc = emailAccounts.value.find(acc => acc.is_default);
-        senderId.value = defaultAcc ? defaultAcc.id : emailAccounts.value[0].id;
+      if (emailAccounts.value.length > 0) {
+        if (!senderId.value || !emailAccounts.value.some(acc => acc.id === senderId.value)) {
+          const defaultAcc = emailAccounts.value.find(acc => acc.is_default);
+          senderId.value = defaultAcc ? defaultAcc.id : emailAccounts.value[0].id;
+        }
+      } else {
+        senderId.value = null;
       }
     }
   } catch (e) {
@@ -186,7 +185,9 @@ watch(() => props.modelValue, (val) => {
     error.value = '';
     success.value = '';
 
-    if (!senderId.value && emailAccounts.value.length > 0) {
+    if (canEdit.value && emailAccounts.value.length === 0) {
+      fetchEmailAccounts();
+    } else if (!senderId.value && emailAccounts.value.length > 0) {
       const defaultAcc = emailAccounts.value.find(acc => acc.is_default);
       senderId.value = defaultAcc ? defaultAcc.id : emailAccounts.value[0].id;
     }
@@ -221,14 +222,18 @@ const send = async () => {
     : [];
 
   try {
-    const res = await axios.post(`/api/invoices/${props.invoiceId}/send`, {
-      sender_id: senderId.value,
+    const payload = {
       email: email.value || null,
       whatsapp: whatsapp.value || null,
       cc: ccArray,
       subject: subject.value || null,
       message: message.value || null,
-    });
+    };
+    if (senderId.value) {
+      payload.sender_id = senderId.value;
+    }
+
+    const res = await axios.post(`/api/invoices/${props.invoiceId}/send`, payload);
 
     success.value = res.data.message;
     emit('sent', {

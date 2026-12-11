@@ -11,6 +11,7 @@ use App\Models\EmailLog;
 use App\Models\GoogleToken;
 use App\Models\Invoice;
 use App\Models\ProgramSubmission;
+use App\Models\TelemarketingContact;
 use App\Models\WhatsAppLog;
 use App\Services\CompanyContext;
 use App\Services\CustomerLookupService;
@@ -239,7 +240,20 @@ class InvoiceController extends Controller
                 'is_default' => false,
                 'is_active' => true,
             ],
-        ] : [];
+        ] : [
+            [
+                'name' => 'Rebate. MSI',
+                'email' => 'ade@mediaselulerindonesia.com',
+                'is_default' => true,
+                'is_active' => true,
+            ],
+            [
+                'name' => 'Program MSI',
+                'email' => 'admin.scm@mediaselulerindonesia.com',
+                'is_default' => false,
+                'is_active' => true,
+            ],
+        ];
 
         try {
             if (Schema::hasTable('email_accounts')) {
@@ -545,20 +559,6 @@ class InvoiceController extends Controller
         $invoice = Invoice::with('draft')->findOrFail($id);
         $wasAlreadySent = (bool) ($invoice->email_sent_at || $invoice->whatsapp_sent_at);
 
-        // Validate sender if sender_id provided
-        if ($request->has('sender_id')) {
-            $senderCheck = EmailAccount::where('id', $request->input('sender_id'))->where('is_active', true)->first();
-            if (! $senderCheck) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Akun pengirim tidak valid atau tidak aktif.',
-                ], 422);
-            }
-            $sender = $senderCheck;
-        } else {
-            $sender = $this->resolveSender();
-        }
-
         // Email dari draft dulu; bila kosong, ambil email toko dari Master Dealer
         $emails = Invoice::emailAddresses($request->input('email') ?: $invoice->dealerEmail());
         $email = implode(', ', $emails);
@@ -573,6 +573,23 @@ class InvoiceController extends Controller
                 'success' => false,
                 'message' => 'Alamat email atau nomor WhatsApp yang valid belum tersedia.',
             ], 422);
+        }
+
+        // Only validate/resolve email sender when an email will actually be sent
+        $sender = null;
+        if ($hasValidEmail) {
+            if ($request->filled('sender_id')) {
+                $senderCheck = EmailAccount::where('id', $request->input('sender_id'))->where('is_active', true)->first();
+                if (! $senderCheck) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Akun pengirim tidak valid atau tidak aktif.',
+                    ], 422);
+                }
+                $sender = $senderCheck;
+            } else {
+                $sender = $this->resolveSender();
+            }
         }
 
         $sentChannels = [];
@@ -851,7 +868,9 @@ class InvoiceController extends Controller
 
         foreach ($invoices as $invoice) {
             $dealer = $invoice->dealer();
-            $phone = $this->whatsAppService->formatPhone($dealer?->telemarketing_phone);
+            $region = strtoupper(trim((string) ($invoice->draft?->region ?: $dealer?->region))) ?: 'TANPA REGION';
+            $contact = empty($dealer?->telemarketing_phone) ? TelemarketingContact::forRegion($region) : null;
+            $phone = $this->whatsAppService->formatPhone($dealer?->telemarketing_phone ?: $contact?->whatsapp);
 
             if (! $phone) {
                 $withoutPhone[] = $invoice->invoice_number;
@@ -859,12 +878,11 @@ class InvoiceController extends Controller
                 continue;
             }
 
-            $region = strtoupper(trim((string) ($invoice->draft?->region ?: $dealer->region))) ?: 'TANPA REGION';
             $key = "{$region}|{$phone}";
             $groups[$key] ??= [
                 'region' => $region,
                 'phone' => $phone,
-                'name' => trim((string) $dealer->telemarketing) ?: null,
+                'name' => trim((string) ($dealer?->telemarketing ?: $contact?->name)) ?: null,
                 'invoices' => collect(),
             ];
             $groups[$key]['invoices']->push($invoice);

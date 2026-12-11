@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Dealer;
 use App\Models\Invoice;
+use App\Models\TelemarketingContact;
 use App\Models\WhatsAppLog;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
@@ -37,7 +38,9 @@ class InvoiceRegionSender
 
         foreach ($invoices as $invoice) {
             $dealer = $this->dealerOf($invoice);
-            $phone = $this->whatsApp->formatPhone($dealer?->telemarketing_phone);
+            $region = strtoupper(trim((string) ($invoice->draft?->region ?: $dealer?->region))) ?: 'TANPA REGION';
+            $contact = empty($dealer?->telemarketing_phone) ? TelemarketingContact::forRegion($region) : null;
+            $phone = $this->whatsApp->formatPhone($dealer?->telemarketing_phone ?: $contact?->whatsapp);
 
             if (! $phone) {
                 $withoutPhone[] = $invoice->invoice_number;
@@ -45,11 +48,10 @@ class InvoiceRegionSender
                 continue;
             }
 
-            $region = strtoupper(trim((string) ($invoice->draft?->region ?: $dealer->region))) ?: 'TANPA REGION';
             $groups["{$region}|{$phone}"] ??= [
                 'region' => $region,
                 'phone' => $phone,
-                'name' => trim((string) $dealer->telemarketing) ?: null,
+                'name' => trim((string) ($dealer?->telemarketing ?: $contact?->name)) ?: null,
                 'invoices' => collect(),
             ];
             $groups["{$region}|{$phone}"]['invoices']->push($invoice);
