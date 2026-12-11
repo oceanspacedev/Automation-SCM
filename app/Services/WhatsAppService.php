@@ -100,7 +100,7 @@ class WhatsAppService
             $response = $client->post($apiUrl, $payload);
 
             $data = $response->json();
-            $providerMessageId = $data['data']['provider_message_id'] ?? ($data['data']['id'] ?? null);
+            $gateway = $this->extractGatewayMeta($data);
 
             if ($response->successful() && ($response->status() === 200 || $response->status() === 201)) {
                 WhatsAppLog::create([
@@ -108,14 +108,18 @@ class WhatsAppService
                     'invoice_number' => $invoice->invoice_number,
                     'recipient_phone' => $cleanPhone,
                     'status' => 'sent',
-                    'provider_message_id' => $providerMessageId,
+                    'provider_status' => $gateway['provider_status'],
+                    'provider_message_id' => $gateway['provider_id'],
+                    'message_id' => $gateway['message_id'],
                     'error_message' => null,
                 ]);
 
                 return [
                     'success' => true,
                     'message' => "Pesan WhatsApp invoice {$invoice->invoice_number} berhasil dikirim ke {$cleanPhone}.",
-                    'provider_id' => $providerMessageId,
+                    'provider_id' => $gateway['provider_id'],
+                    'message_id' => $gateway['message_id'],
+                    'provider_status' => $gateway['provider_status'],
                 ];
             }
 
@@ -129,7 +133,9 @@ class WhatsAppService
                 'invoice_number' => $invoice->invoice_number,
                 'recipient_phone' => $cleanPhone,
                 'status' => 'failed',
+                'provider_status' => 'failed',
                 'provider_message_id' => null,
+                'message_id' => null,
                 'error_message' => $errorMessage,
             ]);
 
@@ -137,6 +143,8 @@ class WhatsAppService
                 'success' => false,
                 'message' => 'Gagal mengirim pesan WhatsApp: '.$errorMessage,
                 'provider_id' => null,
+                'message_id' => null,
+                'provider_status' => 'failed',
             ];
         } catch (Exception $e) {
             WhatsAppLog::create([
@@ -144,7 +152,9 @@ class WhatsAppService
                 'invoice_number' => $invoice->invoice_number,
                 'recipient_phone' => $cleanPhone,
                 'status' => 'failed',
+                'provider_status' => 'failed',
                 'provider_message_id' => null,
+                'message_id' => null,
                 'error_message' => $e->getMessage(),
             ]);
 
@@ -152,6 +162,8 @@ class WhatsAppService
                 'success' => false,
                 'message' => 'Exception pengiriman WhatsApp: '.$e->getMessage(),
                 'provider_id' => null,
+                'message_id' => null,
+                'provider_status' => 'failed',
             ];
         }
     }
@@ -454,12 +466,15 @@ class WhatsAppService
 
             $response = $client->post(rtrim(config('services.wag.url', 'https://waghub.mekayastudio.com'), '/').'/api/v1/messages', $payload);
             $data = $response->json();
+            $gateway = $this->extractGatewayMeta($data);
 
             if ($response->successful() && ($response->status() === 200 || $response->status() === 201)) {
                 return [
                     'success' => true,
                     'message' => "{$filename} berhasil dikirim ke WhatsApp {$cleanPhone}.",
-                    'provider_id' => $data['data']['provider_message_id'] ?? ($data['data']['id'] ?? null),
+                    'provider_id' => $gateway['provider_id'],
+                    'message_id' => $gateway['message_id'],
+                    'provider_status' => $gateway['provider_status'],
                 ];
             }
 
@@ -472,12 +487,16 @@ class WhatsAppService
                 'success' => false,
                 'message' => 'Gagal mengirim pesan WhatsApp: '.$errorMessage,
                 'provider_id' => null,
+                'message_id' => null,
+                'provider_status' => 'failed',
             ];
         } catch (Exception $e) {
             return [
                 'success' => false,
                 'message' => 'Exception pengiriman WhatsApp: '.$e->getMessage(),
                 'provider_id' => null,
+                'message_id' => null,
+                'provider_status' => 'failed',
             ];
         }
     }
@@ -620,7 +639,9 @@ class WhatsAppService
             'invoice_number' => $invoice->invoice_number,
             'recipient_phone' => $this->formatPhone($phone) ?: $phone,
             'status' => $result['success'] ? 'sent' : 'failed',
+            'provider_status' => $result['provider_status'] ?? ($result['success'] ? 'queued' : 'failed'),
             'provider_message_id' => $result['provider_id'] ?? null,
+            'message_id' => $result['message_id'] ?? null,
             'error_message' => $result['success'] ? null : $result['message'],
         ]);
 
@@ -630,7 +651,7 @@ class WhatsAppService
     /**
      * Send general text message through the WhatsApp gateway.
      *
-     * @return array{success: bool, message: string, provider_id: ?string}
+     * @return array{success: bool, message: string, provider_id: ?string, message_id: ?string, provider_status: string}
      */
     public function sendTextMessage(string $phone, string $text, string $clientReference): array
     {
@@ -640,6 +661,8 @@ class WhatsAppService
                 'success' => false,
                 'message' => 'Nomor WhatsApp tidak valid atau belum disetel.',
                 'provider_id' => null,
+                'message_id' => null,
+                'provider_status' => 'failed',
             ];
         }
 
@@ -651,6 +674,8 @@ class WhatsAppService
                 ? "Pesan WhatsApp berhasil dikirim ke {$cleanPhone}."
                 : ($res['error'] ?? 'Pengiriman WhatsApp gagal.'),
             'provider_id' => $res['provider_id'] ?? null,
+            'message_id' => $res['message_id'] ?? null,
+            'provider_status' => $res['provider_status'] ?? ($res['success'] ? 'queued' : 'failed'),
         ];
     }
 
@@ -1349,10 +1374,14 @@ class WhatsAppService
             $data = $response->json();
 
             if ($response->successful() && ($response->status() === 200 || $response->status() === 201)) {
+                $gateway = $this->extractGatewayMeta($data);
+
                 return [
                     'success' => true,
                     'error' => null,
-                    'provider_id' => $data['data']['provider_message_id'] ?? ($data['data']['id'] ?? null),
+                    'provider_id' => $gateway['provider_id'],
+                    'message_id' => $gateway['message_id'],
+                    'provider_status' => $gateway['provider_status'],
                 ];
             }
 
@@ -1361,9 +1390,9 @@ class WhatsAppService
                 $errorMessage .= ' ('.json_encode($data['errors']).')';
             }
 
-            return ['success' => false, 'error' => $errorMessage, 'provider_id' => null];
+            return ['success' => false, 'error' => $errorMessage, 'provider_id' => null, 'message_id' => null, 'provider_status' => 'failed'];
         } catch (Exception $e) {
-            return ['success' => false, 'error' => 'Exception: '.$e->getMessage(), 'provider_id' => null];
+            return ['success' => false, 'error' => 'Exception: '.$e->getMessage(), 'provider_id' => null, 'message_id' => null, 'provider_status' => 'failed'];
         }
     }
 
@@ -1840,5 +1869,173 @@ class WhatsAppService
         ];
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * Query WAGHub for the live delivery status of a logged message and persist it.
+     *
+     * @return array{success: bool, message: string, log: WhatsAppLog}
+     */
+    public function syncLogStatus(WhatsAppLog $log): array
+    {
+        $lookupId = trim((string) ($log->message_id ?: $log->provider_message_id));
+        if ($lookupId === '') {
+            return [
+                'success' => false,
+                'message' => 'Message ID gateway belum tersedia untuk log ini.',
+                'log' => $log,
+            ];
+        }
+
+        $token = config('services.wag.token');
+        if (empty($token)) {
+            return [
+                'success' => false,
+                'message' => 'WAG_TOKEN belum dikonfigurasi pada sistem.',
+                'log' => $log,
+            ];
+        }
+
+        $apiUrl = rtrim(config('services.wag.url', 'https://waghub.mekayastudio.com'), '/').'/api/v1/messages/'.urlencode($lookupId);
+
+        try {
+            $client = Http::withToken($token)->acceptJson()->timeout(15);
+            if (! config('services.wag.verify_ssl', false)) {
+                $client = $client->withoutVerifying();
+            }
+
+            $response = $client->get($apiUrl);
+            if (! $response->successful()) {
+                $msg = $response->json('message') ?? ('HTTP Error '.$response->status());
+                $log->update(['checked_at' => now()]);
+
+                return [
+                    'success' => false,
+                    'message' => "Status gateway belum dapat diambil ({$msg}).",
+                    'log' => $log->fresh(),
+                ];
+            }
+
+            $payload = $response->json() ?? [];
+            $this->applyGatewayStatusToLog($log, is_array($payload) ? $payload : []);
+
+            $fresh = $log->fresh();
+            $statusLabel = strtoupper((string) ($fresh->provider_status ?: $fresh->status));
+
+            return [
+                'success' => true,
+                'message' => "Status gateway diperbarui: {$statusLabel}.",
+                'log' => $fresh,
+            ];
+        } catch (Exception $e) {
+            return [
+                'success' => false,
+                'message' => 'Gagal mengecek status ke gateway: '.$e->getMessage(),
+                'log' => $log,
+            ];
+        }
+    }
+
+    /**
+     * Update matching WhatsAppLog entries when WAGHub sends a status callback webhook.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function applyStatusWebhook(array $payload): int
+    {
+        $data = is_array($payload['data'] ?? null) ? $payload['data'] : $payload;
+        $identifiers = array_values(array_filter([
+            $data['id'] ?? null,
+            $data['message_id'] ?? null,
+            $data['provider_message_id'] ?? null,
+        ], fn ($id) => is_string($id) || is_int($id)));
+
+        if ($identifiers === []) {
+            return 0;
+        }
+
+        $logs = WhatsAppLog::withoutGlobalScopes()
+            ->where(function ($q) use ($identifiers): void {
+                $q->whereIn('message_id', $identifiers)
+                    ->orWhereIn('provider_message_id', $identifiers);
+            })
+            ->get();
+
+        foreach ($logs as $log) {
+            $this->applyGatewayStatusToLog($log, $data);
+        }
+
+        return $logs->count();
+    }
+
+    /**
+     * Extract gateway message ID, provider message ID, and initial status from a send response.
+     *
+     * @param  mixed  $responseData
+     * @return array{provider_id: ?string, message_id: ?string, provider_status: string}
+     */
+    private function extractGatewayMeta(mixed $responseData): array
+    {
+        $data = is_array($responseData) && is_array($responseData['data'] ?? null) ? $responseData['data'] : [];
+        $messageId = isset($data['id']) ? (string) $data['id'] : null;
+        $providerId = isset($data['provider_message_id']) ? (string) $data['provider_message_id'] : $messageId;
+        $rawStatus = strtolower(trim((string) ($data['status'] ?? $data['provider_status'] ?? '')));
+
+        return [
+            'provider_id' => $providerId !== '' ? $providerId : null,
+            'message_id' => $messageId !== '' ? $messageId : null,
+            'provider_status' => $rawStatus !== '' ? $rawStatus : 'queued',
+        ];
+    }
+
+    /**
+     * Normalize and persist delivery status & error fields returned by WAGHub status/webhook payloads.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function applyGatewayStatusToLog(WhatsAppLog $log, array $payload): void
+    {
+        $data = is_array($payload['data'] ?? null) ? $payload['data'] : $payload;
+        $rawStatus = strtolower(trim((string) ($data['provider_status'] ?? $data['status'] ?? $payload['event'] ?? '')));
+
+        $normalizedStatus = match (true) {
+            str_contains($rawStatus, 'read'), $rawStatus === 'seen' => 'read',
+            str_contains($rawStatus, 'deliv') => 'delivered',
+            $rawStatus === 'sent' || $rawStatus === 'dispatched' => 'sent',
+            str_contains($rawStatus, 'fail'), str_contains($rawStatus, 'error'), str_contains($rawStatus, 'reject'), $rawStatus === 'undelivered' => 'failed',
+            $rawStatus !== '' => $rawStatus,
+            default => $log->provider_status ?: 'queued',
+        };
+
+        $providerError = $data['error_message'] ?? $data['failure_reason'] ?? $data['reason'] ?? $data['error'] ?? null;
+        if (is_array($providerError)) {
+            $providerError = json_encode($providerError);
+        }
+
+        $updates = [
+            'provider_status' => $normalizedStatus,
+            'checked_at' => now(),
+        ];
+
+        if (! empty($data['provider_message_id'])) {
+            $updates['provider_message_id'] = (string) $data['provider_message_id'];
+        }
+        if (! empty($data['id']) && empty($log->message_id)) {
+            $updates['message_id'] = (string) $data['id'];
+        }
+        if (! empty($providerError)) {
+            $updates['provider_error'] = (string) $providerError;
+        }
+        if (in_array($normalizedStatus, ['delivered', 'read'], true)) {
+            $updates['delivered_at'] = $log->delivered_at ?: now();
+            $updates['status'] = 'sent';
+        } elseif ($normalizedStatus === 'failed') {
+            $updates['status'] = 'failed';
+            if (! empty($providerError)) {
+                $updates['error_message'] = (string) $providerError;
+            }
+        }
+
+        $log->update($updates);
     }
 }

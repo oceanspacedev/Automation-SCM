@@ -110,7 +110,7 @@
                         type="button"
                         :class="[
                           headerMenuStyle,
-                          (isActive('/riwayat-program') || isActive('/riwayat-approval') || isActive('/email-logs')) && 'header-menu-active',
+                          (isActive('/riwayat-program') || isActive('/riwayat-approval') || isActive('/email-logs') || isActive('/whatsapp-logs')) && 'header-menu-active',
                           'gap-1.5'
                         ]"
                       >
@@ -158,6 +158,18 @@
                         ]"
                       >
                         Riwayat Email
+                      </router-link>
+
+                      <router-link
+                        v-if="canAccess('email_logs')"
+                        to="/whatsapp-logs"
+                        @click="isRiwayatOpen = false"
+                        :class="[
+                          'block px-3 py-2 rounded-lg transition-colors text-xs font-medium',
+                          isActive('/whatsapp-logs') ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
+                        ]"
+                      >
+                        Riwayat WhatsApp
                       </router-link>
                     </PopoverContent>
                   </Popover>
@@ -808,6 +820,7 @@ const mobileNavGroups = computed(() => {
         canAccess('riwayat_program') && { label: 'Riwayat Program', to: '/riwayat-program' },
         canAccess('riwayat_program') && { label: 'Riwayat Approval', to: '/riwayat-approval' },
         canAccess('email_logs') && { label: 'Riwayat Email', to: '/email-logs' },
+        canAccess('email_logs') && { label: 'Riwayat WhatsApp', to: '/whatsapp-logs' },
       ],
     },
     masterColumns.value.length > 0 && { title: 'Master', links: masterColumns.value.flat() },

@@ -8,6 +8,7 @@ import DraftDetail from '../Pages/Drafts/Detail.vue';
 import InvoicesIndex from '../Pages/Invoices/Index.vue';
 import InvoiceDetail from '../Pages/Invoices/Detail.vue';
 import EmailLogsIndex from '../Pages/EmailLogs/Index.vue';
+import WhatsAppLogsIndex from '../Pages/WhatsAppLogs/Index.vue';
 import ProgramSubmissionsIndex from '../Pages/ProgramSubmissions/Index.vue';
 import ProgramPublicForm from '../Pages/ProgramSubmissions/PublicForm.vue';
 import DataProgramIndex from '../Pages/DataProgram/Index.vue';
@@ -68,6 +69,7 @@ const routes = [
   ...brandAreaRoutes('/invoices', 'invoices.index', InvoicesIndex, 'invoices'),
   { path: '/invoices/:id', name: 'invoices.detail', component: InvoiceDetail, props: true, meta: { requiresAuth: true, permission: 'invoices' } },
   { path: '/email-logs', name: 'email-logs.index', component: EmailLogsIndex, meta: { requiresAuth: true, permission: 'email_logs' } },
+  { path: '/whatsapp-logs', name: 'whatsapp-logs.index', component: WhatsAppLogsIndex, meta: { requiresAuth: true, permission: 'email_logs' } },
   // Link form publik lama (sudah tersebar) diarahkan ke form Realme Jawa Barat / area yang sama
   { path: '/form-submission', redirect: to => ({ path: `/form/${DEFAULT_BRAND}/${DEFAULT_AREA}`, query: to.query }) },
   { path: '/form-realme', redirect: to => ({ path: `/form/${DEFAULT_BRAND}/${DEFAULT_AREA}`, query: to.query }) },

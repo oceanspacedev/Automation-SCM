@@ -9,6 +9,7 @@ use App\Models\Draft;
 use App\Models\Invoice;
 use App\Models\ProgramSubmission;
 use App\Models\User;
+use App\Models\WhatsAppLog;
 use App\Services\DraftImportService;
 use App\Services\InvoiceGenerator;
 use App\Services\WhatsAppService;
@@ -252,8 +253,11 @@ class InvoiceNotificationTest extends TestCase
         Http::assertSent(fn ($request) => $request['recipient']['value'] === '6281111111111'
             && $request['message']['attachment']['filename'] === 'Invoice Region BANDUNG.zip');
 
-        // The CIREBON ZIP holds a separate one-page PDF per invoice
+        // The CIREBON ZIP holds a separate one-page PDF per invoice and is downloadable via the public region route
         $cirebonZip = collect(Storage::disk('public')->files('invoices/regions'))->first(fn (string $path) => str_contains($path, 'cirebon'));
+        $this->get('/invoices/regions/'.basename($cirebonZip))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/zip');
         $zipPath = tempnam(sys_get_temp_dir(), 'region_zip');
         file_put_contents($zipPath, Storage::disk('public')->get($cirebonZip));
         $zip = new ZipArchive;
@@ -510,5 +514,86 @@ class InvoiceNotificationTest extends TestCase
         $itemsAll = collect($resAll->json('data'))->pluck('invoice_number')->all();
         $this->assertContains('INV-UPL-001', $itemsAll);
         $this->assertContains('INV-NOT-002', $itemsAll);
+    }
+
+    public function test_whatsapp_logs_can_be_listed_checked_and_updated_via_webhook(): void
+    {
+        config(['services.wag.token' => 'test-token', 'services.wag.url' => 'https://waghub.mekayastudio.com']);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://waghub.mekayastudio.com/api/v1/messages/msg-wa-1' => Http::response([
+                'data' => [
+                    'id' => 'msg-wa-1',
+                    'status' => 'delivered',
+                    'provider_message_id' => 'wamid.12345',
+                ],
+            ], 200),
+            'https://waghub.mekayastudio.com/api/v1/messages/msg-wa-2' => Http::response([
+                'data' => [
+                    'id' => 'msg-wa-2',
+                    'status' => 'failed',
+                    'error_message' => '404 downloading attachment',
+                ],
+            ], 200),
+        ]);
+
+        $invoice = $this->regionInvoice('SUMATERA SELATAN', '028.061', 'RULLY CELL', '2611000386', 'rully@example.com');
+
+        $deliveredLog = WhatsAppLog::create([
+            'invoice_id' => $invoice->id,
+            'invoice_number' => '2611000386',
+            'recipient_phone' => '6285117763913',
+            'status' => 'sent',
+            'provider_status' => 'queued',
+            'message_id' => 'msg-wa-1',
+            'provider_message_id' => 'msg-wa-1',
+        ]);
+
+        $failedLog = WhatsAppLog::create([
+            'invoice_id' => $invoice->id,
+            'invoice_number' => '2611000386',
+            'recipient_phone' => '6281224290502',
+            'status' => 'sent',
+            'provider_status' => 'queued',
+            'message_id' => 'msg-wa-2',
+            'provider_message_id' => 'msg-wa-2',
+        ]);
+
+        // List & search by dealer name
+        $this->getJson('/api/whatsapp-logs?search=RULLY')
+            ->assertOk()
+            ->assertJsonCount(2, 'data');
+
+        // Check single log status -> delivered
+        $this->postJson("/api/whatsapp-logs/{$deliveredLog->id}/check-status")
+            ->assertOk()
+            ->assertJsonPath('data.provider_status', 'delivered')
+            ->assertJsonPath('data.provider_message_id', 'wamid.12345');
+
+        $this->assertNotNull($deliveredLog->fresh()->delivered_at);
+
+        // Batch check updates background failure from gateway
+        $this->postJson('/api/whatsapp-logs/check-status', ['ids' => [$failedLog->id]])
+            ->assertOk()
+            ->assertJsonPath('updated', 1);
+
+        $failedLog->refresh();
+        $this->assertSame('failed', $failedLog->status);
+        $this->assertSame('failed', $failedLog->provider_status);
+        $this->assertSame('404 downloading attachment', $failedLog->provider_error);
+
+        // Filter by provider_status=delivered returns only deliveredLog
+        $this->getJson('/api/whatsapp-logs?status=delivered')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $deliveredLog->id);
+
+        // Webhook updates delivered -> read
+        $this->postJson('/api/webhooks/whatsapp-status', [
+            'id' => 'msg-wa-1',
+            'status' => 'read',
+        ])->assertOk()->assertJson(['success' => true, 'updated' => 1]);
+
+        $this->assertSame('read', $deliveredLog->fresh()->provider_status);
     }
 }

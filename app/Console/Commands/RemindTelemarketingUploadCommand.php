@@ -103,7 +103,9 @@ class RemindTelemarketingUploadCommand extends Command
                     'invoice_number' => $inv->invoice_number,
                     'recipient_phone' => $group['phone'],
                     'status' => $res['success'] ? 'sent' : 'failed',
+                    'provider_status' => $res['provider_status'] ?? ($res['success'] ? 'queued' : 'failed'),
                     'provider_message_id' => $res['provider_id'] ?? null,
+                    'message_id' => $res['message_id'] ?? null,
                     'error_message' => $res['success'] ? null : $res['message'],
                 ]);
 

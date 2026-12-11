@@ -34,6 +34,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InvoiceController extends Controller
 {
@@ -552,6 +553,19 @@ class InvoiceController extends Controller
     }
 
     /**
+     * Serve a generated region invoice ZIP archive directly through Laravel so WhatsApp delivery does not rely on the storage symlink.
+     */
+    public function downloadRegionArchive(string $filename): StreamedResponse
+    {
+        $path = 'invoices/regions/'.basename($filename);
+        abort_unless(Storage::disk('public')->exists($path), 404);
+
+        return Storage::disk('public')->download($path, basename($filename), [
+            'Content-Type' => 'application/zip',
+        ]);
+    }
+
+    /**
      * Send invoice notification via Email and/or WhatsApp.
      */
     public function sendEmail(Request $request, $id): JsonResponse
@@ -802,7 +816,7 @@ class InvoiceController extends Controller
             $emailed > 0 ? "Email ke dealer: {$emailed} {$statusWord}." : null,
             $emailFailed ? 'Email gagal: '.$this->invoiceNumberList($emailFailed).'.' : null,
             $files->where('success', true)->isNotEmpty()
-                ? 'WhatsApp ke telemarketing: '.$files->where('success', true)->map(fn (array $file) => "Region {$file['region']} ({$file['count']} invoice, 1 PDF)")->implode(', ').'.'
+                ? 'WhatsApp ke telemarketing: '.$files->where('success', true)->map(fn (array $file) => "Region {$file['region']} → {$file['phone']} ({$file['count']} invoice, 1 ZIP)")->implode(', ').'.'
                 : null,
             ...$files->where('success', false)->map(fn (array $file) => "WhatsApp Region {$file['region']} gagal: {$file['message']}")->all(),
             $whatsApp['without_phone']
@@ -905,7 +919,9 @@ class InvoiceController extends Controller
                     'invoice_number' => $inv->invoice_number,
                     'recipient_phone' => $group['phone'],
                     'status' => $res['success'] ? 'sent' : 'failed',
+                    'provider_status' => $res['provider_status'] ?? ($res['success'] ? 'queued' : 'failed'),
                     'provider_message_id' => $res['provider_id'] ?? null,
+                    'message_id' => $res['message_id'] ?? null,
                     'error_message' => $res['success'] ? null : $res['message'],
                 ]);
             }
@@ -992,7 +1008,7 @@ class InvoiceController extends Controller
     }
 
     /**
-     * WhatsApp sending history.
+     * WhatsApp sending history with gateway delivery tracking.
      */
     public function whatsAppLogs(Request $request): JsonResponse
     {
@@ -1000,17 +1016,106 @@ class InvoiceController extends Controller
 
         $logs = WhatsAppLog::with('invoice:id,invoice_number,dealer_name,invoice_type')
             ->when($request->input('date'), fn ($q, $d) => $q->whereDate('created_at', $d))
-            ->when($request->input('status'), fn ($q, $s) => $q->where('status', $s))
-            ->when($request->input('search'), function ($q, $s) {
-                $q->where(function ($sub) use ($s) {
+            ->when($request->input('status'), function ($q, $s): void {
+                if (in_array($s, ['queued', 'delivered', 'read'], true)) {
+                    $q->where('provider_status', $s);
+                } else {
+                    $q->where('status', $s);
+                }
+            })
+            ->when($request->input('search'), function ($q, $s): void {
+                $q->where(function ($sub) use ($s): void {
                     $sub->where('invoice_number', 'like', "%{$s}%")
-                        ->orWhere('recipient_phone', 'like', "%{$s}%");
+                        ->orWhere('recipient_phone', 'like', "%{$s}%")
+                        ->orWhere('provider_message_id', 'like', "%{$s}%")
+                        ->orWhere('message_id', 'like', "%{$s}%")
+                        ->orWhereHas('invoice', fn ($inv) => $inv->where('dealer_name', 'like', "%{$s}%"));
                 });
             })
             ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->paginate($perPage);
 
         return response()->json($logs);
+    }
+
+    /**
+     * Check live delivery status for a single WhatsApp log against WAGHub.
+     */
+    public function checkWhatsAppLogStatus(int|string $id): JsonResponse
+    {
+        $log = WhatsAppLog::with('invoice:id,invoice_number,dealer_name,invoice_type')->findOrFail($id);
+        $result = $this->whatsAppService->syncLogStatus($log);
+
+        return response()->json([
+            'success' => $result['success'],
+            'message' => $result['message'],
+            'data' => $result['log']->load('invoice:id,invoice_number,dealer_name,invoice_type'),
+        ], $result['success'] ? 200 : 422);
+    }
+
+    /**
+     * Check live delivery status for selected or recent pending WhatsApp logs (up to 20).
+     */
+    public function checkWhatsAppLogsBatch(Request $request): JsonResponse
+    {
+        $ids = array_values(array_filter((array) $request->input('ids', [])));
+        $query = WhatsAppLog::with('invoice:id,invoice_number,dealer_name,invoice_type')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+
+        if ($ids !== []) {
+            $query->whereIn('id', array_slice($ids, 0, 20));
+        } else {
+            $query->where('status', 'sent')
+                ->where(function ($q): void {
+                    $q->whereNull('provider_status')
+                        ->orWhereIn('provider_status', ['queued', 'pending', 'sent']);
+                })
+                ->limit(10);
+        }
+
+        $logs = $query->get();
+        if ($logs->isEmpty()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tidak ada log WhatsApp yang perlu dicek statusnya.',
+            ], 422);
+        }
+
+        $checked = 0;
+        $updated = 0;
+        $lastMessage = '';
+        foreach ($logs as $log) {
+            $checked++;
+            $res = $this->whatsAppService->syncLogStatus($log);
+            $lastMessage = $res['message'];
+            if ($res['success']) {
+                $updated++;
+            }
+        }
+
+        return response()->json([
+            'success' => $updated > 0,
+            'message' => $updated > 0
+                ? "Berhasil memeriksa {$updated} dari {$checked} log WhatsApp."
+                : ($lastMessage ?: 'Status gateway belum tersedia untuk log yang dipilih.'),
+            'checked' => $checked,
+            'updated' => $updated,
+        ], $updated > 0 ? 200 : 422);
+    }
+
+    /**
+     * Receive WAGHub delivery status webhook callbacks.
+     */
+    public function whatsAppStatusWebhook(Request $request): JsonResponse
+    {
+        $updated = $this->whatsAppService->applyStatusWebhook($request->all());
+
+        return response()->json([
+            'success' => true,
+            'updated' => $updated,
+        ]);
     }
 
     /**
