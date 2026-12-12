@@ -342,7 +342,7 @@ const openEditModal = (r) => {
 };
 
 const submitForm = async () => {
-  if (!(isEditMode.value ? canEdit.value : canCreate.value)) return;
+  if (!(formData.id ? canEdit.value : canCreate.value)) return;
   isSaving.value = true;
   errorMessage.value = '';
   try {
