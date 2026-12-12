@@ -1511,8 +1511,9 @@ const msiColumns = [
   { label: 'DPP', field: 'dpp', type: 'amount' },
   { label: 'DPP LAINNYA', field: 'dpp_lain', type: 'amount' },
   { label: 'PPN', field: 'ppn', type: 'amount' },
-  { label: 'PPH 23', field: 'pph23', type: 'amount' },
-  { label: 'PPH 21', field: 'pph21', type: 'amount' },
+  { label: 'PPH 23 2%', field: 'pph23_2', type: 'amount' },
+  { label: 'PPH 23 15%', field: 'pph23_15', type: 'amount' },
+  { label: 'PPH 21 2,5%', field: 'pph21', type: 'amount' },
   { label: 'NETPAY', field: 'net_pay', type: 'amount' },
   { label: 'REMARK', field: 'msi_remark', truncate: true },
   { label: 'TANGGAL PROGRAM', field: 'msi_tanggal_program', editable: true },
@@ -1571,8 +1572,13 @@ const arStatusBadgeClass = (value) => {
 
 const msiBadgeValue = (row, column) => {
   if (column.field === 'wajib_pajak') {
+    if (row.msi_tax_status) return row.msi_tax_status;
     const raw = normalizeStatus(row.wajib_pajak || row.trf_pph);
     if (raw === '') return null;
+    if (raw.includes('REFUND')) return 'REFUND';
+    if (raw.includes('BONUS')) return 'BONUS';
+    if (raw.includes('PKP PRIBADI') || raw.includes('PRIBADI PKP')) return 'PKP PRIBADI';
+    if (raw.includes('NON PKP BADAN') || raw.includes('BADAN NON')) return 'NON PKP BADAN';
     if (raw.includes('NON') || raw.includes('PRIBADI')) return 'NON PKP';
     if (raw.includes('PKP') || raw.includes('BADAN')) return 'PKP';
     return row.wajib_pajak;
@@ -1610,7 +1616,9 @@ const msiBadgeValue = (row, column) => {
 const msiBadgeClass = (value, field) => {
   if (field === 'wajib_pajak') {
     const normalized = normalizeStatus(value);
-    if (normalized === 'PKP') return 'bg-sky-50 text-sky-700 border-sky-200';
+    if (normalized === 'PKP' || normalized === 'PKP PRIBADI') return 'bg-sky-50 text-sky-700 border-sky-200';
+    if (normalized === 'BONUS') return 'bg-violet-50 text-violet-700 border-violet-200';
+    if (normalized === 'REFUND') return 'bg-amber-50 text-amber-700 border-amber-200';
     return 'bg-gray-50 text-gray-600 border-gray-200';
   }
   if (field === 'cek_dokumen') return cekDokumenBadgeClass(value);
@@ -1637,10 +1645,18 @@ const msiCellValue = (row, column) => {
     const val = row.no_transaksi || row.no_pembayaran;
     return val !== null && val !== undefined && val !== '' ? val : '-';
   }
-  if (column.field === 'pph23' || column.field === 'pph21') {
-    const type = String(row.trf_pph || row.wajib_pajak || '').toUpperCase();
-    const applies = column.field === 'pph23' ? /BADAN|PPH\s*23/.test(type) : /PRIBADI|PPH\s*21/.test(type);
-    return applies ? formatRupiah(row.nilai_pph) : '-';
+  const displayFieldMap = {
+    dpp: 'msi_dpp_display',
+    dpp_lain: 'msi_dpp_lain_display',
+    ppn: 'msi_ppn_display',
+    pph23_2: 'msi_pph23_2',
+    pph23_15: 'msi_pph23_15',
+    pph21: 'msi_pph21',
+  };
+  const mappedField = displayFieldMap[column.field];
+  if (mappedField) {
+    const val = row[mappedField];
+    return val !== null && val !== undefined && Number(val) > 0 ? formatRupiah(val) : '-';
   }
   return column.type === 'amount' ? formatRupiah(row[column.field]) : (row[column.field] ?? '-');
 };

@@ -113,4 +113,32 @@ class InvoiceCalculatorTest extends TestCase
         $this->assertEquals(0, $res['pph']);
         $this->assertEquals(0, $res['netpay']);
     }
+
+    public function test_calculate_msi_remark_ii_variants(): void
+    {
+        // PKP PRIBADI: Rebate 100.000 -> DPP 90.090, DPP Lain 82.583, PPN 9.910, PPh 21 2.252, Netpay 97.748
+        $pkpPribadi = $this->calculator->calculateFromValues(100000, 'PRIBADI', 'PKP PRIBADI');
+        $this->assertEquals(90090, $pkpPribadi['dpp']);
+        $this->assertEquals(82583, $pkpPribadi['dpp_lain']);
+        $this->assertEquals(9910, $pkpPribadi['ppn']);
+        $this->assertEquals(2252, $pkpPribadi['pph']);
+        $this->assertEquals(97748, $pkpPribadi['netpay']);
+
+        // NON PKP BADAN: Rebate 100.000 -> DPP 90.090, DPP Lain 0, PPN 0, PPh 23 1.802, Netpay 88.288
+        $nonPkpBadan = $this->calculator->calculateFromValues(100000, 'BADAN NON', 'NON PKP BADAN');
+        $this->assertEquals(90090, $nonPkpBadan['dpp']);
+        $this->assertEquals(0, $nonPkpBadan['dpp_lain']);
+        $this->assertEquals(0, $nonPkpBadan['ppn']);
+        $this->assertEquals(1802, $nonPkpBadan['pph']);
+        $this->assertEquals(88288, $nonPkpBadan['netpay']);
+
+        // REFUND: Rebate 100.000 -> DPP 0, PPN 0, PPh 0, Netpay 100.000
+        $refund = $this->calculator->calculateFromValues(100000, 'REFUND', 'REFUND');
+        $this->assertEquals(0, $refund['pph_rate']);
+        $this->assertEquals(0, $refund['dpp']);
+        $this->assertEquals(0, $refund['dpp_lain']);
+        $this->assertEquals(0, $refund['ppn']);
+        $this->assertEquals(0, $refund['pph']);
+        $this->assertEquals(100000, $refund['netpay']);
+    }
 }

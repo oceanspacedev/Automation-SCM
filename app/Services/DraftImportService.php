@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Area;
+use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\Draft;
 use App\Models\Invoice;
@@ -655,15 +656,10 @@ class DraftImportService
 
         $rawNpwpType = strtoupper(trim((string) ($cleanData['npwp_type'] ?: ($dealer?->npwp_type ?? ''))));
         if ($rawNpwpType !== '') {
-            if (str_contains($rawNpwpType, 'NON')) {
-                $cleanData['npwp_type'] = 'NON PKP';
+            if ($spec = DataProgram::resolveMsiTaxSpec($rawNpwpType)) {
+                $cleanData['npwp_type'] = $spec['npwp_type'];
                 if (empty($cleanData['pph_type']) || ! isset($presentFields['pph_type'])) {
-                    $cleanData['pph_type'] = 'PRIBADI';
-                }
-            } elseif (str_contains($rawNpwpType, 'PKP') || str_contains($rawNpwpType, 'BADAN')) {
-                $cleanData['npwp_type'] = 'PKP';
-                if (empty($cleanData['pph_type']) || ! isset($presentFields['pph_type'])) {
-                    $cleanData['pph_type'] = 'BADAN';
+                    $cleanData['pph_type'] = $spec['pph_type'];
                 }
             }
         }

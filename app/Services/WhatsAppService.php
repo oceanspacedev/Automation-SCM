@@ -100,6 +100,7 @@ class WhatsAppService
             $response = $client->post($apiUrl, $payload);
 
             $data = $response->json();
+            $providerMessageId = $data['data']['provider_message_id'] ?? ($data['data']['id'] ?? null);
             $gateway = $this->extractGatewayMeta($data);
 
             if ($response->successful() && ($response->status() === 200 || $response->status() === 201)) {
@@ -108,6 +109,7 @@ class WhatsAppService
                     'invoice_number' => $invoice->invoice_number,
                     'recipient_phone' => $cleanPhone,
                     'status' => 'sent',
+                    'provider_message_id' => $providerMessageId,
                     'provider_status' => $gateway['provider_status'],
                     'provider_message_id' => $gateway['provider_id'],
                     'message_id' => $gateway['message_id'],
@@ -117,6 +119,7 @@ class WhatsAppService
                 return [
                     'success' => true,
                     'message' => "Pesan WhatsApp invoice {$invoice->invoice_number} berhasil dikirim ke {$cleanPhone}.",
+                    'provider_id' => $providerMessageId,
                     'provider_id' => $gateway['provider_id'],
                     'message_id' => $gateway['message_id'],
                     'provider_status' => $gateway['provider_status'],
@@ -472,6 +475,7 @@ class WhatsAppService
                 return [
                     'success' => true,
                     'message' => "{$filename} berhasil dikirim ke WhatsApp {$cleanPhone}.",
+                    'provider_id' => $data['data']['provider_message_id'] ?? ($data['data']['id'] ?? null),
                     'provider_id' => $gateway['provider_id'],
                     'message_id' => $gateway['message_id'],
                     'provider_status' => $gateway['provider_status'],
@@ -651,6 +655,7 @@ class WhatsAppService
     /**
      * Send general text message through the WhatsApp gateway.
      *
+     * @return array{success: bool, message: string, provider_id: ?string}
      * @return array{success: bool, message: string, provider_id: ?string, message_id: ?string, provider_status: string}
      */
     public function sendTextMessage(string $phone, string $text, string $clientReference): array
@@ -1379,6 +1384,7 @@ class WhatsAppService
                 return [
                     'success' => true,
                     'error' => null,
+                    'provider_id' => $data['data']['provider_message_id'] ?? ($data['data']['id'] ?? null),
                     'provider_id' => $gateway['provider_id'],
                     'message_id' => $gateway['message_id'],
                     'provider_status' => $gateway['provider_status'],
@@ -1390,8 +1396,12 @@ class WhatsAppService
                 $errorMessage .= ' ('.json_encode($data['errors']).')';
             }
 
+            return ['success' => false, 'error' => $errorMessage, 'provider_id' => null];
+
             return ['success' => false, 'error' => $errorMessage, 'provider_id' => null, 'message_id' => null, 'provider_status' => 'failed'];
         } catch (Exception $e) {
+            return ['success' => false, 'error' => 'Exception: '.$e->getMessage(), 'provider_id' => null];
+
             return ['success' => false, 'error' => 'Exception: '.$e->getMessage(), 'provider_id' => null, 'message_id' => null, 'provider_status' => 'failed'];
         }
     }
@@ -1971,7 +1981,6 @@ class WhatsAppService
     /**
      * Extract gateway message ID, provider message ID, and initial status from a send response.
      *
-     * @param  mixed  $responseData
      * @return array{provider_id: ?string, message_id: ?string, provider_status: string}
      */
     private function extractGatewayMeta(mixed $responseData): array

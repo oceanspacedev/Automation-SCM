@@ -15,6 +15,7 @@ use App\Services\AreaContext;
 use App\Services\CompanyContext;
 use App\Services\DataProgramPoImportService;
 use App\Services\DataProgramSyncService;
+use App\Services\InvoiceCalculator;
 use App\Services\ProgramApprovalFlow;
 use App\Services\ProgramReconciliationService;
 use App\Services\SpreadsheetExport;
@@ -438,6 +439,15 @@ class DataProgramController extends Controller
             if (blank($row->msi_remark_ii)) {
                 $row->msi_remark_ii = $row->program_name ?: $draft?->program_name;
             }
+
+            $tax = $row->msiTaxBreakdown();
+            $row->msi_tax_status = $tax['status'];
+            $row->msi_dpp_display = $tax['dpp'];
+            $row->msi_dpp_lain_display = $tax['dpp_lain'];
+            $row->msi_ppn_display = $tax['ppn'];
+            $row->msi_pph23_2 = $tax['pph23_2'];
+            $row->msi_pph23_15 = $tax['pph23_15'];
+            $row->msi_pph21 = $tax['pph21'];
         }
     }
 
@@ -451,7 +461,7 @@ class DataProgramController extends Controller
         if ($isMsi) {
             return [
                 'CODE SHOP', 'DEALER', 'SALES', 'ASM', 'TELEMARKETING', 'REGION',
-                'REBATE PROGRAM', 'DPP', 'DPP LAINNYA', 'PPN', 'PPH 23', 'PPH 21', 'NETPAY',
+                'REBATE PROGRAM', 'DPP', 'DPP LAINNYA', 'PPN', 'PPH 23 2%', 'PPH 23 15%', 'PPH 21 2,5%', 'NETPAY',
                 'REMARK', 'TANGGAL PROGRAM', 'REMARK II', 'STATUS', 'TANGGAL POTONG CN',
                 'NO REFERENSI CN', 'KETERANGAN POTONG CN', 'INVOICE', 'FAKTUR PAJAK',
                 'STATUS BY PURCHASE', 'KET TGL STATUS', 'PO / SJ', 'NO TRANSAKSI',
@@ -488,17 +498,7 @@ class DataProgramController extends Controller
         $formatLink = $linkFormatter ?? static fn (?string $url, string $label): ?string => $url;
 
         if ($isMsi) {
-            $pphType = strtoupper(trim((string) ($r->trf_pph ?: $r->wajib_pajak)));
-            $pph23 = preg_match('/BADAN|PPH\s*23/', $pphType) === 1 ? $r->nilai_pph : null;
-            $pph21 = preg_match('/PRIBADI|PPH\s*21/', $pphType) === 1 ? $r->nilai_pph : null;
-
-            $rawStatus = strtoupper(trim((string) ($r->wajib_pajak ?: $r->trf_pph)));
-            $statusWp = match (true) {
-                $rawStatus === '' => null,
-                str_contains($rawStatus, 'NON') || str_contains($rawStatus, 'PRIBADI') => 'NON PKP',
-                str_contains($rawStatus, 'PKP') || str_contains($rawStatus, 'BADAN') => 'PKP',
-                default => $r->wajib_pajak,
-            };
+            $tax = $r->msiTaxBreakdown();
 
             $purchaseStatus = strtoupper(trim((string) $r->status_potong_purchase));
             $arStatus = strtoupper(trim((string) $r->status_potong_ar));
@@ -521,16 +521,17 @@ class DataProgramController extends Controller
                 $r->telemarketing,
                 $r->region,
                 $r->incentive,
-                $r->dpp,
-                $r->dpp_lain,
-                $r->ppn,
-                $pph23,
-                $pph21,
+                $tax['dpp'],
+                $tax['dpp_lain'],
+                $tax['ppn'],
+                $tax['pph23_2'],
+                $tax['pph23_15'],
+                $tax['pph21'],
                 $r->net_pay,
                 $r->msi_remark,
                 $r->msi_tanggal_program,
                 $r->msi_remark_ii,
-                $statusWp,
+                $tax['status'],
                 $r->tgl_potong_tf,
                 $r->msi_no_referensi_cn,
                 $ketPotongCn,
@@ -949,10 +950,15 @@ class DataProgramController extends Controller
             $message .= ' Perubahan juga telah dikirim ke Google Spreadsheet.';
         }
 
+        $fresh = $dp->fresh();
+        if ($fresh && $this->isMsi()) {
+            $this->enrichMsiRows(collect([$fresh]));
+        }
+
         return response()->json([
             'success' => true,
             'message' => $message,
-            'data' => $dp->fresh(),
+            'data' => $fresh,
             'sheet_push' => $sheetPushResult,
         ]);
     }
@@ -993,7 +999,15 @@ class DataProgramController extends Controller
                 $dp->stampInputDate(whenMissing: true);
             }
 
+            if ($validated['field'] === 'msi_remark_ii' && $this->isMsi()) {
+                $this->applyMsiTaxRecalculation($dp, $row['value'] ?? null);
+            }
+
             $dp->save();
+        }
+
+        if ($this->isMsi()) {
+            $this->enrichMsiRows($dataPrograms->values());
         }
 
         $sheetPushResults = [];
@@ -1102,6 +1116,37 @@ class DataProgramController extends Controller
                 ? 'Klaim diselesaikan (Sudah Potong) & notifikasi WA cek pajak terkirim ke Tim Pajak.'
                 : 'Klaim diselesaikan (Sudah Potong).',
         ];
+    }
+
+    /**
+     * When an MSI Remark II cell is set to one of the 6 tax categories (PKP, NON PKP, PKP PRIBADI, NON PKP BADAN,
+     * BONUS, REFUND), synchronize tax status and recalculate DPP, DPP Lain, PPN, PPh, and Net Pay from Rebate Program.
+     */
+    private function applyMsiTaxRecalculation(DataProgram $dp, ?string $remarkValue): void
+    {
+        $normalized = strtoupper(trim((string) $remarkValue));
+        if (! in_array($normalized, ['PKP', 'NON PKP', 'NON-PKP', 'PKP PRIBADI', 'PRIBADI PKP', 'NON PKP BADAN', 'NON-PKP BADAN', 'BADAN NON PKP', 'BONUS', 'REFUND'], true)) {
+            return;
+        }
+
+        $spec = DataProgram::resolveMsiTaxSpec($normalized);
+        if (! $spec) {
+            return;
+        }
+
+        $calc = app(InvoiceCalculator::class)->calculateFromValues(
+            (float) $dp->incentive,
+            $spec['pph_type'],
+            $spec['npwp_type']
+        );
+
+        $dp->wajib_pajak = $spec['npwp_type'];
+        $dp->trf_pph = $spec['pph_type'];
+        $dp->dpp = $spec['has_dpp'] ? $calc['dpp'] : 0.0;
+        $dp->dpp_lain = $calc['dpp_lain'];
+        $dp->ppn = $calc['ppn'];
+        $dp->nilai_pph = $calc['pph'];
+        $dp->net_pay = $calc['netpay'];
     }
 
     /**

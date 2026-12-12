@@ -170,4 +170,125 @@ class DataProgram extends Model
     {
         return $days > 30 ? 'LEBIH DARI 30 HARI' : 'KURANG DARI 30 HARI';
     }
+
+    /**
+     * Resolve an MSI tax category (PKP, NON PKP, PKP PRIBADI, NON PKP BADAN, BONUS, REFUND) to its canonical
+     * status, PPh rate bucket, and calculator inputs.
+     *
+     * @return array{category: string, npwp_type: string, pph_type: string, pph_column: ?string, has_dpp: bool, has_ppn: bool}|null
+     */
+    public static function resolveMsiTaxSpec(?string $primary, ?string $secondary = null): ?array
+    {
+        $first = strtoupper(trim((string) $primary));
+        $second = strtoupper(trim((string) $secondary));
+        $combined = trim($first.' '.$second);
+
+        if ($combined === '' || $combined === '-') {
+            return null;
+        }
+
+        return match (true) {
+            str_contains($first, 'REFUND') || str_contains($second, 'REFUND') => [
+                'category' => 'REFUND',
+                'npwp_type' => 'REFUND',
+                'pph_type' => 'REFUND',
+                'pph_column' => null,
+                'has_dpp' => false,
+                'has_ppn' => false,
+            ],
+            str_contains($first, 'BONUS') || str_contains($second, 'BONUS') || str_contains($second, '15%') => [
+                'category' => 'BONUS',
+                'npwp_type' => 'BONUS',
+                'pph_type' => 'BONUS',
+                'pph_column' => 'pph23_15',
+                'has_dpp' => false,
+                'has_ppn' => false,
+            ],
+            str_contains($combined, 'PKP PRIBADI') || str_contains($combined, 'PRIBADI PKP') => [
+                'category' => 'PKP PRIBADI',
+                'npwp_type' => 'PKP PRIBADI',
+                'pph_type' => 'PRIBADI',
+                'pph_column' => 'pph21',
+                'has_dpp' => true,
+                'has_ppn' => true,
+            ],
+            str_contains($combined, 'NON PKP BADAN') || str_contains($combined, 'NON-PKP BADAN') || str_contains($combined, 'BADAN NON PKP') || str_contains($first, 'BADAN NON') || str_contains($second, 'BADAN NON') => [
+                'category' => 'NON PKP BADAN',
+                'npwp_type' => 'NON PKP BADAN',
+                'pph_type' => 'BADAN NON',
+                'pph_column' => 'pph23_2',
+                'has_dpp' => true,
+                'has_ppn' => false,
+            ],
+            str_contains($combined, 'NON') || str_contains($combined, 'PRIBADI') || str_contains($combined, 'PPH 21') => [
+                'category' => 'NON PKP',
+                'npwp_type' => 'NON PKP',
+                'pph_type' => 'PRIBADI',
+                'pph_column' => 'pph21',
+                'has_dpp' => true,
+                'has_ppn' => false,
+            ],
+            str_contains($combined, 'PKP') || str_contains($combined, 'BADAN') || str_contains($combined, 'PPH 23') => [
+                'category' => 'PKP',
+                'npwp_type' => 'PKP',
+                'pph_type' => 'BADAN',
+                'pph_column' => 'pph23_2',
+                'has_dpp' => true,
+                'has_ppn' => true,
+            ],
+            default => null,
+        };
+    }
+
+    /**
+     * Split MSI financial/PPh values across PPH 23 2%, PPH 23 15%, and PPH 21 2,5% columns based on Remark II / tax status.
+     *
+     * @return array{status: ?string, dpp: ?float, dpp_lain: ?float, ppn: ?float, pph23_2: ?float, pph23_15: ?float, pph21: ?float}
+     */
+    public function msiTaxBreakdown(): array
+    {
+        $remarkSpec = $this->resolveRemarkTaxOnly();
+        $spec = $remarkSpec ?? self::resolveMsiTaxSpec($this->wajib_pajak, $this->trf_pph);
+
+        $positiveOrNull = static fn (mixed $val): ?float => (float) $val > 0 ? (float) $val : null;
+
+        if (! $spec) {
+            return [
+                'status' => $this->wajib_pajak ?: null,
+                'dpp' => $positiveOrNull($this->dpp),
+                'dpp_lain' => $positiveOrNull($this->dpp_lain),
+                'ppn' => $positiveOrNull($this->ppn),
+                'pph23_2' => null,
+                'pph23_15' => null,
+                'pph21' => null,
+            ];
+        }
+
+        $pph = $positiveOrNull($this->nilai_pph);
+
+        return [
+            'status' => $spec['category'],
+            'dpp' => $spec['has_dpp'] ? $positiveOrNull($this->dpp) : null,
+            'dpp_lain' => $spec['has_ppn'] ? $positiveOrNull($this->dpp_lain) : null,
+            'ppn' => $spec['has_ppn'] ? $positiveOrNull($this->ppn) : null,
+            'pph23_2' => $spec['pph_column'] === 'pph23_2' ? $pph : null,
+            'pph23_15' => $spec['pph_column'] === 'pph23_15' ? $pph : null,
+            'pph21' => $spec['pph_column'] === 'pph21' ? $pph : null,
+        ];
+    }
+
+    /**
+     * Match Remark II only when it explicitly names one of the 6 tax categories (ignoring program titles stored there).
+     *
+     * @return array{category: string, npwp_type: string, pph_type: string, pph_column: ?string, has_dpp: bool, has_ppn: bool}|null
+     */
+    private function resolveRemarkTaxOnly(): ?array
+    {
+        $remark = strtoupper(trim((string) $this->msi_remark_ii));
+        if (! in_array($remark, ['PKP', 'NON PKP', 'NON-PKP', 'PKP PRIBADI', 'PRIBADI PKP', 'NON PKP BADAN', 'NON-PKP BADAN', 'BADAN NON PKP', 'BONUS', 'REFUND'], true)) {
+            return null;
+        }
+
+        return self::resolveMsiTaxSpec($remark);
+    }
 }
