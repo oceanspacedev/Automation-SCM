@@ -219,14 +219,25 @@
 
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 <div>
-                  <label class="block font-medium text-gray-700 mb-1">Wajib Pajak</label>
+                  <label class="block font-medium text-gray-700 mb-1">{{ isMsi ? 'Remark II / Status Pajak' : 'Wajib Pajak' }}</label>
                   <select
                     v-model="form.wajib_pajak"
+                    @change="isMsi && onMsiTaxCategoryChange()"
                     class="w-full h-8.5 px-2.5 rounded-lg border border-gray-300 text-xs text-gray-900 bg-white focus:outline-none focus:ring-1 focus:ring-gray-900 focus:border-gray-900 transition cursor-pointer"
                   >
                     <option value="">- Pilih Wajib Pajak -</option>
+                    <template v-if="isMsi">
+                      <option value="PKP">PKP (PPh 23 2%)</option>
+                      <option value="NON PKP">NON PKP (PPh 21 2,5%)</option>
+                      <option value="PKP PRIBADI">PKP PRIBADI (PPh 21 2,5%)</option>
+                      <option value="NON PKP BADAN">NON PKP BADAN (PPh 23 2%)</option>
+                      <option value="BONUS">BONUS (PPh 23 15%)</option>
+                      <option value="REFUND">REFUND (Tanpa Pajak)</option>
+                    </template>
                     <option value="BADAN">BADAN</option>
                     <option value="OP">OP</option>
+                    <option value="PRIBADI">PRIBADI</option>
+                    <option value="BADAN NON">BADAN NON</option>
                   </select>
                 </div>
 
@@ -237,7 +248,11 @@
                     class="w-full h-8.5 px-2.5 rounded-lg border border-gray-300 text-xs text-gray-900 bg-white focus:outline-none focus:ring-1 focus:ring-gray-900 focus:border-gray-900 transition cursor-pointer"
                   >
                     <option value="">- Pilih TRF PPh -</option>
-                    <option value="BADAN">BADAN</option>
+                    <option value="BADAN">BADAN (PPh 23 2%)</option>
+                    <option value="BADAN NON">BADAN NON (PPh 23 2%)</option>
+                    <option value="PRIBADI">PRIBADI (PPh 21 2,5%)</option>
+                    <option value="BONUS">BONUS (PPh 23 15%)</option>
+                    <option value="REFUND">REFUND (0%)</option>
                     <option value="OP">OP</option>
                   </select>
                 </div>
@@ -751,6 +766,7 @@
 import { ref, reactive, watch } from 'vue';
 import axios from 'axios';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug } from '@/composables/useCompany';
 import {
   X as XIcon,
   RefreshCw as RefreshCwIcon,
@@ -771,6 +787,7 @@ const emit = defineEmits(['close', 'saved']);
 
 // Selain Admin & SCM, modal ini hanya untuk melihat: isian dikunci, tanpa tombol simpan
 const { canEdit } = useAuth();
+const isMsi = companySlug === 'msi';
 
 const activeTab = ref('dealer');
 const isSubmitting = ref(false);
@@ -930,6 +947,10 @@ watch(
 
 // Hitung otomatis Net Pay
 const autoCalculateFinancials = () => {
+  if (isMsi && form.wajib_pajak) {
+    recalculateMsiFromRebate();
+    return;
+  }
   const dpp = Number(form.dpp) || 0;
   const ppn = Number(form.ppn) || 0;
   const pph = Number(form.nilai_pph) || 0;
@@ -938,6 +959,60 @@ const autoCalculateFinancials = () => {
   } else {
     form.net_pay = Math.round((dpp - pph) * 100) / 100;
   }
+};
+
+const onMsiTaxCategoryChange = () => {
+  const wp = String(form.wajib_pajak || '').toUpperCase().trim();
+  const trfMap = {
+    PKP: 'BADAN',
+    'NON PKP': 'PRIBADI',
+    'PKP PRIBADI': 'PRIBADI',
+    'NON PKP BADAN': 'BADAN NON',
+    BONUS: 'BONUS',
+    REFUND: 'REFUND',
+  };
+  if (trfMap[wp]) {
+    form.trf_pph = trfMap[wp];
+    recalculateMsiFromRebate();
+  }
+};
+
+const recalculateMsiFromRebate = () => {
+  const rebate = Number(form.incentive) || 0;
+  const wp = String(form.wajib_pajak || '').toUpperCase().trim();
+  const trf = String(form.trf_pph || '').toUpperCase().trim();
+
+  if (wp === 'REFUND' || trf === 'REFUND') {
+    form.dpp = 0;
+    form.dpp_lain = 0;
+    form.ppn = 0;
+    form.nilai_pph = 0;
+    form.net_pay = Math.round(rebate);
+    return;
+  }
+
+  if (wp === 'BONUS' || trf === 'BONUS') {
+    const pph = Math.round(rebate * 0.15);
+    form.dpp = 0;
+    form.dpp_lain = 0;
+    form.ppn = 0;
+    form.nilai_pph = pph;
+    form.net_pay = Math.round(rebate - pph);
+    return;
+  }
+
+  const dpp = Math.round(rebate / 1.11);
+  const hasPpn = wp === 'PKP' || wp === 'PKP PRIBADI' || wp === 'BADAN';
+  const dppLain = hasPpn ? Math.round((dpp * 11) / 12) : 0;
+  const ppn = hasPpn ? Math.round(dppLain * 0.12) : 0;
+  const isPph23 = wp === 'PKP' || wp === 'NON PKP BADAN' || trf === 'BADAN' || trf === 'BADAN NON';
+  const pph = Math.round(dpp * (isPph23 ? 0.02 : 0.025));
+
+  form.dpp = dpp;
+  form.dpp_lain = dppLain;
+  form.ppn = ppn;
+  form.nilai_pph = pph;
+  form.net_pay = Math.round(dpp + ppn - pph);
 };
 
 // Tanggal "2026-10-15" atau "15/10/2026" (hari dulu, seperti di spreadsheet); null bila bukan tanggal

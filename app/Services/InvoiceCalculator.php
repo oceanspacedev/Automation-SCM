@@ -15,7 +15,22 @@ class InvoiceCalculator
 
         // DPP Calculation
         $normalizedPphType = strtoupper(trim((string) $pphType));
-        if ($normalizedPphType === 'BONUS') {
+        $normalizedNpwpType = strtoupper(trim((string) $npwpType));
+
+        if ($normalizedPphType === 'REFUND' || $normalizedNpwpType === 'REFUND') {
+            return [
+                'support_amount' => (float) round($supportAmount, 2),
+                'pph_rate' => 0.0,
+                'dpp' => 0.0,
+                'dpp_lain' => 0.0,
+                'ppn' => 0.0,
+                'pph' => 0.0,
+                'netpay' => (float) round($supportAmount, 0),
+            ];
+        }
+
+        if ($normalizedPphType === 'BONUS' || $normalizedNpwpType === 'BONUS') {
+            $pphRate = 0.15;
             $dpp = $supportAmount;
         } else {
             $dpp = (float) round($supportAmount / 1.11, 0);
@@ -90,9 +105,10 @@ class InvoiceCalculator
         }
 
         return match ($type) {
-            'BADAN', 'BADAN NON', '2%', '2', '0.02', '0,02' => 0.02,
-            'BONUS', '15%', '15', '0.15', '0,15' => 0.15,
-            'PRIBADI', '2.5%', '2,5%', '0.025', '0,025' => 0.025,
+            'REFUND', '0%', '0' => 0.0,
+            'BADAN', 'BADAN NON', 'NON PKP BADAN', 'BADAN NON PKP', 'PPH 23 2%', '2%', '2', '0.02', '0,02' => 0.02,
+            'BONUS', 'PPH 23 15%', '15%', '15', '0.15', '0,15' => 0.15,
+            'PRIBADI', 'PKP PRIBADI', 'PRIBADI PKP', 'NON PKP', 'PPH 21 2,5%', 'PPH 21 2.5%', '2.5%', '2,5%', '0.025', '0,025' => 0.025,
             default => 0.025,
         };
     }
@@ -105,10 +121,18 @@ class InvoiceCalculator
         $npwp = strtoupper(trim((string) $npwpType));
         $pph = strtoupper(trim((string) $pphType));
 
+        if (in_array($npwp, ['BONUS', 'REFUND'], true) || in_array($pph, ['BONUS', 'REFUND'], true)) {
+            return false;
+        }
+
         $isNonPkp = str_contains($npwp, 'NON PKP') || str_contains($npwp, 'NON-PKP') || str_contains($npwp, 'NON NPWP');
+        if ($isNonPkp) {
+            return false;
+        }
+
         $isPphNonPkp = str_contains($pph, 'NON PKP') || str_contains($pph, 'NON-PKP') || str_contains($pph, 'NON NPWP');
 
-        if (! $isNonPkp && (str_contains($npwp, 'BADAN') || str_contains($npwp, 'PKP'))) {
+        if (str_contains($npwp, 'BADAN') || str_contains($npwp, 'PKP')) {
             return true;
         }
 

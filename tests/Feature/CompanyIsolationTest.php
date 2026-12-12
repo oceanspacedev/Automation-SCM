@@ -301,18 +301,20 @@ class CompanyIsolationTest extends TestCase
         $this->assertSame('CODE SHOP', $rows[0][0]);
         $this->assertSame('DEALER', $rows[0][1]);
         $this->assertSame('ASM', $rows[0][3]);
-        $this->assertSame('PPH 23', $rows[0][10]);
-        $this->assertSame('PPH 21', $rows[0][11]);
+        $this->assertSame('PPH 23 2%', $rows[0][10]);
+        $this->assertSame('PPH 23 15%', $rows[0][11]);
+        $this->assertSame('PPH 21 2,5%', $rows[0][12]);
         $this->assertSame('028.061', $rows[1][0]);
         $this->assertSame('RULLY CELL', $rows[1][1]);
         $this->assertSame('A DESWAN FIRNANDO', $rows[1][3]);
         $this->assertNull($rows[1][10]);
-        $this->assertEquals(2702.70, $rows[1][11]);
-        $this->assertSame('MARKETING SERVICE FEE TECNO RULLY CELL', $rows[1][13]);
-        $this->assertSame('9/12/2026', $rows[1][14]);
-        $this->assertSame('NON PKP', $rows[1][16]);
-        $this->assertSame('2612000101', $rows[1][20]);
-        $this->assertSame('APPROVED', $rows[1][22]);
+        $this->assertNull($rows[1][11]);
+        $this->assertEquals(2702.70, $rows[1][12]);
+        $this->assertSame('MARKETING SERVICE FEE TECNO RULLY CELL', $rows[1][14]);
+        $this->assertSame('9/12/2026', $rows[1][15]);
+        $this->assertSame('NON PKP', $rows[1][17]);
+        $this->assertSame('2612000101', $rows[1][21]);
+        $this->assertSame('APPROVED', $rows[1][23]);
 
         $msiCsv = $this->get('/api/data-program/export?company=msi&area=jabar&brand=tecno&format=csv')->assertOk()->streamedContent();
         $this->assertStringContainsString('CODE SHOP', $msiCsv);
@@ -427,5 +429,45 @@ class CompanyIsolationTest extends TestCase
             'recipient_phone' => '6285117763913',
             'status' => 'sent',
         ]);
+    }
+
+    public function test_msi_data_program_splits_pph_columns_and_recalculates_six_remark_ii_tax_categories(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'admin', 'company_slugs' => ['top', 'msi']]));
+
+        $row = $this->msi(fn (): DataProgram => DataProgram::create([
+            'row_hash' => 'msi-tax-1',
+            'brand' => 'tecno',
+            'area' => 'jabar',
+            'kode_bt' => '028.061',
+            'dealer_name' => 'RULLY CELL',
+            'incentive' => 100000,
+        ]));
+
+        $expectedCases = [
+            'PKP' => ['dpp' => 90090.0, 'dpp_lain' => 82583.0, 'ppn' => 9910.0, 'pph23_2' => 1802.0, 'pph23_15' => null, 'pph21' => null, 'net_pay' => 98198.0],
+            'NON PKP' => ['dpp' => 90090.0, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => null, 'pph23_15' => null, 'pph21' => 2252.0, 'net_pay' => 87838.0],
+            'PKP PRIBADI' => ['dpp' => 90090.0, 'dpp_lain' => 82583.0, 'ppn' => 9910.0, 'pph23_2' => null, 'pph23_15' => null, 'pph21' => 2252.0, 'net_pay' => 97748.0],
+            'NON PKP BADAN' => ['dpp' => 90090.0, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => 1802.0, 'pph23_15' => null, 'pph21' => null, 'net_pay' => 88288.0],
+            'BONUS' => ['dpp' => null, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => null, 'pph23_15' => 15000.0, 'pph21' => null, 'net_pay' => 85000.0],
+            'REFUND' => ['dpp' => null, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => null, 'pph23_15' => null, 'pph21' => null, 'net_pay' => 100000.0],
+        ];
+
+        foreach ($expectedCases as $remark => $expected) {
+            $res = $this->putJson('/api/data-program/bulk', [
+                'field' => 'msi_remark_ii',
+                'rows' => [['id' => $row->id, 'value' => $remark]],
+            ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])->assertOk();
+
+            $item = $res->json('data.0');
+            $this->assertSame($remark, $item['msi_tax_status']);
+            $this->assertEquals($expected['dpp'], $item['msi_dpp_display']);
+            $this->assertEquals($expected['dpp_lain'], $item['msi_dpp_lain_display']);
+            $this->assertEquals($expected['ppn'], $item['msi_ppn_display']);
+            $this->assertEquals($expected['pph23_2'], $item['msi_pph23_2']);
+            $this->assertEquals($expected['pph23_15'], $item['msi_pph23_15']);
+            $this->assertEquals($expected['pph21'], $item['msi_pph21']);
+            $this->assertEquals($expected['net_pay'], $item['net_pay']);
+        }
     }
 }
