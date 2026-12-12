@@ -49,6 +49,16 @@
           <span>{{ draft.status }}</span>
         </span>
         <button
+          v-if="canEdit && isMsi && draft.id"
+          type="button"
+          @click="showEditModal = true"
+          class="h-8 px-2 sm:px-3 flex-1 sm:flex-initial border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 text-xs font-medium rounded-lg transition inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
+        >
+          <PencilIcon class="w-3.5 h-3.5" />
+          <span>Edit</span>
+        </button>
+
+        <button
           v-if="canEdit && draft.status !== 'invoiced'"
           @click="validateDraft"
           :disabled="validating"
@@ -320,6 +330,14 @@
       :loading="generating"
       @confirm="handleGenerateConfirm"
     />
+
+    <!-- Edit Draft Modal -->
+    <EditInvoiceModal
+      v-model="showEditModal"
+      :invoice="draft"
+      resource-type="draft"
+      @updated="onDraftUpdated"
+    />
   </div>
 </template>
 
@@ -327,10 +345,12 @@
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import axios from 'axios';
-import { CheckCircle as CheckCircleIcon, AlertCircle as AlertCircleIcon } from '@lucide/vue';
+import { CheckCircle as CheckCircleIcon, AlertCircle as AlertCircleIcon, Pencil as PencilIcon } from '@lucide/vue';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug } from '@/composables/useCompany';
 import GenerateInvoiceModal from '@/components/GenerateInvoiceModal.vue';
+import EditInvoiceModal from '@/components/EditInvoiceModal.vue';
 import {
   Table,
   TableHeader,
@@ -347,12 +367,14 @@ const props = defineProps({
 const router = useRouter();
 // AR & Telemarketing hanya melihat: tombol validasi & generate disembunyikan
 const { canEdit } = useAuth();
+const isMsi = companySlug === 'msi';
 const draft = ref({});
 const comparison = ref(null);
 const loading = ref(true);
 const validating = ref(false);
 const generating = ref(false);
 const showGenerateModal = ref(false);
+const showEditModal = ref(false);
 const alertMessage = ref(null);
 const alertSuccess = ref(true);
 
@@ -390,6 +412,14 @@ const validateDraft = async () => {
   } finally {
     validating.value = false;
   }
+};
+
+const onDraftUpdated = async (updated) => {
+  await fetchDetail();
+  alertMessage.value = updated?.invoice
+    ? 'Draft & Invoice terkait berhasil diperbarui.'
+    : 'Draft invoice berhasil diperbarui.';
+  alertSuccess.value = true;
 };
 
 const handleGenerateConfirm = async (billTo) => {

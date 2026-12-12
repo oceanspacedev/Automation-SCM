@@ -77,6 +77,7 @@ class ProgramClaimConfirmationController extends Controller
             $action = $request->input('action') ?? $request->query('action', 'setuju');
             $arNotification = null;
             $scmCutNotification = null;
+            $scmManagerCutNotification = null;
             $telemarketingCutNotification = null;
             $taxNotification = null;
 
@@ -196,6 +197,7 @@ class ProgramClaimConfirmationController extends Controller
             $action = $request->input('action') ?? $request->query('action', 'setuju');
             $arNotification = null;
             $scmCutNotification = null;
+            $scmManagerCutNotification = null;
             $telemarketingCutNotification = null;
             $taxNotification = null;
             $apNotification = null;
@@ -281,9 +283,10 @@ class ProgramClaimConfirmationController extends Controller
 
                 $this->pushDpToSpreadsheet($dp);
 
-                // Estafet ke Tim Pajak (jika belum dicek) atau langsung info hasil akhir ke Tim AP (bila MSI sudah cek pajak duluan)
+                // Estafet ke Tim Pajak (jika belum dicek) atau langsung info hasil akhir ke Tim AP + Telemarketing (bila MSI sudah cek pajak duluan)
                 if ((int) $dp->company_id !== 1 && $dp->tax_checked_at !== null) {
                     $apNotification = $this->notifyApTeam($dp);
+                    $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
                 } else {
                     $taxNotification = $this->notifyTaxTeam($dp);
                 }
@@ -354,14 +357,17 @@ class ProgramClaimConfirmationController extends Controller
                 $this->pushDpToSpreadsheet($dp);
 
                 // Estafet otomatis setelah AR memotong:
-                // 1) Info sudah potong ke Tim SCM
+                // 1) Info sudah potong ke Tim SCM (untuk CV TOP / MSI yang belum cek pajak di awal; di MSI alur baru sudah diinfokan setelah cek pajak)
                 // 2) Khusus MSI: info sudah potong ke Telemarketing, lalu hasil akhir ke Tim AP (jika sudah dicek pajak)
                 // 3) Permintaan cek PPh ke Tim Pajak (CV TOP / bila belum dicek pajak)
-                $scmCutNotification = $this->notifyScmCut($dp);
-                if ((int) $dp->company_id !== 1) {
+                if (! $isMsi || $dp->tax_checked_at === null) {
+                    $scmCutNotification = $this->notifyScmCut($dp);
+                }
+                if ($isMsi) {
+                    $scmManagerCutNotification = $this->notifyManagerScmCut($dp);
                     $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
                 }
-                if ((int) $dp->company_id !== 1 && $dp->tax_checked_at !== null) {
+                if ($isMsi && $dp->tax_checked_at !== null) {
                     $apNotification = $this->notifyApTeam($dp);
                 } else {
                     $taxNotification = $this->notifyTaxTeam($dp);
@@ -425,14 +431,19 @@ class ProgramClaimConfirmationController extends Controller
                             'tf_status' => 'POTONG',
                         ]);
                         $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
+                        // Di MSI alur baru: setelah Tim Pajak cek PPN & PPh, infokan ke Tim SCM lalu teruskan ke Tim AR
+                        $scmNotification = $this->notifyScm($dp);
                         $arNotification = $this->notifyArTeam($dp);
                     }
                 } else {
                     // Kirim Cek Pajak, Selisih & Note PPh ke Google Spreadsheet
                     $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
 
-                    // Estafet Otomatis: hasil cek pajak dikirim ke WA Tim AP
+                    // Estafet Otomatis: hasil cek pajak dikirim ke WA Tim AP (+ info ke Telemarketing bila transfer MSI baru)
                     $apNotification = $this->notifyApTeam($dp);
+                    if ((int) $dp->company_id !== 1 && $dp->isTransfer() && ! $dp->approvalLogs()->where('event', ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED)->where('success', true)->exists()) {
+                        $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
+                    }
                 }
             } elseif ($action === 'kembalikan_ke_ar') {
                 $validated = $request->validate([
@@ -474,6 +485,7 @@ class ProgramClaimConfirmationController extends Controller
                 'alasan' => $alasan ?? null,
                 'arNotification' => $arNotification,
                 'scmCutNotification' => $scmCutNotification,
+                'scmManagerCutNotification' => $scmManagerCutNotification,
                 'telemarketingCutNotification' => $telemarketingCutNotification,
                 'taxNotification' => $taxNotification,
                 'apNotification' => $apNotification,
@@ -621,6 +633,30 @@ class ProgramClaimConfirmationController extends Controller
 
         ProgramApprovalLog::record($dp, ProgramApprovalLog::SCM_CUT_NOTIFIED, $result['success'],
             actor: ProgramApprovalLog::AUTOMATIC, recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::SCM), note: $result['message']);
+
+        return $result;
+    }
+
+    /**
+     * After AR cuts an MSI claim, inform the SCM Manager that the claim has been cut; a failed WhatsApp is recorded and
+     * can be sent again from Riwayat Approval.
+     *
+     * @return array{success: bool, message: string}
+     */
+    protected function notifyManagerScmCut(DataProgram $dp): array
+    {
+        try {
+            $result = $this->waService->sendDataProgramCutInfoToManagerScm($dp);
+        } catch (\Throwable $e) {
+            $result = ['success' => false, 'message' => $e->getMessage()];
+        }
+
+        if (! $result['success']) {
+            Log::warning("Gagal kirim WA info potong ke Manager SCM untuk DataProgram ID {$dp->id}: {$result['message']}");
+        }
+
+        ProgramApprovalLog::record($dp, ProgramApprovalLog::SCM_MANAGER_CUT_NOTIFIED, $result['success'],
+            actor: ProgramApprovalLog::AUTOMATIC, recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::SCM_MANAGER), note: $result['message']);
 
         return $result;
     }

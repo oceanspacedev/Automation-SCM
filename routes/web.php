@@ -200,6 +200,7 @@ Route::prefix('api')->middleware([SetCompanyContext::class, SetAreaContext::clas
         Route::post('/drafts', [DraftController::class, 'store']);
         Route::post('/drafts/push-batch-to-data-program', [DraftController::class, 'pushBatchToDataProgram']);
         Route::get('/drafts/{id}', [DraftController::class, 'show']);
+        Route::put('/drafts/{id}', [DraftController::class, 'update']);
         Route::delete('/drafts/{id}', [DraftController::class, 'destroy']);
         Route::post('/drafts/{id}/validate', [DraftController::class, 'validateDraft']);
         Route::post('/drafts/{id}/push-to-data-program', [DraftController::class, 'pushToDataProgram']);
@@ -260,6 +261,7 @@ Route::prefix('api')->middleware([SetCompanyContext::class, SetAreaContext::clas
         Route::post('/data-program/{id}/send-wa-ar', [DataProgramController::class, 'sendWaToAr']);
         Route::post('/data-program/{id}/send-wa-tax', [DataProgramController::class, 'sendWaToTax']);
         Route::post('/data-program/{id}/send-wa-scm', [DataProgramController::class, 'sendWaToScm']);
+        Route::post('/data-program/{id}/send-wa-scm-manager', [DataProgramController::class, 'sendWaToManagerScm']);
         Route::post('/data-program/{id}/send-wa-telemarketing-cut', [DataProgramController::class, 'sendWaToTelemarketingCut']);
         Route::post('/data-program/{id}/send-wa-ap', [DataProgramController::class, 'sendWaToAp']);
         Route::post('/data-program/{id}/send-wa-scm-transfer', [DataProgramController::class, 'sendWaToScmTransfer']);

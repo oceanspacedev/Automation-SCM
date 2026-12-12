@@ -34,6 +34,7 @@ class ProgramApprovalController extends Controller
         ProgramApprovalLog::AR_NOTIFIED => 'Notifikasi WhatsApp ke AR',
         ProgramApprovalLog::CUT => 'Dipotong oleh AR',
         ProgramApprovalLog::SCM_CUT_NOTIFIED => 'Info sudah potong ke Tim SCM',
+        ProgramApprovalLog::SCM_MANAGER_CUT_NOTIFIED => 'Info sudah potong ke Manager SCM',
         ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED => 'Info sudah potong ke Telemarketing',
         ProgramApprovalLog::SCM_TRANSFER_NOTIFIED => 'Notifikasi WhatsApp ke Tim SCM (transfer)',
         ProgramApprovalLog::TRANSFERRED => 'Ditransfer oleh Tim SCM',
@@ -158,13 +159,14 @@ class ProgramApprovalController extends Controller
             return $names ??= [
                 'tax' => TeamContact::namesOf(TeamContact::TAX),
                 'scm' => TeamContact::namesOf(TeamContact::SCM),
+                'manager_scm' => TeamContact::namesOf(TeamContact::SCM_MANAGER),
                 'ap' => TeamContact::namesOf(TeamContact::AP),
             ];
         };
     }
 
     /**
-     * @param  array{tax: ?string, scm: ?string, ap: ?string}  $teamNames
+     * @param  array{tax: ?string, scm: ?string, manager_scm?: ?string, ap: ?string}  $teamNames
      * @return array<string, mixed>
      */
     private function present(DataProgram $row, ?string $arName, array $teamNames): array
@@ -188,7 +190,7 @@ class ProgramApprovalController extends Controller
             'stage_label' => $this->flow->stagesForCurrentCompany()[$stage] ?? ProgramApprovalFlow::STAGES[$stage] ?? 'Menunggu Tim Pajak',
             // Cara klaim diselesaikan: dipotong di order (AR) atau ditransfer (Tim SCM)
             'settlement' => in_array($stage, ['cut', 'tax_checked'], true) ? ($row->isTransfer() ? 'Done transfer' : 'Sudah potong') : null,
-            'steps' => $this->flow->steps($row, $row->approvalLogs, $arName, $teamNames['tax'], $teamNames['scm'], $teamNames['ap']),
+            'steps' => $this->flow->steps($row, $row->approvalLogs, $arName, $teamNames['tax'], $teamNames['scm'], $teamNames['ap'], $teamNames['manager_scm'] ?? null),
         ];
     }
 

@@ -177,13 +177,13 @@ class ProgramApprovalFlow
      * @param  string|null  $taxName  the tax team in Master Tim Pajak, SCM & AP (null: not named yet)
      * @param  string|null  $scmName  the SCM team in Master Tim Pajak, SCM & AP (null: not named yet)
      * @param  string|null  $apName  the AP team in Master Tim Pajak, SCM & AP (null: not named yet)
+     * @param  string|null  $scmManagerName  the SCM Manager in Master Tim Pajak, SCM & AP (null: not named yet)
      * @return list<array{key: string, label: string, state: string, at: ?string, date: ?string, person: ?string, role: ?string, actor: ?string, recipient: ?string, note: ?string}>
      */
-    public function steps(DataProgram $row, Collection $logs, ?string $arName = null, ?string $taxName = null, ?string $scmName = null, ?string $apName = null): array
+    public function steps(DataProgram $row, Collection $logs, ?string $arName = null, ?string $taxName = null, ?string $scmName = null, ?string $apName = null, ?string $scmManagerName = null): array
     {
         $stage = $this->stage($row);
         $isCut = in_array($stage, ['cut', 'tax_checked'], true);
-        $taxChecked = $stage === 'tax_checked';
         $answered = $isCut || in_array($stage, ['approved', 'awaiting_transfer', 'postponed'], true);
         $latest = fn (string $event, ?bool $success = null) => $logs
             ->filter(fn (ProgramApprovalLog $log) => $log->event === $event && ($success === null || $log->success === $success))
@@ -193,8 +193,12 @@ class ProgramApprovalFlow
         $telemarketing = $latest(ProgramApprovalLog::TELEMARKETING_NOTIFIED, true);
         $telemarketingFailed = $latest(ProgramApprovalLog::TELEMARKETING_NOTIFIED);
         $answer = $logs->filter(fn (ProgramApprovalLog $log) => in_array($log->event, [ProgramApprovalLog::APPROVED, ProgramApprovalLog::TRANSFER_APPROVED, ProgramApprovalLog::POSTPONED], true))->sortByDesc('id')->first();
+        $scmAfterTax = $latest(ProgramApprovalLog::SCM_NOTIFIED, true);
+        $scmAfterTaxAttempt = $latest(ProgramApprovalLog::SCM_NOTIFIED);
         $scmCut = $latest(ProgramApprovalLog::SCM_CUT_NOTIFIED, true);
         $scmCutAttempt = $latest(ProgramApprovalLog::SCM_CUT_NOTIFIED);
+        $scmManagerCut = $latest(ProgramApprovalLog::SCM_MANAGER_CUT_NOTIFIED, true);
+        $scmManagerCutAttempt = $latest(ProgramApprovalLog::SCM_MANAGER_CUT_NOTIFIED);
         $telemarketingCut = $latest(ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED, true);
         $telemarketingCutAttempt = $latest(ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED);
         $tax = $latest(ProgramApprovalLog::TAX_NOTIFIED, true);
@@ -203,19 +207,21 @@ class ProgramApprovalFlow
         $ap = $latest(ProgramApprovalLog::AP_NOTIFIED, true);
         $apAttempt = $latest(ProgramApprovalLog::AP_NOTIFIED);
         $legacyScm = $latest(ProgramApprovalLog::SCM_NOTIFIED, true);
-        // Dicek lewat link Tim Pajak (bukan Cek Pajak yang sudah terisi di spreadsheet): hasilnya dikirim ke Tim AP
-        $checkedThroughLink = $taxChecked && $row->tax_checked_at !== null;
 
         $telemarketingName = trim((string) $row->telemarketing) ?: null;
         $arName = trim((string) $arName) ?: 'Nomor AR default';
         $taxName = trim((string) $taxName) ?: 'Tim Pajak';
         $scmName = trim((string) $scmName) ?: 'Tim SCM';
+        $scmManagerName = trim((string) $scmManagerName) ?: 'Manager SCM';
         $apName = trim((string) $apName) ?: 'Tim AP';
 
         $isTransfer = $row->isTransfer();
         $directFromForm = $telemarketing === null && $row->telemarketing_notified_at === null && $answer?->actor === 'Form Program';
         $isMsiTaxFirst = (int) $row->company_id !== 1 && ($directFromForm || $row->tax_notified_at !== null || $stage === 'waiting_tax' || in_array(strtoupper(trim((string) $row->tf_status)), ['POTONG', 'TF'], true));
-        if ($telemarketingName === null && $isMsiTaxFirst && ! $isTransfer) {
+        $taxChecked = $isMsiTaxFirst ? $this->taxChecked($row) : ($stage === 'tax_checked');
+        // Dicek lewat link Tim Pajak (bukan Cek Pajak yang sudah terisi di spreadsheet): hasilnya dikirim ke Tim AP
+        $checkedThroughLink = $taxChecked && $row->tax_checked_at !== null;
+        if ($telemarketingName === null && $isMsiTaxFirst) {
             $telemarketingName = $row->resolvedTelemarketingContact()['name'];
         }
         $taxCheckNote = $taxChecked
@@ -228,6 +234,9 @@ class ProgramApprovalFlow
             : null;
 
         if ($isMsiTaxFirst) {
+            $scmInfoLog = $scmAfterTax ?? $scmCut;
+            $scmInfoAttempt = $scmAfterTaxAttempt ?? $scmCutAttempt;
+
             $steps = [
                 $this->step('ready', 'Klaim bisa dipotong', true, note: $row->cek_dokumen ? "Cek dokumen: {$row->cek_dokumen}" : null,
                     person: $row->cek_dokumen ? 'Dokumen '.strtolower(trim($row->cek_dokumen)) : null),
@@ -243,14 +252,21 @@ class ProgramApprovalFlow
                     note: $taxCheckNote,
                     at: $taxCheck?->created_at?->toIso8601String() ?? $row->tax_checked_at?->toIso8601String(),
                     person: $taxName, role: 'Pajak'),
+                // Info ke Tim SCM langsung setelah Tim Pajak selesai mengecek PPN & PPh (sebelum AR memotong)
+                ...(! $isTransfer ? [
+                    $this->step('scm_cut', 'Info hasil cek pajak ke Tim SCM', $taxChecked && ($scmInfoLog !== null || ($scmInfoAttempt === null && $isCut)),
+                        log: $taxChecked ? ($scmInfoLog ?? ($scmInfoAttempt?->success === false ? $scmInfoAttempt : null)) : null,
+                        failed: $taxChecked && $scmInfoLog === null && $scmInfoAttempt?->success === false,
+                        person: $scmName, role: 'SCM'),
+                ] : []),
                 ...($isTransfer
                     ? $this->transferSteps($row, $latest, $stage, $isCut, $scmName)
                     : $this->cutSteps($row, $latest, $stage, $isCut, $arName)),
                 ...(! $isTransfer ? [
-                    $this->step('scm_cut', 'Info sudah potong ke Tim SCM', $isCut && ($scmCut !== null || $scmCutAttempt === null),
-                        log: $isCut ? ($scmCut ?? ($scmCutAttempt?->success === false ? $scmCutAttempt : null)) : null,
-                        failed: $isCut && $scmCut === null && $scmCutAttempt?->success === false,
-                        person: $scmName, role: 'SCM'),
+                    $this->step('scm_manager_cut', 'Info sudah potong ke Manager SCM', $isCut && ($scmManagerCut !== null || $scmManagerCutAttempt === null),
+                        log: $isCut ? ($scmManagerCut ?? ($scmManagerCutAttempt?->success === false ? $scmManagerCutAttempt : null)) : null,
+                        failed: $isCut && $scmManagerCut === null && $scmManagerCutAttempt?->success === false,
+                        person: $scmManagerName, role: 'Manager SCM'),
                     $this->step('telemarketing_cut', 'Info sudah potong ke Telemarketing', $isCut && ($telemarketingCut !== null || $telemarketingCutAttempt === null),
                         log: $isCut ? ($telemarketingCut ?? ($telemarketingCutAttempt?->success === false ? $telemarketingCutAttempt : null)) : null,
                         failed: $isCut && $telemarketingCut === null && $telemarketingCutAttempt?->success === false,
@@ -260,6 +276,12 @@ class ProgramApprovalFlow
                     log: ($isCut && $taxChecked) ? ($ap ?? ($apAttempt?->success === false ? $apAttempt : $legacyScm)) : null,
                     failed: $ap === null && $legacyScm === null && $isCut && $checkedThroughLink && $apAttempt?->success === false,
                     person: $apName, role: 'AP'),
+                ...($isTransfer ? [
+                    $this->step('telemarketing_cut', 'Info sudah transfer ke Telemarketing', $isCut && ($telemarketingCut !== null || $telemarketingCutAttempt === null),
+                        log: $isCut ? ($telemarketingCut ?? ($telemarketingCutAttempt?->success === false ? $telemarketingCutAttempt : null)) : null,
+                        failed: $isCut && $telemarketingCut === null && $telemarketingCutAttempt?->success === false,
+                        person: $telemarketingName, role: 'Telemarketing'),
+                ] : []),
             ];
         } else {
             $steps = [
@@ -317,7 +339,7 @@ class ProgramApprovalFlow
                 continue;
             }
 
-            if (in_array($step['key'], ['scm_cut', 'telemarketing_cut'], true)) {
+            if (in_array($step['key'], ['scm_cut', 'scm_manager_cut'], true) || ($step['key'] === 'telemarketing_cut' && ! $isTransfer)) {
                 continue;
             }
 

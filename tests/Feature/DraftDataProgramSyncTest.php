@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\CompanyContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class DraftDataProgramSyncTest extends TestCase
@@ -499,5 +500,138 @@ class DraftDataProgramSyncTest extends TestCase
         $this->getJson('/api/data-program')
             ->assertOk()
             ->assertJsonPath('items.0.keterangan', 'KURANG DARI 30 HARI');
+    }
+
+    public function test_msi_draft_can_be_edited_from_pkp_to_bonus_and_syncs_invoiced_records(): void
+    {
+        Http::fake();
+        Storage::fake('public');
+
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        $draft = app(CompanyContext::class)->run($msi->id, function (): Draft {
+            Customer::create([
+                'code' => 'PT MSI',
+                'name' => 'PT MEDIA SELULAR INDONESIA',
+                'address' => 'Jalan Tuparev Cirebon',
+                'npwp' => '0317377463426600',
+                'is_active' => true,
+            ]);
+
+            return Draft::create([
+                'cn_number' => '2611000888',
+                'kode_bt' => '004.888',
+                'dealer_code' => 'ID409888',
+                'dealer_name' => 'TOKO DRAFT PKP',
+                'program_name' => 'PROGRAM OKTOBER',
+                'support_amount' => 1110000,
+                'npwp_type' => 'PKP',
+                'pph_type' => 'BADAN',
+                'dpp' => 1000000,
+                'dpp_lain' => 916667,
+                'ppn' => 110000,
+                'pph' => 20000,
+                'netpay' => 1090000,
+                'invoice_type' => 'REGULAR',
+                'invoice_date' => '2026-10-08',
+                'status' => 'ready',
+            ]);
+        });
+
+        // 1. Ubah PKP -> BONUS langsung pada draft (sebelum generate invoice)
+        $this->putJson("/api/drafts/{$draft->id}", [
+            'npwp_type' => 'BONUS',
+            'support_amount' => 1000000,
+            'recalculate' => true,
+        ], ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('draft.npwp_type', 'BONUS')
+            ->assertJsonPath('draft.pph_type', 'BONUS')
+            ->assertJsonPath('comparison.is_matched', true);
+
+        $draft->refresh();
+        $this->assertSame('ready', $draft->status);
+        $this->assertEquals(1000000.0, (float) $draft->dpp);
+        $this->assertEquals(0.0, (float) $draft->dpp_lain);
+        $this->assertEquals(0.0, (float) $draft->ppn);
+        $this->assertEquals(150000.0, (float) $draft->pph);
+        $this->assertEquals(850000.0, (float) $draft->netpay);
+
+        // 2. Generate invoice dari draft tersebut, lalu edit lagi nominalnya via Edit Draft -> Invoice & Data Program ikut terbarui
+        $this->postJson("/api/invoices/generate/{$draft->id}", ['bill_to' => 'PT MSI'], ['X-Company' => 'msi'])
+            ->assertOk();
+
+        $this->putJson("/api/drafts/{$draft->id}", [
+            'npwp_type' => 'PKP',
+            'support_amount' => 1110000,
+            'recalculate' => true,
+        ], ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('draft.npwp_type', 'PKP')
+            ->assertJsonPath('draft.pph_type', 'BADAN');
+
+        $draft->refresh();
+        $invoice = $draft->invoice()->withoutGlobalScope('company')->firstOrFail();
+        $this->assertSame('PKP', $invoice->npwp_type);
+        $this->assertSame('BADAN', $invoice->pph_type);
+        $this->assertEquals(1000000.0, (float) $invoice->dpp);
+        $this->assertEquals(20000.0, (float) $invoice->pph);
+        Storage::disk('public')->assertExists($invoice->pdf_path);
+
+        $dp = DataProgram::withoutGlobalScopes(['area', 'brand', 'company'])->where('draft_id', $draft->id)->firstOrFail();
+        $this->assertSame('PKP', $dp->wajib_pajak);
+        $this->assertSame('BADAN', $dp->trf_pph);
+        $this->assertEquals(20000.0, (float) $dp->nilai_pph);
+    }
+
+    public function test_editing_draft_rejects_duplicate_cn_number_and_blocks_cv_top(): void
+    {
+        // CV TOP SELULAR dilarang menggunakan endpoint edit draft (khusus MSI)
+        $topDraft = Draft::create([
+            'cn_number' => 'CN-DRAFT-TOP-1',
+            'dealer_name' => 'DEALER TOP',
+            'support_amount' => 500000,
+            'program_name' => 'PROGRAM A',
+            'invoice_type' => 'DSA',
+            'status' => 'ready',
+        ]);
+        $this->putJson("/api/drafts/{$topDraft->id}", ['npwp_type' => 'BONUS'])
+            ->assertForbidden();
+
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        $secondId = app(CompanyContext::class)->run($msi->id, function (): int {
+            Draft::create([
+                'cn_number' => 'CN-DRAFT-1',
+                'dealer_name' => 'DEALER 1',
+                'support_amount' => 500000,
+                'program_name' => 'PROGRAM A',
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+            $second = Draft::create([
+                'cn_number' => 'CN-DRAFT-2',
+                'dealer_name' => 'DEALER 2',
+                'support_amount' => 500000,
+                'program_name' => 'PROGRAM A',
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+
+            return $second->id;
+        });
+
+        $this->putJson("/api/drafts/{$secondId}", [
+            'cn_number' => 'CN-DRAFT-1',
+        ], ['X-Company' => 'msi'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['cn_number']);
     }
 }

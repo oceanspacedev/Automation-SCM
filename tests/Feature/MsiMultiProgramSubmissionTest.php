@@ -9,6 +9,7 @@ use App\Models\Dealer;
 use App\Models\ProgramApprovalLog;
 use App\Models\ProgramSubmission;
 use App\Models\TeamContact;
+use App\Models\User;
 use App\Services\AutoMatchService;
 use App\Services\CompanyContext;
 use App\Services\ProgramApprovalFlow;
@@ -571,6 +572,12 @@ class MsiMultiProgramSubmissionTest extends TestCase
                 'whatsapp' => '081399990000',
                 'is_active' => true,
             ]);
+            TeamContact::create([
+                'team' => TeamContact::SCM_MANAGER,
+                'name' => 'MANAGER SCM MSI',
+                'whatsapp' => '081388887777',
+                'is_active' => true,
+            ]);
 
             Dealer::create([
                 'kode_bt' => '028.028',
@@ -674,13 +681,14 @@ class MsiMultiProgramSubmissionTest extends TestCase
             $this->assertSame('Metode dipilih di Form Program', $steps[1]['label']);
             $this->assertSame('tax', $steps[2]['key']);
             $this->assertSame('tax_check', $steps[3]['key']);
-            $this->assertSame('ar', $steps[4]['key']);
+            $this->assertSame('scm_cut', $steps[4]['key']);
+            $this->assertSame('ar', $steps[5]['key']);
             $this->assertSame('waiting_tax', app(ProgramApprovalFlow::class)->stage($dp));
 
             return $dp->id;
         });
 
-        // Tim Pajak checks PPN & PPh first -> automatically forwards to Tim AR
+        // Tim Pajak checks PPN & PPh first -> automatically informs Tim SCM and forwards to Tim AR
         $pajakUrl = URL::temporarySignedRoute('data-programs.confirm', now()->addDay(), [
             'id' => $dpId,
             'company' => 'msi',
@@ -693,8 +701,14 @@ class MsiMultiProgramSubmissionTest extends TestCase
             'cek_pajak_tarif' => '2%',
             'selisih' => '0',
             'note_pph' => 'PPh 23 OK',
-        ])->assertOk();
+        ])->assertOk()
+            ->assertSee('Info hasil cek pajak terkirim ke WhatsApp Tim SCM')
+            ->assertSee('WhatsApp diteruskan ke Tim AR');
 
+        Http::assertSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
+            && $req['recipient']['value'] === '6281355556666'
+            && str_contains((string) ($req['message']['text'] ?? ''), 'HASIL CEK PAJAK KLAIM')
+            && str_contains((string) ($req['message']['text'] ?? ''), 'diteruskan ke Tim AR'));
         Http::assertSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
             && $req['recipient']['value'] === '6281311112222');
 
@@ -705,9 +719,16 @@ class MsiMultiProgramSubmissionTest extends TestCase
             $this->assertSame('2%', $dp->cek_pajak_tarif);
             $this->assertSame('DEALER SETUJU (PROSES AR)', $dp->status_potong_ar);
             $this->assertSame('approved', app(ProgramApprovalFlow::class)->stage($dp));
+            $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::SCM_NOTIFIED)->where('success', true)->count());
+
+            $steps = app(ProgramApprovalFlow::class)->steps($dp, $dp->approvalLogs()->get(), 'AR MSI', taxName: 'TIM PAJAK MSI', scmName: 'TIM SCM MSI', apName: 'TIM AP MSI');
+            $this->assertSame('done', collect($steps)->firstWhere('key', 'tax_check')['state']);
+            $this->assertSame('done', collect($steps)->firstWhere('key', 'scm_cut')['state']);
+            $this->assertSame('done', collect($steps)->firstWhere('key', 'ar')['state']);
+            $this->assertSame('current', collect($steps)->firstWhere('key', 'cut')['state']);
         });
 
-        // Tim AR cuts after tax check -> saves msi_no_referensi_cn & tgl_potong_tf, informs Tim SCM + Telemarketing + Tim AP
+        // Tim AR cuts after tax check -> saves msi_no_referensi_cn & tgl_potong_tf, informs Manager SCM + Telemarketing + Tim AP
         $arUrl = URL::temporarySignedRoute('data-programs.confirm', now()->addDay(), [
             'id' => $dpId,
             'company' => 'msi',
@@ -722,14 +743,14 @@ class MsiMultiProgramSubmissionTest extends TestCase
             ->assertSee('No. Referensi CN')
             ->assertSee('20210910147')
             ->assertSee('12/12/2026')
+            ->assertSee('Info potong terkirim ke WhatsApp Manager SCM')
             ->assertSee('Info potong terkirim ke WhatsApp Telemarketing')
             ->assertSee('Hasil terkirim ke WhatsApp Tim AP');
 
         Http::assertSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
-            && $req['recipient']['value'] === '6281355556666'
+            && $req['recipient']['value'] === '6281388887777'
             && str_contains((string) ($req['message']['text'] ?? ''), 'SUDAH DIPOTONG AR')
-            && str_contains((string) ($req['message']['text'] ?? ''), '*Tgl Potong / No. Referensi CN:* 12/12/2026 / 20210910147')
-            && str_contains((string) ($req['message']['text'] ?? ''), '*PPH 21 2,5%:* Rp 11.171'));
+            && str_contains((string) ($req['message']['text'] ?? ''), '*Tgl Potong / No. Referensi CN:* 12/12/2026 / 20210910147'));
         Http::assertSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
             && $req['recipient']['value'] === '6285117763913'
             && str_contains((string) ($req['message']['text'] ?? ''), 'SUDAH DIPOTONG AR')
@@ -766,13 +787,22 @@ class MsiMultiProgramSubmissionTest extends TestCase
             $this->assertSame('12/12/2026', $dp->tgl_potong_tf);
             $this->assertSame('tax_checked', app(ProgramApprovalFlow::class)->stage($dp));
             $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::TAX_NOTIFIED)->count());
-            $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::SCM_CUT_NOTIFIED)->where('success', true)->count());
+            $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::SCM_NOTIFIED)->where('success', true)->count());
+            $this->assertSame(0, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::SCM_CUT_NOTIFIED)->count());
+            $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::SCM_MANAGER_CUT_NOTIFIED)->where('success', true)->count());
             $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED)->where('success', true)->count());
             $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::AP_NOTIFIED)->where('success', true)->count());
 
-            $steps = app(ProgramApprovalFlow::class)->steps($dp, $dp->approvalLogs()->get(), 'AR MSI', taxName: 'TIM PAJAK MSI', scmName: 'TIM SCM MSI', apName: 'TIM AP MSI');
+            $steps = app(ProgramApprovalFlow::class)->steps($dp, $dp->approvalLogs()->get(), 'AR MSI', taxName: 'TIM PAJAK MSI', scmName: 'TIM SCM MSI', apName: 'TIM AP MSI', scmManagerName: 'MANAGER SCM MSI');
+            $scmStep = collect($steps)->firstWhere('key', 'scm_cut');
+            $scmMgrStep = collect($steps)->firstWhere('key', 'scm_manager_cut');
             $tmStep = collect($steps)->firstWhere('key', 'telemarketing_cut');
             $apStep = collect($steps)->firstWhere('key', 'ap');
+            $this->assertNotNull($scmStep);
+            $this->assertSame('done', $scmStep['state']);
+            $this->assertNotNull($scmMgrStep);
+            $this->assertSame('done', $scmMgrStep['state']);
+            $this->assertSame('MANAGER SCM MSI', $scmMgrStep['person']);
             $this->assertNotNull($tmStep);
             $this->assertSame('done', $tmStep['state']);
             $this->assertNotNull($apStep);
@@ -823,6 +853,12 @@ class MsiMultiProgramSubmissionTest extends TestCase
                 'team' => TeamContact::AP,
                 'name' => 'TIM AP MSI',
                 'whatsapp' => '081399990000',
+                'is_active' => true,
+            ]);
+            TeamContact::create([
+                'team' => TeamContact::SCM_MANAGER,
+                'name' => 'MANAGER SCM MSI',
+                'whatsapp' => '081388887777',
                 'is_active' => true,
             ]);
 
@@ -947,6 +983,25 @@ class MsiMultiProgramSubmissionTest extends TestCase
             return $dp->id;
         });
 
+        // Pastikan kolom KTP, BANK, NO REKENING, NAMA PEMILIK BANK ikut muncul di API & export Data Program MSI
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $this->getJson('/api/data-program?search=CV+ATHENS', ['X-Company' => 'msi', 'X-Area' => 'jabar'])
+            ->assertOk()
+            ->assertJsonPath('items.0.bank', 'BCA')
+            ->assertJsonPath('items.0.norek', '0213245888')
+            ->assertJsonPath('items.0.namrek', 'CV ATHENS CELULLAR');
+
+        $this->putJson('/api/data-program/bulk', [
+            'field' => 'bank',
+            'rows' => [['id' => $dpId, 'value' => 'MANDIRI']],
+        ], ['X-Company' => 'msi', 'X-Area' => 'jabar'])
+            ->assertOk()
+            ->assertJsonPath('data.0.bank', 'MANDIRI');
+        $this->putJson('/api/data-program/bulk', [
+            'field' => 'bank',
+            'rows' => [['id' => $dpId, 'value' => 'BCA']],
+        ], ['X-Company' => 'msi', 'X-Area' => 'jabar'])->assertOk();
+
         // Tim Pajak checks PPN & PPh first -> automatically forwards to Tim SCM
         $pajakUrl = URL::temporarySignedRoute('data-programs.confirm', now()->addDay(), [
             'id' => $dpId,
@@ -968,9 +1023,13 @@ class MsiMultiProgramSubmissionTest extends TestCase
             $this->assertSame(DataProgram::TRANSFER_APPROVED, $dp->status_potong_ar);
             $this->assertSame('awaiting_transfer', app(ProgramApprovalFlow::class)->stage($dp));
             $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::SCM_TRANSFER_NOTIFIED)->where('success', true)->count());
+
+            $steps = app(ProgramApprovalFlow::class)->steps($dp, $dp->approvalLogs()->get(), scmName: 'TIM SCM MSI', taxName: 'TIM PAJAK MSI', apName: 'TIM AP MSI');
+            $this->assertSame(['ready', 'approval', 'tax', 'tax_check', 'scm_transfer', 'transferred', 'ap', 'telemarketing_cut'], collect($steps)->pluck('key')->all());
+            $this->assertSame(['done', 'done', 'done', 'done', 'done', 'current', 'waiting', 'waiting'], collect($steps)->pluck('state')->all());
         });
 
-        // Tim SCM marks transfer done -> sends final result to Tim AP without re-notifying Tim Pajak or sending cut info to Telemarketing
+        // Tim SCM marks transfer done -> sends final result to Tim AP and transfer info to Telemarketing
         $scmUrl = URL::temporarySignedRoute('data-programs.confirm', now()->addDay(), [
             'id' => $dpId,
             'company' => 'msi',
@@ -981,21 +1040,28 @@ class MsiMultiProgramSubmissionTest extends TestCase
             'no_pembayaran' => 'TRF-MSI-001',
             'bukti_transfer' => $this->createMinimalPdf('BUKTI_TF_MSI'),
         ])->assertOk()
-            ->assertSee('Hasil terkirim ke WhatsApp Tim AP');
+            ->assertSee('Hasil terkirim ke WhatsApp Tim AP')
+            ->assertSee('Info transfer terkirim ke WhatsApp Telemarketing');
 
         Http::assertSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
             && $req['recipient']['value'] === '6281399990000'
             && str_contains((string) ($req['message']['text'] ?? ''), 'HASIL CEK PAJAK KLAIM'));
-        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
-            && $req['recipient']['value'] === '6285117763913');
+        Http::assertSent(fn ($req) => str_contains($req->url(), '/api/v1/messages')
+            && $req['recipient']['value'] === '6285117763913'
+            && str_contains((string) ($req['message']['text'] ?? ''), 'SUDAH DITRANSFER SCM')
+            && str_contains((string) ($req['message']['text'] ?? ''), 'TRF-MSI-001')
+            && ! str_contains((string) ($req['message']['text'] ?? ''), '/dp/confirm/'));
 
         app(CompanyContext::class)->run(2, function () use ($dpId): void {
             $dp = DataProgram::query()->findOrFail($dpId);
             $this->assertSame(DataProgram::DONE_TRANSFER, $dp->status_potong_ar);
             $this->assertSame('tax_checked', app(ProgramApprovalFlow::class)->stage($dp));
             $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::TAX_NOTIFIED)->count());
-            $this->assertSame(0, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED)->count());
+            $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED)->where('success', true)->count());
             $this->assertSame(1, ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::AP_NOTIFIED)->where('success', true)->count());
+
+            $steps = app(ProgramApprovalFlow::class)->steps($dp, $dp->approvalLogs()->get(), scmName: 'TIM SCM MSI', taxName: 'TIM PAJAK MSI', apName: 'TIM AP MSI');
+            $this->assertSame(['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'], collect($steps)->pluck('state')->all());
         });
     }
 }

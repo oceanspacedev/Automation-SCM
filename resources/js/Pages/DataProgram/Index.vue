@@ -473,7 +473,7 @@
                   class="border-r border-gray-100 px-3 py-2.5 whitespace-nowrap"
                   :class="[
                     column.type === 'amount' && 'tabular-nums',
-                    !['dealer_name', 'sales_person', 'asm', 'telemarketing', 'region', 'msi_remark', 'msi_remark_ii', 'noted', 'program_name'].includes(column.field) && 'text-center',
+                    !['dealer_name', 'sales_person', 'asm', 'telemarketing', 'region', 'msi_remark', 'msi_remark_ii', 'noted', 'program_name', 'namrek'].includes(column.field) && 'text-center',
                     column.truncate && 'max-w-[260px] truncate',
                     column.field === 'kode_bt' && 'sticky-td sticky left-0 z-[25] w-[95px] min-w-[95px] max-w-[95px] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]',
                     column.field === 'dealer_name' && 'sticky-td sticky-bridge-end sticky z-[24] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]',
@@ -1532,8 +1532,10 @@ const msiColumns = [
   { label: 'NO BILL (WO)', field: 'msi_no_bill_wo', editable: true },
   { label: 'LINK INVOICE', field: 'cn', type: 'link' },
   { label: 'LINK FAKTUR PAJAK', field: 'cek_fp', type: 'link' },
-  { label: 'LINK', field: 'cek_evidance', type: 'link' },
-  { label: 'CEK PUPUT', field: 'msi_cek_puput', editable: true },
+  { label: 'KTP', field: 'cek_evidance', type: 'link' },
+  { label: 'BANK', field: 'bank', editable: true },
+  { label: 'NO REKENING', field: 'norek', editable: true },
+  { label: 'NAMA PEMILIK BANK', field: 'namrek', editable: true, truncate: true },
   { label: 'CEK PAJAK', field: 'cek_pajak_tarif' },
   { label: 'CEK', field: 'msi_cek_1', editable: true },
   { label: 'CEK', field: 'msi_cek_2', editable: true },

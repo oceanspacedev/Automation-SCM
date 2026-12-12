@@ -42,7 +42,7 @@ class DataProgramController extends Controller
      */
     private const GRID_FIELDS = ['no_po', 'no_po_sj', 'no_transaksi', 'no_sj'];
 
-    private const MSI_GRID_FIELDS = ['msi_remark_ii', 'msi_tanggal_program', 'msi_no_referensi_cn', 'msi_keterangan_potong_cn', 'msi_ket_tgl_status', 'msi_po_wo', 'msi_no_bill_wo', 'msi_cek_puput', 'msi_cek_1', 'msi_cek_2'];
+    private const MSI_GRID_FIELDS = ['msi_remark_ii', 'msi_tanggal_program', 'msi_no_referensi_cn', 'msi_keterangan_potong_cn', 'msi_ket_tgl_status', 'msi_po_wo', 'msi_no_bill_wo', 'bank', 'norek', 'namrek', 'msi_cek_puput', 'msi_cek_1', 'msi_cek_2'];
 
     private function isMsi(): bool
     {
@@ -465,8 +465,8 @@ class DataProgramController extends Controller
                 'REMARK', 'TANGGAL PROGRAM', 'REMARK II', 'STATUS', 'TANGGAL POTONG CN',
                 'NO REFERENSI CN', 'KETERANGAN POTONG CN', 'INVOICE', 'FAKTUR PAJAK',
                 'STATUS BY PURCHASE', 'KET TGL STATUS', 'PO / SJ', 'NO TRANSAKSI',
-                'PO (WO)', 'NO BILL (WO)', 'LINK INVOICE', 'LINK FAKTUR PAJAK', 'LINK',
-                'CEK PUPUT', 'CEK PAJAK', 'CEK', 'CEK', 'R-NOTE', 'PROGRAM HQ',
+                'PO (WO)', 'NO BILL (WO)', 'LINK INVOICE', 'LINK FAKTUR PAJAK', 'KTP',
+                'BANK', 'NO REKENING', 'NAMA PEMILIK BANK', 'CEK PAJAK', 'CEK', 'CEK', 'R-NOTE', 'PROGRAM HQ',
                 'PRIODE PROGRAM', 'DAY',
             ];
         }
@@ -545,8 +545,10 @@ class DataProgramController extends Controller
                 $r->msi_no_bill_wo,
                 $formatLink($r->cn, 'Lihat dokumen'),
                 $formatLink($r->cek_fp, 'Lihat dokumen'),
-                $formatLink($r->cek_evidance, 'Lihat dokumen'),
-                $r->msi_cek_puput,
+                $formatLink($r->cek_evidance, 'Lihat KTP'),
+                $r->bank,
+                $r->norek,
+                $r->namrek,
                 $r->cek_pajak_tarif,
                 $r->msi_cek_1,
                 $r->msi_cek_2,
@@ -1496,23 +1498,38 @@ class DataProgramController extends Controller
     }
 
     /**
-     * Send (again) the cut info to the SCM team after AR cuts a claim, e.g. when the automatic WhatsApp failed.
+     * Send (again) the SCM notification: pre-cut tax result info for MSI (after tax check), or post-cut info for CV TOP.
      */
     public function sendWaToScm(Request $request, int $id, ProgramApprovalFlow $flow): JsonResponse
     {
         $dp = DataProgram::findOrFail($id);
         $phone = $request->input('phone');
+        $stage = $flow->stage($dp);
+        $isMsiPreTaxScm = (int) $dp->company_id !== 1 && $dp->tax_checked_at !== null && ! $dp->isTransfer();
 
-        if (! in_array($flow->stage($dp), ['cut', 'tax_checked'], true) || $dp->isTransfer()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Baris ini belum dipotong AR, jadi belum perlu info potong ke Tim SCM.',
-            ], 422);
+        if ($isMsiPreTaxScm) {
+            if (! in_array($stage, ['approved', 'cut', 'tax_checked'], true)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Baris ini belum dicek Tim Pajak, jadi belum ada info untuk Tim SCM.',
+                ], 422);
+            }
+
+            $result = $this->waService->sendDataProgramScmNotification($dp, $phone);
+            ProgramApprovalLog::record($dp, ProgramApprovalLog::SCM_NOTIFIED, $result['success'],
+                actor: $request->user()?->email, recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::SCM, $phone), note: $result['message']);
+        } else {
+            if (! in_array($stage, ['cut', 'tax_checked'], true) || $dp->isTransfer()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Baris ini belum dipotong AR, jadi belum perlu info potong ke Tim SCM.',
+                ], 422);
+            }
+
+            $result = $this->waService->sendDataProgramCutInfoToScm($dp, $phone);
+            ProgramApprovalLog::record($dp, ProgramApprovalLog::SCM_CUT_NOTIFIED, $result['success'],
+                actor: $request->user()?->email, recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::SCM, $phone), note: $result['message']);
         }
-
-        $result = $this->waService->sendDataProgramCutInfoToScm($dp, $phone);
-        ProgramApprovalLog::record($dp, ProgramApprovalLog::SCM_CUT_NOTIFIED, $result['success'],
-            actor: $request->user()?->email, recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::SCM, $phone), note: $result['message']);
 
         if (! $result['success']) {
             return response()->json([
@@ -1529,9 +1546,9 @@ class DataProgramController extends Controller
     }
 
     /**
-     * Send (again) the cut info to Telemarketing after AR cuts an MSI claim, e.g. when the automatic WhatsApp failed.
+     * Send (again) the cut info to the SCM Manager after AR cuts an MSI claim.
      */
-    public function sendWaToTelemarketingCut(Request $request, int $id, ProgramApprovalFlow $flow): JsonResponse
+    public function sendWaToManagerScm(Request $request, int $id, ProgramApprovalFlow $flow): JsonResponse
     {
         $dp = DataProgram::findOrFail($id);
         $phone = $request->input('phone');
@@ -1539,7 +1556,40 @@ class DataProgramController extends Controller
         if ((int) $dp->company_id === 1 || ! in_array($flow->stage($dp), ['cut', 'tax_checked'], true) || $dp->isTransfer()) {
             return response()->json([
                 'success' => false,
-                'message' => 'Baris ini belum dipotong AR di MSI, jadi belum perlu info potong ke Telemarketing.',
+                'message' => 'Baris ini belum dipotong AR di MSI, jadi belum perlu info ke Manager SCM.',
+            ], 422);
+        }
+
+        $result = $this->waService->sendDataProgramCutInfoToManagerScm($dp, $phone);
+        ProgramApprovalLog::record($dp, ProgramApprovalLog::SCM_MANAGER_CUT_NOTIFIED, $result['success'],
+            actor: $request->user()?->email, recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::SCM_MANAGER, $phone), note: $result['message']);
+
+        if (! $result['success']) {
+            return response()->json([
+                'success' => false,
+                'message' => $result['message'],
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $result['message'],
+            'provider_id' => $result['provider_id'] ?? null,
+        ]);
+    }
+
+    /**
+     * Send (again) the cut/transfer info to Telemarketing after AR cuts or SCM transfers an MSI claim.
+     */
+    public function sendWaToTelemarketingCut(Request $request, int $id, ProgramApprovalFlow $flow): JsonResponse
+    {
+        $dp = DataProgram::findOrFail($id);
+        $phone = $request->input('phone');
+
+        if ((int) $dp->company_id === 1 || ! in_array($flow->stage($dp), ['cut', 'tax_checked'], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Baris ini belum dipotong AR atau ditransfer SCM di MSI, jadi belum perlu info ke Telemarketing.',
             ], 422);
         }
 

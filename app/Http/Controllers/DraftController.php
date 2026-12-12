@@ -3,14 +3,17 @@
 namespace App\Http\Controllers;
 
 use App\Area;
+use App\Models\DataProgram;
 use App\Models\Draft;
 use App\Models\MasterProgram;
 use App\Services\AreaContext;
 use App\Services\CompanyContext;
 use App\Services\DataProgramSyncService;
 use App\Services\InvoiceCalculator;
+use App\Services\InvoiceGenerator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 
@@ -248,6 +251,222 @@ class DraftController extends Controller
             'message' => 'Draft invoice berhasil ditambahkan. Generate invoice terlebih dahulu agar data otomatis dikirim ke Data Program.',
             'data' => $draft->load(['invoice', 'dataProgram']),
         ], 201);
+    }
+
+    /**
+     * Update a draft invoice (including switching tax category e.g. PKP -> BONUS), re-validate formula comparison,
+     * and sync linked invoice / PDF / Data Program if the draft was already invoiced.
+     */
+    public function update(Request $request, int $id): JsonResponse
+    {
+        abort_if(app(CompanyContext::class)->isLegacy(), 403, 'Fitur edit draft hanya tersedia untuk PT Media Selular Indonesia (MSI).');
+
+        $draft = Draft::with('invoice')->findOrFail($id);
+        $companyId = app(CompanyContext::class)->id();
+        $isLegacy = app(CompanyContext::class)->isLegacy();
+
+        $validated = $request->validate([
+            'cn_number' => [
+                'sometimes',
+                'required',
+                'string',
+                'max:100',
+                Rule::unique('drafts', 'cn_number')->where('company_id', $companyId)->ignore($draft->id),
+                Rule::unique('invoices', 'invoice_number')->where('company_id', $companyId)->ignore($draft->invoice?->id),
+            ],
+            'dealer_name' => ['sometimes', 'required', 'string', 'max:255'],
+            'dealer_code' => ['nullable', 'string', 'max:100'],
+            'kode_bt' => ['nullable', 'string', 'max:100'],
+            'region' => ['nullable', 'string', 'max:100'],
+            'dsa' => ['nullable', 'string', 'max:100'],
+            'rsm' => ['nullable', 'string', 'max:100'],
+            'customer_name' => ['nullable', 'string', 'max:255'],
+            'npwp' => ['nullable', 'string', 'max:50'],
+            'npwp_name' => ['nullable', 'string', 'max:255'],
+            'npwp_type' => ['nullable', 'string', 'max:50'],
+            'pph_type' => ['nullable', 'string', 'max:50'],
+            'support_amount' => ['nullable', 'numeric', 'min:0'],
+            'dpp' => ['nullable', 'numeric', 'min:0'],
+            'dpp_lain' => ['nullable', 'numeric', 'min:0'],
+            'ppn' => ['nullable', 'numeric', 'min:0'],
+            'pph' => ['nullable', 'numeric', 'min:0'],
+            'netpay' => ['nullable', 'numeric', 'min:0'],
+            'program_name' => ['nullable', 'string', 'max:255'],
+            'program_code' => ['nullable', 'string', 'max:100'],
+            'program_period' => ['nullable', 'string', 'max:100'],
+            'invoice_date' => ['nullable', 'string', 'max:50'],
+            'invoice_type' => ['nullable', 'string', 'max:50'],
+            'item_name' => ['nullable', 'string', 'max:255'],
+            'address' => ['nullable', 'string'],
+            'email' => ['nullable', 'string', 'max:255'],
+            'whatsapp' => ['nullable', 'string', 'max:50'],
+            'ref_note' => ['nullable', 'string'],
+            'recalculate' => ['nullable', 'boolean'],
+        ], [
+            'cn_number.required' => 'No CN wajib diisi karena dipakai sebagai nomor invoice.',
+            'cn_number.unique' => 'No CN :input sudah dipakai draft atau invoice lain.',
+            'dealer_name.required' => 'Nama dealer wajib diisi.',
+        ]);
+
+        $fallbackType = $isLegacy ? 'NPS FL' : 'REGULAR';
+        $invoiceType = strtoupper(trim((string) ($validated['invoice_type'] ?? $draft->invoice_type ?? $fallbackType)));
+        if ($invoiceType === 'REGULER') {
+            $invoiceType = 'REGULAR';
+        }
+        if (! in_array($invoiceType, ['DSA', 'NPS FL', 'REGULAR'], true)) {
+            $invoiceType = $draft->invoice_type ?: $fallbackType;
+        }
+
+        $resolved = $this->calculator->resolveUpdatedTaxValues(
+            $validated,
+            [
+                'npwp_type' => $draft->npwp_type,
+                'pph_type' => $draft->pph_type,
+                'support_amount' => $draft->support_amount,
+                'dpp' => $draft->dpp,
+                'dpp_lain' => $draft->dpp_lain,
+                'ppn' => $draft->ppn,
+                'pph' => $draft->pph,
+                'netpay' => $draft->netpay,
+            ],
+            $isLegacy,
+            $request->hasAny(['dpp', 'dpp_lain', 'ppn', 'pph', 'netpay'])
+        );
+
+        $programName = array_key_exists('program_name', $validated) ? $validated['program_name'] : $draft->program_name;
+        $programCode = array_key_exists('program_code', $validated)
+            ? (MasterProgram::normalizeCode($validated['program_code']) ?? $validated['program_code'])
+            : ($draft->program_code ?: ($programName ? MasterProgram::where('name', trim((string) $programName))->value('code') : null));
+
+        DB::transaction(function () use ($draft, $validated, $resolved, $invoiceType, $programName, $programCode): void {
+            $draft->fill([
+                'cn_number' => $validated['cn_number'] ?? $draft->cn_number,
+                'dealer_name' => $validated['dealer_name'] ?? $draft->dealer_name,
+                'dealer_code' => array_key_exists('dealer_code', $validated) ? $validated['dealer_code'] : $draft->dealer_code,
+                'kode_bt' => array_key_exists('kode_bt', $validated) ? $validated['kode_bt'] : $draft->kode_bt,
+                'region' => array_key_exists('region', $validated) ? $validated['region'] : $draft->region,
+                'dsa' => array_key_exists('dsa', $validated) ? $validated['dsa'] : $draft->dsa,
+                'rsm' => array_key_exists('rsm', $validated) ? $validated['rsm'] : $draft->rsm,
+                'customer_name' => array_key_exists('customer_name', $validated) && filled($validated['customer_name']) ? $validated['customer_name'] : $draft->customer_name,
+                'npwp' => array_key_exists('npwp', $validated) ? $validated['npwp'] : $draft->npwp,
+                'npwp_name' => array_key_exists('npwp_name', $validated) ? $validated['npwp_name'] : $draft->npwp_name,
+                'npwp_type' => $resolved['npwp_type'],
+                'pph_type' => $resolved['pph_type'],
+                'support_amount' => $resolved['support_amount'],
+                'dpp' => $resolved['dpp'],
+                'dpp_lain' => $resolved['dpp_lain'],
+                'ppn' => $resolved['ppn'],
+                'pph' => $resolved['pph'],
+                'netpay' => $resolved['netpay'],
+                'program_name' => $programName,
+                'program_code' => $programCode,
+                'program_period' => array_key_exists('program_period', $validated) ? $validated['program_period'] : $draft->program_period,
+                'invoice_date' => array_key_exists('invoice_date', $validated) ? $validated['invoice_date'] : $draft->invoice_date,
+                'invoice_type' => $invoiceType,
+                'item_name' => array_key_exists('item_name', $validated) ? $validated['item_name'] : $draft->item_name,
+                'address' => array_key_exists('address', $validated) ? $validated['address'] : $draft->address,
+                'email' => array_key_exists('email', $validated) ? $validated['email'] : $draft->email,
+                'whatsapp' => array_key_exists('whatsapp', $validated) ? $validated['whatsapp'] : $draft->whatsapp,
+                'ref_note' => array_key_exists('ref_note', $validated) ? $validated['ref_note'] : $draft->ref_note,
+            ]);
+
+            $comparison = $this->calculator->compare($draft);
+            $notes = $draft->validation_notes ?? [];
+            $notes['comparison'] = $comparison['fields'];
+            $notes['is_matched'] = $comparison['is_matched'];
+            $notes['calculated'] = $comparison['calculated'];
+            $draft->validation_notes = $notes;
+
+            if ($draft->status !== 'invoiced') {
+                $draft->status = 'ready';
+            }
+
+            $draft->save();
+
+            // Bila draft sudah diterbitkan ke invoice, ikut perbarui invoice + PDF-nya
+            if ($draft->invoice) {
+                $draft->invoice->update([
+                    'invoice_number' => $draft->cn_number ?: $draft->invoice->invoice_number,
+                    'cn_number' => $draft->cn_number ?: $draft->invoice->cn_number,
+                    'invoice_date' => $draft->invoice_date ?: $draft->invoice->invoice_date,
+                    'invoice_type' => $invoiceType,
+                    'dealer_name' => $draft->dealer_name,
+                    'dealer_code' => $draft->dealer_code,
+                    'dsa' => $draft->dsa,
+                    'rsm' => $draft->rsm,
+                    'customer_name' => $draft->customer_name ?: $draft->invoice->customer_name,
+                    'npwp' => $draft->npwp,
+                    'npwp_name' => $draft->npwp_name,
+                    'npwp_type' => $draft->npwp_type,
+                    'pph_type' => $draft->pph_type,
+                    'support_amount' => $draft->support_amount,
+                    'dpp' => $draft->dpp,
+                    'dpp_lain' => $draft->dpp_lain,
+                    'ppn' => $draft->ppn,
+                    'pph' => $draft->pph,
+                    'netpay' => $draft->netpay,
+                    'item_name' => $draft->item_name,
+                    'address' => $draft->address,
+                    'program_name' => $draft->program_name,
+                    'program_period' => $draft->program_period,
+                    'ref_note' => $draft->ref_note,
+                    'email' => $draft->email,
+                    'whatsapp' => $draft->whatsapp,
+                ]);
+            }
+
+            DataProgram::withoutGlobalScopes(['area', 'brand', 'company'])
+                ->when($draft->company_id, fn ($q) => $q->where('company_id', $draft->company_id))
+                ->where(fn ($q) => $q->where('draft_id', $draft->id)->orWhere('row_hash', sprintf('draft_%d', $draft->id)))
+                ->get()
+                ->each(function (DataProgram $dp) use ($draft): void {
+                    $dpUpdates = [
+                        'dealer_name' => $draft->dealer_name,
+                        'kode_bt' => $draft->kode_bt ?: $draft->dealer_code,
+                        'id_gs' => $draft->dealer_code,
+                        'region' => $draft->region ?: $dp->region,
+                        'program' => $draft->program_code ?: $dp->program,
+                        'program_name' => $draft->program_name,
+                        'periode' => $draft->program_period,
+                        'npwp' => $draft->npwp,
+                        'nama_npwp' => $draft->npwp_name,
+                        'wajib_pajak' => $draft->npwp_type ?: $dp->wajib_pajak,
+                        'trf_pph' => $draft->pph_type ?: $dp->trf_pph,
+                        'incentive' => (float) $draft->support_amount,
+                        'dpp' => (float) $draft->dpp,
+                        'dpp_lain' => (float) $draft->dpp_lain,
+                        'ppn' => (float) $draft->ppn,
+                        'nilai_pph' => (float) $draft->pph,
+                        'net_pay' => (float) $draft->netpay,
+                        'noted' => $draft->ref_note,
+                    ];
+
+                    $remarkUpper = strtoupper(trim((string) $dp->msi_remark_ii));
+                    if (in_array($remarkUpper, ['PKP', 'NON PKP', 'NON-PKP', 'PKP PRIBADI', 'PRIBADI PKP', 'NON PKP BADAN', 'NON-PKP BADAN', 'BADAN NON PKP', 'BONUS', 'REFUND'], true) && filled($draft->npwp_type)) {
+                        $dpUpdates['msi_remark_ii'] = $draft->npwp_type;
+                    }
+
+                    $dp->update($dpUpdates);
+                });
+        });
+
+        if ($draft->invoice) {
+            try {
+                $pdfPath = app(InvoiceGenerator::class)->renderAndSavePdf($draft->invoice->fresh());
+                $draft->invoice->update(['pdf_path' => $pdfPath]);
+            } catch (\Throwable $e) {
+                Log::warning("Gagal memperbarui PDF Invoice #{$draft->invoice->id} setelah edit Draft #{$draft->id}: {$e->getMessage()}");
+            }
+        }
+
+        $freshDraft = $draft->fresh(['invoice', 'dataProgram']);
+
+        return response()->json([
+            'success' => true,
+            'message' => $freshDraft->invoice ? 'Draft & Invoice terkait berhasil diperbarui.' : 'Draft invoice berhasil diperbarui.',
+            'draft' => $freshDraft,
+            'comparison' => $this->calculator->compare($freshDraft),
+        ]);
     }
 
     /**

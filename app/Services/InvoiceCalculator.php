@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\DataProgram;
 use App\Models\Draft;
 
 class InvoiceCalculator
@@ -176,6 +177,66 @@ class InvoiceCalculator
             'is_matched' => $allMatch,
             'fields' => $comparison,
             'calculated' => $calculated,
+        ];
+    }
+
+    /**
+     * Resolve updated tax categories (canonicalizing MSI presets such as PKP -> BONUS) and financial figures
+     * for an edited Draft or Invoice, recalculating via system rules when inputs changed or requested.
+     *
+     * @param  array<string, mixed>  $validated
+     * @param  array{npwp_type: ?string, pph_type: ?string, support_amount: float|string|null, dpp: float|string|null, dpp_lain: float|string|null, ppn: float|string|null, pph: float|string|null, netpay: float|string|null}  $current
+     * @return array{npwp_type: ?string, pph_type: ?string, support_amount: float, dpp: float, dpp_lain: float, ppn: float, pph: float, netpay: float}
+     */
+    public function resolveUpdatedTaxValues(array $validated, array $current, bool $isLegacy, bool $hasExplicitBreakdown): array
+    {
+        $npwpType = array_key_exists('npwp_type', $validated)
+            ? strtoupper(trim((string) $validated['npwp_type']))
+            : (string) ($current['npwp_type'] ?? '');
+        $pphType = array_key_exists('pph_type', $validated)
+            ? strtoupper(trim((string) $validated['pph_type']))
+            : (string) ($current['pph_type'] ?? '');
+
+        if ($spec = DataProgram::resolveMsiTaxSpec($npwpType, array_key_exists('pph_type', $validated) ? $pphType : null)) {
+            if (! $isLegacy || in_array($spec['category'], ['BONUS', 'REFUND'], true)) {
+                $npwpType = $spec['npwp_type'];
+                $currentPphUpper = strtoupper(trim((string) ($current['pph_type'] ?? '')));
+                if (! array_key_exists('pph_type', $validated) || $pphType === '' || $pphType === $currentPphUpper) {
+                    $pphType = $spec['pph_type'];
+                }
+            }
+        }
+
+        $fallbackSupport = (float) ($current['support_amount'] ?? 0) > 0
+            ? (float) $current['support_amount']
+            : ((float) ($current['dpp'] ?? 0) + (float) ($current['ppn'] ?? 0));
+
+        $supportAmount = array_key_exists('support_amount', $validated) && $validated['support_amount'] !== null
+            ? (float) $validated['support_amount']
+            : $fallbackSupport;
+
+        $taxInputChanged = array_key_exists('npwp_type', $validated)
+            || array_key_exists('pph_type', $validated)
+            || array_key_exists('support_amount', $validated);
+
+        $shouldRecalculate = (bool) ($validated['recalculate'] ?? false)
+            || ($taxInputChanged && ! $hasExplicitBreakdown);
+
+        $calc = $this->calculateFromValues($supportAmount, $pphType, $npwpType);
+
+        $pick = static fn (string $key): float => $shouldRecalculate
+            ? (float) $calc[$key]
+            : (array_key_exists($key, $validated) && $validated[$key] !== null ? (float) $validated[$key] : (float) ($current[$key] ?? 0));
+
+        return [
+            'npwp_type' => $npwpType !== '' ? $npwpType : null,
+            'pph_type' => $pphType !== '' ? $pphType : null,
+            'support_amount' => $supportAmount,
+            'dpp' => $pick('dpp'),
+            'dpp_lain' => $pick('dpp_lain'),
+            'ppn' => $pick('ppn'),
+            'pph' => $pick('pph'),
+            'netpay' => $pick('netpay'),
         ];
     }
 }
