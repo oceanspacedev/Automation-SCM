@@ -9,101 +9,114 @@
 @php
     // Status: titik berwarna + teks kalimat biasa (BISA DI POTONG → Bisa di potong; AR tetap kapital)
     $tones = [
-        'emerald' => ['text-emerald-700', 'bg-emerald-500'],
-        'blue' => ['text-[#1257c2]', 'bg-[#1769e0]'],
-        'gray' => ['text-gray-600', 'bg-gray-400'],
+        'emerald' => ['text-emerald-700 bg-emerald-50 ring-emerald-200/70', 'bg-emerald-500'],
+        'blue' => ['text-[#1257c2] bg-blue-50 ring-blue-200/70', 'bg-[#1769e0]'],
+        'amber' => ['text-amber-700 bg-amber-50 ring-amber-200/70', 'bg-amber-500'],
+        'gray' => ['text-gray-600 bg-gray-100 ring-gray-200/70', 'bg-gray-400'],
     ];
-    [$statusText, $statusDot] = $tones[$status['tone']] ?? $tones['gray'];
+    [$statusBadge, $statusDot] = $tones[$status['tone']] ?? $tones['gray'];
     $statusLabel = preg_replace('/\bar\b/u', 'AR', ucfirst(mb_strtolower($status['label'])));
     $rows = collect($rows);
     $figure = $rows->first(fn (array $row) => $row['strong'] ?? false);
-    // Identitas toko satu baris kecil di bawah namanya (Kode BT · Region · Sales), supaya kartu muat satu layar
     $meta = collect([$dp->kode_bt, $dp->region ?: $dp->big_region, $dp->sales_person])->filter()->implode(' · ');
     $tableRows = $rows->reject(fn (array $row) => $row['strong'] ?? false);
-    $labelClass = 'w-32 py-2 pr-4 text-left align-top text-xs font-normal leading-5 text-gray-500 whitespace-nowrap';
+    $taxCells = collect($taxCells ?? []);
+    $labelClass = 'w-32 sm:w-36 py-2 px-3 bg-gray-50/70 text-left align-top text-xs font-medium leading-5 text-gray-500 whitespace-nowrap';
 @endphp
 
-<section class="space-y-4">
-    <div class="flex items-start justify-between gap-4">
+<section class="space-y-3">
+    <div class="rounded-xl border border-gray-200/90 bg-gray-50/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
-            <p class="text-sm font-medium leading-5 text-gray-950">{{ $dp->dealer_name ?: '-' }}</p>
+            <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-semibold leading-5 text-gray-950">{{ $dp->dealer_name ?: '-' }}</p>
+                <span class="shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium ring-1 ring-inset {{ $statusBadge }}">
+                    <span class="w-1.5 h-1.5 rounded-full {{ $statusDot }}" aria-hidden="true"></span>{{ $statusLabel }}
+                </span>
+            </div>
             @if($meta !== '')
-                <p class="text-xs leading-5 text-gray-500">{{ $meta }}</p>
+                <p class="mt-0.5 text-xs leading-4 text-gray-500">{{ $meta }}</p>
             @endif
         </div>
-        <span class="shrink-0 inline-flex items-center gap-2 text-xs font-medium leading-5 {{ $statusText }}">
-            <span class="w-1.5 h-1.5 rounded-full {{ $statusDot }}" aria-hidden="true"></span>{{ $statusLabel }}
-        </span>
+
+        @if($figure)
+            <div class="text-left sm:text-right shrink-0">
+                <p class="text-[11px] leading-4 text-gray-500">{{ $figure['label'] }}</p>
+                <p class="text-xl leading-6 font-semibold tabular-nums text-gray-950">{{ filled($figure['value']) ? $figure['value'] : '-' }}</p>
+            </div>
+        @endif
     </div>
 
-    @if($figure)
-        <div>
-            <p class="text-xs text-gray-500">{{ $figure['label'] }}</p>
-            <p class="mt-1 text-2xl leading-8 font-medium tabular-nums text-gray-950">{{ filled($figure['value']) ? $figure['value'] : '-' }}</p>
-        </div>
-    @endif
+    @if(($compact ?? false) && $taxCells->isNotEmpty())
+        <div class="rounded-xl border border-gray-200/90 overflow-hidden bg-white">
+            <table class="w-full text-xs border-collapse">
+                <thead>
+                    <tr class="bg-gray-50/90 border-b border-gray-200/80">
+                        @foreach($taxCells as $cell)
+                            <th scope="col" class="py-1.5 px-3 text-left font-medium text-gray-500 whitespace-nowrap {{ ! $loop->first ? 'border-l border-gray-200/70' : '' }}">
+                                {{ $cell['label'] }}
+                            </th>
+                        @endforeach
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr class="border-b border-gray-200/80">
+                        @foreach($taxCells as $cell)
+                            <td class="py-2 px-3 font-semibold tabular-nums text-gray-950 whitespace-nowrap {{ ! $loop->first ? 'border-l border-gray-100' : '' }}">
+                                {{ filled($cell['value']) ? $cell['value'] : '-' }}
+                            </td>
+                        @endforeach
+                    </tr>
+                </tbody>
+            </table>
 
-    @if($compact ?? false)
-        {{-- Rincian panjang (Tim Pajak): baris pertama penuh, sisanya grid tiga kolom dengan label di atas nilai --}}
-        @php
-            $lead = $tableRows->first();
-            $cells = $tableRows->slice(1);
-        @endphp
-        <div class="border-t border-gray-200/80 pt-3 space-y-3 text-sm">
-            @if($lead)
-                <div>
-                    <p class="text-xs leading-5 text-gray-500">{{ $lead['label'] }}</p>
-                    <p class="leading-5 break-words text-gray-900">{{ filled($lead['value']) ? $lead['value'] : '-' }}</p>
-                    @if(! empty($lead['sub']))
-                        <p class="text-xs leading-5 text-gray-500">{{ $lead['sub'] }}</p>
+            <table class="w-full text-xs border-collapse">
+                <tbody class="divide-y divide-gray-100">
+                    @foreach($tableRows as $row)
+                        <tr>
+                            <th scope="row" class="w-32 sm:w-36 py-1.5 px-3 bg-gray-50/60 text-left align-top font-medium leading-5 text-gray-500 whitespace-nowrap">{{ $row['label'] }}</th>
+                            <td class="py-1.5 px-3 align-top leading-5 tabular-nums break-words text-gray-900">
+                                <span class="font-medium">{{ filled($row['value']) ? $row['value'] : '-' }}</span>
+                                @if(! empty($row['sub']))
+                                    <span class="text-gray-500"> · {{ $row['sub'] }}</span>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
+
+                    @if(! empty($documents))
+                        <tr>
+                            <th scope="row" class="w-32 sm:w-36 py-1.5 px-3 bg-gray-50/60 text-left align-top font-medium leading-5 text-gray-500 whitespace-nowrap">Dokumen</th>
+                            <td class="py-1.5 px-3 align-top leading-5">@include('data_programs.partials.document-links', ['documents' => $documents])</td>
+                        </tr>
                     @endif
-                </div>
-            @endif
-
-            <dl class="grid grid-cols-3 gap-x-4 gap-y-3">
-                @foreach($cells as $row)
-                    <div class="{{ ($row['wide'] ?? false) ? 'col-span-2' : '' }} min-w-0">
-                        <dt class="text-xs leading-5 text-gray-500">{{ $row['label'] }}</dt>
-                        <dd class="leading-5 tabular-nums break-words text-gray-900">
-                            {{ filled($row['value']) ? $row['value'] : '-' }}
-                            @if(! empty($row['sub']))
-                                <span class="block text-xs text-gray-500">{{ $row['sub'] }}</span>
-                            @endif
-                        </dd>
-                    </div>
-                @endforeach
-            </dl>
-
-            @if(! empty($documents))
-                <div class="border-t border-gray-100 pt-3 flex items-start gap-4">
-                    <p class="w-28 shrink-0 text-xs leading-5 text-gray-500">Dokumen</p>
-                    <div class="min-w-0 leading-5">@include('data_programs.partials.document-links', ['documents' => $documents])</div>
-                </div>
-            @endif
+                </tbody>
+            </table>
         </div>
     @else
-        <table class="w-full text-sm border-t border-gray-200/80">
-            <tbody class="divide-y divide-gray-100">
-                @foreach($tableRows as $row)
-                    <tr>
-                        <th scope="row" class="{{ $labelClass }}">{{ $row['label'] }}</th>
-                        <td class="py-2 align-top leading-5 tabular-nums break-words text-gray-900">
-                            {{ filled($row['value']) ? $row['value'] : '-' }}
-                            @if(! empty($row['sub']))
-                                <span class="block text-xs text-gray-500">{{ $row['sub'] }}</span>
-                            @endif
-                        </td>
-                    </tr>
-                @endforeach
+        <div class="rounded-xl border border-gray-200/90 overflow-hidden bg-white">
+            <table class="w-full text-xs sm:text-sm border-collapse">
+                <tbody class="divide-y divide-gray-100">
+                    @foreach($tableRows as $row)
+                        <tr>
+                            <th scope="row" class="{{ $labelClass }}">{{ $row['label'] }}</th>
+                            <td class="py-2 px-3 align-top leading-5 tabular-nums break-words text-gray-900">
+                                {{ filled($row['value']) ? $row['value'] : '-' }}
+                                @if(! empty($row['sub']))
+                                    <span class="block text-xs text-gray-500">{{ $row['sub'] }}</span>
+                                @endif
+                            </td>
+                        </tr>
+                    @endforeach
 
-                @if(! empty($documents))
-                    <tr>
-                        <th scope="row" class="{{ $labelClass }}">Dokumen</th>
-                        <td class="py-2 align-top leading-5">@include('data_programs.partials.document-links', ['documents' => $documents])</td>
-                    </tr>
-                @endif
-            </tbody>
-        </table>
+                    @if(! empty($documents))
+                        <tr>
+                            <th scope="row" class="{{ $labelClass }}">Dokumen</th>
+                            <td class="py-2 px-3 align-top leading-5">@include('data_programs.partials.document-links', ['documents' => $documents])</td>
+                        </tr>
+                    @endif
+                </tbody>
+            </table>
+        </div>
     @endif
 </section>
 

@@ -152,12 +152,13 @@ class DocumentAnalysisService
         $hasFaktur = ! empty($submission->tax_invoice_url) && str_starts_with(trim((string) $submission->tax_invoice_url), 'http');
 
         $isPkp = app(ProgramReconciliationService::class)->isPkpFromSubmission($submission);
+        $requireAgr = (int) ($submission->company_id ?: app(CompanyContext::class)->id()) === 1;
 
         $missing = [];
         if (! $hasCn) {
             $missing[] = 'CN';
         }
-        if (! $hasAgr) {
+        if ($requireAgr && ! $hasAgr) {
             $missing[] = 'AGR';
         }
         if ($isPkp && ! $hasFaktur) {
@@ -170,12 +171,12 @@ class DocumentAnalysisService
                 'cek_dokumen' => 'LENGKAP',
                 'status_potong_purchase' => 'BISA DI POTONG',
                 'keterangan' => $isPkp
-                    ? 'Semua dokumen (Credit Note, Agreement, dan Faktur Pajak) lengkap dan siap diproses potong.'
-                    : 'Dokumen (Credit Note dan Agreement) lengkap untuk dealer Non PKP dan siap diproses potong.',
+                    ? ($requireAgr ? 'Semua dokumen (Credit Note, Agreement, dan Faktur Pajak) lengkap dan siap diproses potong.' : 'Dokumen (Credit Note dan Faktur Pajak) lengkap dan siap diproses potong.')
+                    : ($requireAgr ? 'Dokumen (Credit Note dan Agreement) lengkap untuk dealer Non PKP dan siap diproses potong.' : 'Dokumen Credit Note lengkap untuk dealer Non PKP dan siap diproses potong.'),
             ];
         }
 
-        $totalExpected = $isPkp ? 3 : 2;
+        $totalExpected = 1 + ($requireAgr ? 1 : 0) + ($isPkp ? 1 : 0);
         if (count($missing) === $totalExpected) {
             $cek = 'SEMUA DOKUMEN BELUM ADA';
         } elseif (count($missing) >= 2) {

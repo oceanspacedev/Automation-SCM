@@ -507,7 +507,8 @@ class InvoiceController extends Controller
                     ->orWhere('dealer_code', 'like', "%{$search}%")
                     ->orWhere('dealer_name', 'like', "%{$search}%")
                     ->orWhere('customer_name', 'like', "%{$search}%")
-                    ->orWhere('cn_number', 'like', "%{$search}%");
+                    ->orWhere('cn_number', 'like', "%{$search}%")
+                    ->orWhereHas('draft', fn ($d) => $d->where('kode_bt', 'like', "%{$search}%"));
             });
         }
 

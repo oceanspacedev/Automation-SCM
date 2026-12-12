@@ -1,6 +1,7 @@
 @extends('data_programs.layout')
 
 @section('title', 'Konfirmasi Klaim Program')
+@section('card_width', $role === 'pajak' ? 'max-w-2xl' : 'max-w-lg')
 @section('tag', match ($role) { 'ar' => 'Tim AR', 'pajak' => 'Tim Pajak', 'scm' => 'Tim SCM', default => 'Telemarketing' })
 @section('footer', 'Keputusan tersimpan dan tersinkron otomatis ke Google Spreadsheet master')
 
@@ -10,22 +11,47 @@
     $tarif = is_numeric($dp->trf_pph) && (float) $dp->trf_pph > 0 && (float) $dp->trf_pph < 1
         ? str_replace('.', ',', rtrim(rtrim(number_format((float) $dp->trf_pph * 100, 2, '.', ''), '0'), '.')).'%'
         : $dp->trf_pph;
+    $pphDisplay = (int) $dp->company_id !== 1
+        ? $dp->msiPphDisplay()
+        : ['label' => 'PPh', 'amount' => (float) ($dp->nilai_pph ?? 0), 'rate' => null];
     $periode = preg_replace('/^periode\s+/i', '', (string) $dp->periode);
     $program = $dp->program_name ?: $dp->program;
     $transfer = $dp->isTransfer();
 
+    $stage ??= app(\App\Services\ProgramApprovalFlow::class)->stage($dp);
+    $settled = in_array($stage, ['cut', 'tax_checked'], true);
+    $isPreSettlementMsi = (int) $dp->company_id !== 1 && ! $settled;
+    $canAct = match ($role) {
+        'pajak' => $settled || $stage === 'waiting_tax',
+        'ar' => $stage === 'approved',
+        'scm' => $stage === 'awaiting_transfer' && filled($dp->bank) && filled($dp->norek) && filled($dp->namrek),
+        default => ! $settled,
+    };
+
+    $npwpDisplay = collect([
+        filled($dp->npwp) && trim((string) $dp->npwp) !== '-' ? trim((string) $dp->npwp) : null,
+        filled($dp->nama_npwp) && trim((string) $dp->nama_npwp) !== '-' ? trim((string) $dp->nama_npwp) : null,
+    ])->filter()->implode(' · ');
+
+    $taxCells = $role === 'pajak' ? [
+        ['label' => 'DPP', 'value' => $rupiah($dp->dpp)],
+        ['label' => 'DPP Lainnya', 'value' => $rupiah($dp->dpp_lain)],
+        ['label' => 'PPN', 'value' => $rupiah($dp->ppn)],
+        ['label' => $pphDisplay['label'], 'value' => $rupiah($pphDisplay['amount'])],
+    ] : [];
+
     $rows = match ($role) {
         'pajak' => [
-            ['label' => 'Program', 'value' => $program, 'sub' => $periode, 'wide' => true],
-            ['label' => 'DPP', 'value' => $rupiah($dp->dpp)],
-            ['label' => 'PPN', 'value' => $rupiah($dp->ppn)],
-            ['label' => 'PPh', 'value' => $rupiah($dp->nilai_pph)],
+            ['label' => 'Program', 'value' => $program, 'sub' => $periode],
             ['label' => 'Net Pay', 'value' => $rupiah($dp->net_pay), 'strong' => true],
-            ['label' => 'Wajib Pajak', 'value' => $dp->wajib_pajak],
-            ['label' => 'Tarif PPh', 'value' => $tarif],
-            ['label' => $transfer ? 'Tgl Transfer' : 'Tgl Potong', 'value' => $dp->tgl_potong_tf],
-            ['label' => $transfer ? 'No. Referensi' : 'No. Pembayaran', 'value' => $dp->no_pembayaran],
-            ['label' => 'NPWP', 'value' => $dp->npwp, 'sub' => $dp->nama_npwp, 'wide' => true],
+            ['label' => 'Wajib Pajak', 'value' => $dp->wajib_pajak, 'sub' => $pphDisplay['rate'] ?: $tarif],
+            ...($dp->no_faktur_pajak ? [['label' => 'No. Faktur Pajak', 'value' => $dp->no_faktur_pajak]] : []),
+            ...($isPreSettlementMsi
+                ? [['label' => 'Metode Pencairan', 'value' => $transfer ? 'Transfer Tim SCM' : 'Potong Tagihan AR']]
+                : [
+                    ['label' => $transfer ? 'Tgl / No. Ref' : ((int) $dp->company_id !== 1 ? 'Tgl / Ref CN' : 'Tgl / No. Bayar'), 'value' => trim(($dp->tgl_potong_tf ?: '-').' / '.($transfer ? ($dp->no_pembayaran ?: '-') : ((int) $dp->company_id !== 1 ? ($dp->msi_no_referensi_cn ?: ($dp->no_pembayaran ?: '-')) : ($dp->no_pembayaran ?: '-'))))],
+                ]),
+            ...($npwpDisplay !== '' ? [['label' => 'NPWP', 'value' => $npwpDisplay]] : []),
         ],
         'scm' => [
             ['label' => 'Program', 'value' => $program, 'sub' => $periode, 'wide' => true],
@@ -37,6 +63,7 @@
         default => [
             ['label' => 'Program', 'value' => $program, 'sub' => $periode, 'wide' => true],
             ['label' => 'Nominal Potongan', 'value' => $rupiah($dp->net_pay), 'strong' => true],
+            ...((int) $dp->company_id !== 1 ? [['label' => $pphDisplay['label'], 'value' => $rupiah($pphDisplay['amount'])]] : []),
             ['label' => 'Status Dokumen', 'value' => $dp->cek_dokumen ?: 'LENGKAP'],
         ],
     };
@@ -45,24 +72,18 @@
     }
 
     // Aksi tautan ini hanya tampil di tahap yang diterima controller (tautan lama tidak memproses klaim dua kali)
-    $stage ??= app(\App\Services\ProgramApprovalFlow::class)->stage($dp);
-    $settled = in_array($stage, ['cut', 'tax_checked'], true);
-    $canAct = match ($role) {
-        'pajak' => $settled,
-        'ar' => $stage === 'approved',
-        'scm' => $stage === 'awaiting_transfer' && filled($dp->bank) && filled($dp->norek) && filled($dp->namrek),
-        default => ! $settled,
-    };
     $blockedNote = match (true) {
         $canAct, $settled && $role !== 'pajak' => null,
         $role === 'ar' && $stage === 'awaiting_transfer' => 'Klaim ini dialihkan ke transfer lewat Tim SCM, jadi tidak perlu dipotong.',
+        $role === 'ar' && $stage === 'waiting_tax' => 'Klaim ini sedang menunggu pengecekan PPN & PPh oleh Tim Pajak sebelum diteruskan ke Tim AR.',
         $role === 'scm' && $stage === 'awaiting_transfer' => 'Rekening dealer belum lengkap. Minta telemarketing mengisinya lewat tautan WA klaim ini.',
+        $role === 'scm' && $stage === 'waiting_tax' => 'Klaim ini sedang menunggu pengecekan PPN & PPh oleh Tim Pajak sebelum diteruskan ke Tim SCM.',
         $role === 'scm' && $stage === 'approved' => 'Klaim ini dipotong lewat AR, jadi tidak perlu ditransfer.',
-        $role === 'pajak' => 'Klaim ini belum dipotong atau ditransfer, jadi belum bisa dicek pajak.',
+        $role === 'pajak' => 'Klaim ini belum siap dicek pajak.',
         default => 'Klaim ini belum menunggu konfirmasi dari tautan ini.',
     };
 
-    $inputClass = 'w-full h-10 px-3 text-sm bg-white text-gray-900 placeholder:text-gray-400 border rounded-[10px] focus:outline-none focus:ring-1 focus:ring-[#1769e0] focus:border-[#1769e0] transition-colors';
+    $inputClass = 'w-full h-9 px-3 text-sm bg-white text-gray-900 placeholder:text-gray-400 border rounded-[10px] focus:outline-none focus:ring-1 focus:ring-[#1769e0] focus:border-[#1769e0] transition-colors';
     // Satu warna aksen (biru logo SCM) untuk aksi utama di semua peran; fokus keyboard terlihat
     $buttonClass = 'w-full h-10 px-4 rounded-[10px] text-sm font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1769e0]';
 @endphp
@@ -71,7 +92,11 @@
     <div>
         <h1 class="text-base font-medium leading-6 text-gray-950">
             @if($role === 'pajak')
-                Cek pajak klaim yang sudah {{ $transfer ? 'ditransfer' : 'dipotong' }}
+                @if($isPreSettlementMsi)
+                    Cek pajak (PPN &amp; PPh) sebelum diteruskan ke Tim {{ $transfer ? 'SCM' : 'AR' }}
+                @else
+                    Cek pajak klaim yang sudah {{ $transfer ? 'ditransfer' : 'dipotong' }}
+                @endif
             @elseif($role === 'ar')
                 Konfirmasi pemotongan piutang (AR)
             @elseif($role === 'scm')
@@ -82,7 +107,11 @@
         </h1>
         <p class="mt-1 text-sm leading-5 text-gray-500">
             @if($role === 'pajak')
-                Cek PPh-nya, lalu isi Cek Pajak, Selisih, dan Note PPh
+                @if($isPreSettlementMsi)
+                    Verifikasi PPN &amp; PPh klaim terlebih dahulu, lalu simpan untuk diteruskan ke Tim {{ $transfer ? 'SCM' : 'AR' }}
+                @else
+                    Cek PPh-nya, lalu isi Cek Pajak, Selisih, dan Note PPh
+                @endif
             @elseif($role === 'ar')
                 Konfirmasi bila pemotongan saldo sudah diproses pada invoice order dealer
             @elseif($role === 'scm')
@@ -120,6 +149,7 @@
     @include('data_programs.partials.claim', [
         'status' => ['label' => $dp->status_potong_purchase ?: 'BISA DI POTONG', 'tone' => 'emerald'],
         'rows' => $rows,
+        'taxCells' => $taxCells,
         'documents' => $documents,
         'compact' => $role === 'pajak',
     ])
@@ -134,34 +164,46 @@
         <input type="hidden" name="role" value="{{ $role }}">
 
         @if($role === 'pajak')
-            <div class="space-y-4">
-                <div>
-                    <div class="grid grid-cols-2 gap-3">
+            <div class="space-y-3">
+                <div class="grid grid-cols-1 {{ (int) $dp->company_id !== 1 ? 'sm:grid-cols-3' : 'sm:grid-cols-2' }} gap-2.5">
+                    @if((int) $dp->company_id !== 1)
                         <div>
-                            <label for="cek_pajak_tarif" class="block text-xs font-medium text-gray-700 mb-2">Cek Pajak</label>
-                            <input type="text" id="cek_pajak_tarif" name="cek_pajak_tarif" required maxlength="100" autocomplete="off"
-                                   value="{{ old('cek_pajak_tarif', $dp->cek_pajak_tarif) }}"
-                                   placeholder="mis. 15.000"
-                                   class="{{ $inputClass }} {{ $errors->has('cek_pajak_tarif') ? 'border-red-400' : 'border-gray-200' }}">
+                            <label for="cek_ppn" class="block text-xs font-medium text-gray-700 mb-1">Cek PPN</label>
+                            <input type="text" id="cek_ppn" name="cek_ppn" maxlength="100" autocomplete="off"
+                                   value="{{ old('cek_ppn', $dp->ket_faktur_pajak) }}"
+                                   placeholder="mis. FP SESUAI"
+                                   class="{{ $inputClass }} {{ $errors->has('cek_ppn') ? 'border-red-400' : 'border-gray-200' }}">
+                            @error('cek_ppn')
+                                <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                            @enderror
                         </div>
-                        <div>
-                            <label for="selisih" class="block text-xs font-medium text-gray-700 mb-2">Selisih <span class="font-normal text-gray-500">(otomatis, boleh diubah)</span></label>
-                            <input type="text" id="selisih" name="selisih" inputmode="decimal" maxlength="30" autocomplete="off"
-                                   value="{{ old('selisih', $dp->tax_checked_at || $dp->selisih ? number_format((float) $dp->selisih, 0, ',', '.') : '') }}"
-                                   placeholder="mis. 0"
-                                   class="{{ $inputClass }} {{ $errors->has('selisih') ? 'border-red-400' : 'border-gray-200' }}">
-                        </div>
+                    @endif
+
+                    <div>
+                        <label for="cek_pajak_tarif" class="block text-xs font-medium text-gray-700 mb-1">{{ (int) $dp->company_id !== 1 ? 'Cek PPh' : 'Cek Pajak' }}</label>
+                        <input type="text" id="cek_pajak_tarif" name="cek_pajak_tarif" required maxlength="100" autocomplete="off"
+                               value="{{ old('cek_pajak_tarif', $dp->cek_pajak_tarif) }}"
+                               placeholder="mis. {{ number_format((float) ($dp->nilai_pph ?? 0), 0, ',', '.') }}"
+                               class="{{ $inputClass }} {{ $errors->has('cek_pajak_tarif') ? 'border-red-400' : 'border-gray-200' }}">
+                        @error('cek_pajak_tarif')
+                            <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                        @enderror
                     </div>
-                    @error('cek_pajak_tarif')
-                        <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
-                    @enderror
-                    @error('selisih')
-                        <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
-                    @enderror
+
+                    <div>
+                        <label for="selisih" class="block text-xs font-medium text-gray-700 mb-1">Selisih <span class="font-normal text-gray-400">(otomatis)</span></label>
+                        <input type="text" id="selisih" name="selisih" inputmode="decimal" maxlength="30" autocomplete="off"
+                               value="{{ old('selisih', $dp->tax_checked_at || $dp->selisih ? number_format((float) $dp->selisih, 0, ',', '.') : '') }}"
+                               placeholder="mis. 0"
+                               class="{{ $inputClass }} {{ $errors->has('selisih') ? 'border-red-400' : 'border-gray-200' }}">
+                        @error('selisih')
+                            <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                        @enderror
+                    </div>
                 </div>
 
                 <div>
-                    <label for="note_pph" class="block text-xs font-medium text-gray-700 mb-2">Note PPh</label>
+                    <label for="note_pph" class="block text-xs font-medium text-gray-700 mb-1">Note PPh</label>
                     <input type="text" id="note_pph" name="note_pph" maxlength="255" autocomplete="off"
                            value="{{ old('note_pph', $dp->note_pph) }}"
                            placeholder="mis. OK, kurang potong, salah tarif"
@@ -173,9 +215,10 @@
 
                 <button type="submit" name="action" value="cek_pajak" id="btn-submit-cek-pajak"
                         class="{{ $buttonClass }} bg-[#1769e0] hover:bg-[#1257c2] text-white">
-                    Simpan cek pajak
+                    {{ $isPreSettlementMsi ? 'Simpan cek pajak & teruskan ke Tim '.($transfer ? 'SCM' : 'AR') : 'Simpan cek pajak' }}
                 </button>
 
+                @if($settled)
                 <!-- Pilihan kembalikan ke AR bila dokumen/nominal bermasalah -->
                 <div class="pt-3 border-t border-gray-100">
                     <button type="button" id="btn-toggle-kembalikan" onclick="toggleKembalikanForm()"
@@ -206,6 +249,7 @@
                         </div>
                     </div>
                 </div>
+                @endif
             </div>
 
             <script>
@@ -243,7 +287,9 @@
                 })();
             </script>
         @elseif($role === 'ar')
-            @php($showPaymentForm = $errors->has('no_pembayaran') || old('no_pembayaran'))
+            @php($isMsi = (int) $dp->company_id !== 1)
+            @php($showPaymentForm = $errors->hasAny(['no_pembayaran', 'tgl_potong_tf']) || old('no_pembayaran') || old('tgl_potong_tf'))
+            @php($defaultCutDate = old('tgl_potong_tf') ?: (preg_match('/^\d{1,2}\/\d{1,2}\/\d{4}$/', trim((string) $dp->tgl_potong_tf)) ? \Illuminate\Support\Carbon::createFromFormat('n/j/Y', trim((string) $dp->tgl_potong_tf))->format('Y-m-d') : date('Y-m-d')))
 
             <!-- Langkah 1: pilihan aksi -->
             <div id="ar-actions" class="space-y-2 {{ $showPaymentForm ? 'hidden' : '' }}">
@@ -257,20 +303,34 @@
                 </button>
             </div>
 
-            <!-- Langkah 2: isi No. Pembayaran -->
+            <!-- Langkah 2: isi No. Referensi CN / No. Pembayaran & Tanggal Potong -->
             <div id="payment-form" class="{{ $showPaymentForm ? '' : 'hidden' }} space-y-4">
-                <div>
-                    <label for="no_pembayaran" class="block text-xs font-medium text-gray-700 mb-2">No. Pembayaran</label>
-                    <input type="text" id="no_pembayaran" name="no_pembayaran"
-                           value="{{ old('no_pembayaran', $dp->no_pembayaran) }}"
-                           placeholder="mis. PAY/2026/10/0001"
-                           maxlength="255"
-                           autocomplete="off"
-                           {{ $showPaymentForm ? 'required' : '' }}
-                           class="{{ $inputClass }} {{ $errors->has('no_pembayaran') ? 'border-red-400' : 'border-gray-200' }}">
-                    @error('no_pembayaran')
-                        <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
-                    @enderror
+                <div class="{{ $isMsi ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : '' }}">
+                    <div>
+                        <label for="no_pembayaran" class="block text-xs font-medium text-gray-700 mb-2">{{ $isMsi ? 'No. Referensi CN' : 'No. Pembayaran' }}</label>
+                        <input type="text" id="no_pembayaran" name="no_pembayaran"
+                               value="{{ old('no_pembayaran', $isMsi ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran) }}"
+                               placeholder="{{ $isMsi ? 'mis. 20210910147' : 'mis. PAY/2026/10/0001' }}"
+                               maxlength="255"
+                               autocomplete="off"
+                               {{ $showPaymentForm ? 'required' : '' }}
+                               class="{{ $inputClass }} {{ $errors->has('no_pembayaran') ? 'border-red-400' : 'border-gray-200' }}">
+                        @error('no_pembayaran')
+                            <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                        @enderror
+                    </div>
+
+                    @if($isMsi)
+                        <div>
+                            <label for="tgl_potong_tf" class="block text-xs font-medium text-gray-700 mb-2">Tanggal Potong</label>
+                            <input type="date" id="tgl_potong_tf" name="tgl_potong_tf"
+                                   value="{{ $defaultCutDate }}"
+                                   class="{{ $inputClass }} {{ $errors->has('tgl_potong_tf') ? 'border-red-400' : 'border-gray-200' }}">
+                            @error('tgl_potong_tf')
+                                <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                            @enderror
+                        </div>
+                    @endif
                 </div>
 
                 <div class="grid grid-cols-2 gap-2">

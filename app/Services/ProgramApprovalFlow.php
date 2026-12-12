@@ -29,6 +29,27 @@ class ProgramApprovalFlow
         'tax_checked' => 'Selesai',
     ];
 
+    /**
+     * Stages for the active company: MSI goes to Tim Pajak first right after BISA DI POTONG before AR/SCM.
+     *
+     * @return array<string, string>
+     */
+    public function stagesForCurrentCompany(): array
+    {
+        if (app(CompanyContext::class)->isLegacy()) {
+            return self::STAGES;
+        }
+
+        return [
+            'waiting_tax' => 'Menunggu Tim Pajak',
+            'approved' => 'Menunggu AR',
+            'awaiting_transfer' => 'Menunggu transfer SCM',
+            'postponed' => 'Ditunda dealer',
+            'cut' => 'Menunggu Tim Pajak',
+            'tax_checked' => 'Selesai',
+        ];
+    }
+
     private const READY = 'BISA DI POTONG';
 
     private const CUT = 'SUDAH POTONG';
@@ -68,7 +89,9 @@ class ProgramApprovalFlow
     {
         return $query->where(fn (Builder $q) => $q->whereIn('status_potong_purchase', [self::READY, ...self::SETTLED])
             ->orWhereIn('status_potong_ar', [...self::ANSWERED, ...self::SETTLED_BY_AR])
-            ->orWhereNotNull('telemarketing_notified_at'));
+            ->orWhereNotNull('telemarketing_notified_at')
+            ->orWhereNotNull('tax_notified_at')
+            ->orWhereNotNull('tax_checked_at'));
     }
 
     /**
@@ -92,8 +115,15 @@ class ProgramApprovalFlow
             'approved' => $notCut($query->where('status_potong_ar', self::APPROVED)),
             'awaiting_transfer' => $notCut($query->where('status_potong_ar', DataProgram::TRANSFER_APPROVED)),
             'postponed' => $notCut($query->where('status_potong_ar', self::POSTPONED)),
-            'waiting_approval' => $unanswered($query->whereNotNull('telemarketing_notified_at')),
-            'waiting_telemarketing' => $unanswered($query->where('status_potong_purchase', self::READY)->whereNull('telemarketing_notified_at')),
+            'waiting_tax' => $unanswered($query)
+                ->where('company_id', '!=', 1)
+                ->whereNot($taxChecked)
+                ->where(fn (Builder $q) => $q->where('status_potong_purchase', self::READY)->orWhereNotNull('tax_notified_at')),
+            'waiting_approval' => $unanswered($query)->whereNotNull('telemarketing_notified_at'),
+            'waiting_telemarketing' => $unanswered($query)
+                ->where('status_potong_purchase', self::READY)
+                ->whereNull('telemarketing_notified_at')
+                ->where('company_id', 1),
             default => $query,
         };
     }
@@ -101,15 +131,32 @@ class ProgramApprovalFlow
     public function stage(DataProgram $row): string
     {
         $ar = strtoupper(trim((string) $row->status_potong_ar));
+        $purchase = strtoupper(trim((string) $row->status_potong_purchase));
 
-        return match (true) {
-            in_array(strtoupper(trim((string) $row->status_potong_purchase)), self::SETTLED, true) || in_array($ar, self::SETTLED_BY_AR, true) => $this->taxChecked($row) ? 'tax_checked' : 'cut',
-            $ar === self::APPROVED => 'approved',
-            $ar === DataProgram::TRANSFER_APPROVED => 'awaiting_transfer',
-            $ar === self::POSTPONED => 'postponed',
-            $row->telemarketing_notified_at !== null => 'waiting_approval',
-            default => 'waiting_telemarketing',
-        };
+        if (in_array($purchase, self::SETTLED, true) || in_array($ar, self::SETTLED_BY_AR, true)) {
+            return $this->taxChecked($row) ? 'tax_checked' : 'cut';
+        }
+
+        if ($ar === self::APPROVED) {
+            return 'approved';
+        }
+        if ($ar === DataProgram::TRANSFER_APPROVED) {
+            return 'awaiting_transfer';
+        }
+        if ($ar === self::POSTPONED) {
+            return 'postponed';
+        }
+
+        if ((int) $row->company_id !== 1) {
+            if ($this->taxChecked($row)) {
+                return $row->isTransfer() ? 'awaiting_transfer' : 'approved';
+            }
+            if ($purchase === self::READY || $row->tax_notified_at !== null) {
+                return 'waiting_tax';
+            }
+        }
+
+        return $row->telemarketing_notified_at !== null ? 'waiting_approval' : 'waiting_telemarketing';
     }
 
     /**
@@ -148,6 +195,8 @@ class ProgramApprovalFlow
         $answer = $logs->filter(fn (ProgramApprovalLog $log) => in_array($log->event, [ProgramApprovalLog::APPROVED, ProgramApprovalLog::TRANSFER_APPROVED, ProgramApprovalLog::POSTPONED], true))->sortByDesc('id')->first();
         $scmCut = $latest(ProgramApprovalLog::SCM_CUT_NOTIFIED, true);
         $scmCutAttempt = $latest(ProgramApprovalLog::SCM_CUT_NOTIFIED);
+        $telemarketingCut = $latest(ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED, true);
+        $telemarketingCutAttempt = $latest(ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED);
         $tax = $latest(ProgramApprovalLog::TAX_NOTIFIED, true);
         $taxAttempt = $latest(ProgramApprovalLog::TAX_NOTIFIED);
         $taxCheck = $latest(ProgramApprovalLog::TAX_CHECKED);
@@ -164,51 +213,99 @@ class ProgramApprovalFlow
         $apName = trim((string) $apName) ?: 'Tim AP';
 
         $isTransfer = $row->isTransfer();
-        $directFromForm = $telemarketing === null && $row->telemarketing_notified_at === null && $answered && $answer?->actor === 'Form Program';
+        $directFromForm = $telemarketing === null && $row->telemarketing_notified_at === null && $answer?->actor === 'Form Program';
+        $isMsiTaxFirst = (int) $row->company_id !== 1 && ($directFromForm || $row->tax_notified_at !== null || $stage === 'waiting_tax' || in_array(strtoupper(trim((string) $row->tf_status)), ['POTONG', 'TF'], true));
+        if ($telemarketingName === null && $isMsiTaxFirst && ! $isTransfer) {
+            $telemarketingName = $row->resolvedTelemarketingContact()['name'];
+        }
+        $taxCheckNote = $taxChecked
+            ? trim(implode(' · ', array_filter([
+                filled($row->ket_faktur_pajak) ? "Cek PPN: {$row->ket_faktur_pajak}" : null,
+                'Cek PPh: '.($row->cek_pajak_tarif ?: '-'),
+                'Selisih: '.number_format((float) $row->selisih, 0, ',', '.'),
+                $row->note_pph ? "Note PPh: {$row->note_pph}" : null,
+            ])))
+            : null;
 
-        $steps = [
-            $this->step('ready', 'Klaim bisa dipotong', true, note: $row->cek_dokumen ? "Cek dokumen: {$row->cek_dokumen}" : null,
-                person: $row->cek_dokumen ? 'Dokumen '.strtolower(trim($row->cek_dokumen)) : null),
-            ...($directFromForm ? [
+        if ($isMsiTaxFirst) {
+            $steps = [
+                $this->step('ready', 'Klaim bisa dipotong', true, note: $row->cek_dokumen ? "Cek dokumen: {$row->cek_dokumen}" : null,
+                    person: $row->cek_dokumen ? 'Dokumen '.strtolower(trim($row->cek_dokumen)) : null),
                 $this->step('approval', 'Metode dipilih di Form Program', true,
                     log: $answer, person: 'Form Program',
                     note: $answer?->note ?: ($isTransfer ? 'Transfer ke rekening dealer' : 'Potong tagihan')),
-            ] : [
-                $this->step('telemarketing', 'Notifikasi WhatsApp ke Telemarketing', $telemarketing !== null || $row->telemarketing_notified_at !== null || $answered,
-                    log: $telemarketing ?? ($telemarketingFailed?->success === false ? $telemarketingFailed : null),
-                    at: $telemarketing?->created_at?->toIso8601String() ?? $row->telemarketing_notified_at?->toIso8601String(),
-                    failed: $telemarketing === null && $row->telemarketing_notified_at === null && ! $answered && $telemarketingFailed?->success === false,
-                    person: $telemarketingName, role: 'Telemarketing'),
-                $this->step('approval', $stage === 'postponed' ? 'Ditunda dealer' : 'Persetujuan dealer', $isCut || in_array($stage, ['approved', 'awaiting_transfer'], true),
-                    log: $answer, postponed: $stage === 'postponed', person: $telemarketingName, role: 'Telemarketing',
-                    note: $row->telemarketing_reminder_count > 0 ? "{$row->telemarketing_reminder_count} pengingat terkirim ke telemarketing" : null),
-            ]),
-            ...($isTransfer
-                ? $this->transferSteps($row, $latest, $stage, $isCut, $scmName)
-                : $this->cutSteps($row, $latest, $stage, $isCut, $arName)),
-            // Cabang info ke Tim SCM setelah AR memotong (paralel dengan permintaan cek PPh ke Tim Pajak)
-            ...(! $isTransfer ? [
-                $this->step('scm_cut', 'Info sudah potong ke Tim SCM', $isCut && ($scmCut !== null || $scmCutAttempt === null),
-                    log: $isCut ? ($scmCut ?? ($scmCutAttempt?->success === false ? $scmCutAttempt : null)) : null,
-                    failed: $isCut && $scmCut === null && $scmCutAttempt?->success === false,
-                    person: $scmName, role: 'SCM'),
-            ] : []),
-            // WA ke Tim Pajak terkirim otomatis saat AR memotong / SCM mentransfer; bisa dikirim ulang dari Riwayat Approval
-            $this->step('tax', 'Notifikasi WhatsApp ke Tim Pajak', $isCut && ($tax !== null || $row->tax_notified_at !== null || $taxChecked),
-                log: $isCut ? ($tax ?? ($taxAttempt?->success === false ? $taxAttempt : null)) : null,
-                at: $isCut ? ($tax?->created_at?->toIso8601String() ?? $row->tax_notified_at?->toIso8601String()) : null,
-                failed: $tax === null && $row->tax_notified_at === null && $isCut && ! $taxChecked && $taxAttempt?->success === false,
-                person: $taxName, role: 'Pajak'),
-            $this->step('tax_check', 'Dicek Tim Pajak', $taxChecked, log: $taxCheck,
-                note: $taxChecked ? 'Cek Pajak: '.($row->cek_pajak_tarif ?: '-').' · Selisih: '.number_format((float) $row->selisih, 0, ',', '.').($row->note_pph ? " · Note PPh: {$row->note_pph}" : '') : null,
-                at: $taxCheck?->created_at?->toIso8601String() ?? $row->tax_checked_at?->toIso8601String(),
-                person: $taxName, role: 'Pajak'),
-            // Hasil cek pajak dikirim otomatis ke Tim AP; baris lama (sudah ke SCM atau dari spreadsheet) tetap dianggap selesai
-            $this->step('ap', 'Notifikasi WhatsApp ke Tim AP', $taxChecked && ($ap !== null || $legacyScm !== null || ! $checkedThroughLink),
-                log: $taxChecked ? ($ap ?? ($apAttempt?->success === false ? $apAttempt : $legacyScm)) : null,
-                failed: $ap === null && $legacyScm === null && $checkedThroughLink && $apAttempt?->success === false,
-                person: $apName, role: 'AP'),
-        ];
+                $this->step('tax', 'Notifikasi WhatsApp ke Tim Pajak', $tax !== null || $row->tax_notified_at !== null || $taxChecked,
+                    log: $tax ?? ($taxAttempt?->success === false ? $taxAttempt : null),
+                    at: $tax?->created_at?->toIso8601String() ?? $row->tax_notified_at?->toIso8601String(),
+                    failed: $tax === null && $row->tax_notified_at === null && ! $taxChecked && $taxAttempt?->success === false,
+                    person: $taxName, role: 'Pajak'),
+                $this->step('tax_check', 'Dicek Tim Pajak (PPN & PPh)', $taxChecked, log: $taxCheck,
+                    note: $taxCheckNote,
+                    at: $taxCheck?->created_at?->toIso8601String() ?? $row->tax_checked_at?->toIso8601String(),
+                    person: $taxName, role: 'Pajak'),
+                ...($isTransfer
+                    ? $this->transferSteps($row, $latest, $stage, $isCut, $scmName)
+                    : $this->cutSteps($row, $latest, $stage, $isCut, $arName)),
+                ...(! $isTransfer ? [
+                    $this->step('scm_cut', 'Info sudah potong ke Tim SCM', $isCut && ($scmCut !== null || $scmCutAttempt === null),
+                        log: $isCut ? ($scmCut ?? ($scmCutAttempt?->success === false ? $scmCutAttempt : null)) : null,
+                        failed: $isCut && $scmCut === null && $scmCutAttempt?->success === false,
+                        person: $scmName, role: 'SCM'),
+                    $this->step('telemarketing_cut', 'Info sudah potong ke Telemarketing', $isCut && ($telemarketingCut !== null || $telemarketingCutAttempt === null),
+                        log: $isCut ? ($telemarketingCut ?? ($telemarketingCutAttempt?->success === false ? $telemarketingCutAttempt : null)) : null,
+                        failed: $isCut && $telemarketingCut === null && $telemarketingCutAttempt?->success === false,
+                        person: $telemarketingName, role: 'Telemarketing'),
+                ] : []),
+                $this->step('ap', 'Notifikasi WhatsApp ke Tim AP', $isCut && $taxChecked && ($ap !== null || $legacyScm !== null || ! $checkedThroughLink),
+                    log: ($isCut && $taxChecked) ? ($ap ?? ($apAttempt?->success === false ? $apAttempt : $legacyScm)) : null,
+                    failed: $ap === null && $legacyScm === null && $isCut && $checkedThroughLink && $apAttempt?->success === false,
+                    person: $apName, role: 'AP'),
+            ];
+        } else {
+            $steps = [
+                $this->step('ready', 'Klaim bisa dipotong', true, note: $row->cek_dokumen ? "Cek dokumen: {$row->cek_dokumen}" : null,
+                    person: $row->cek_dokumen ? 'Dokumen '.strtolower(trim($row->cek_dokumen)) : null),
+                ...($directFromForm ? [
+                    $this->step('approval', 'Metode dipilih di Form Program', true,
+                        log: $answer, person: 'Form Program',
+                        note: $answer?->note ?: ($isTransfer ? 'Transfer ke rekening dealer' : 'Potong tagihan')),
+                ] : [
+                    $this->step('telemarketing', 'Notifikasi WhatsApp ke Telemarketing', $telemarketing !== null || $row->telemarketing_notified_at !== null || $answered,
+                        log: $telemarketing ?? ($telemarketingFailed?->success === false ? $telemarketingFailed : null),
+                        at: $telemarketing?->created_at?->toIso8601String() ?? $row->telemarketing_notified_at?->toIso8601String(),
+                        failed: $telemarketing === null && $row->telemarketing_notified_at === null && ! $answered && $telemarketingFailed?->success === false,
+                        person: $telemarketingName, role: 'Telemarketing'),
+                    $this->step('approval', $stage === 'postponed' ? 'Ditunda dealer' : 'Persetujuan dealer', $isCut || in_array($stage, ['approved', 'awaiting_transfer'], true),
+                        log: $answer, postponed: $stage === 'postponed', person: $telemarketingName, role: 'Telemarketing',
+                        note: $row->telemarketing_reminder_count > 0 ? "{$row->telemarketing_reminder_count} pengingat terkirim ke telemarketing" : null),
+                ]),
+                ...($isTransfer
+                    ? $this->transferSteps($row, $latest, $stage, $isCut, $scmName)
+                    : $this->cutSteps($row, $latest, $stage, $isCut, $arName)),
+                // Cabang info ke Tim SCM setelah AR memotong (paralel dengan permintaan cek PPh ke Tim Pajak)
+                ...(! $isTransfer ? [
+                    $this->step('scm_cut', 'Info sudah potong ke Tim SCM', $isCut && ($scmCut !== null || $scmCutAttempt === null),
+                        log: $isCut ? ($scmCut ?? ($scmCutAttempt?->success === false ? $scmCutAttempt : null)) : null,
+                        failed: $isCut && $scmCut === null && $scmCutAttempt?->success === false,
+                        person: $scmName, role: 'SCM'),
+                ] : []),
+                // WA ke Tim Pajak terkirim otomatis saat AR memotong / SCM mentransfer; bisa dikirim ulang dari Riwayat Approval
+                $this->step('tax', 'Notifikasi WhatsApp ke Tim Pajak', $isCut && ($tax !== null || $row->tax_notified_at !== null || $taxChecked),
+                    log: $isCut ? ($tax ?? ($taxAttempt?->success === false ? $taxAttempt : null)) : null,
+                    at: $isCut ? ($tax?->created_at?->toIso8601String() ?? $row->tax_notified_at?->toIso8601String()) : null,
+                    failed: $tax === null && $row->tax_notified_at === null && $isCut && ! $taxChecked && $taxAttempt?->success === false,
+                    person: $taxName, role: 'Pajak'),
+                $this->step('tax_check', 'Dicek Tim Pajak', $taxChecked, log: $taxCheck,
+                    note: $taxChecked ? 'Cek Pajak: '.($row->cek_pajak_tarif ?: '-').' · Selisih: '.number_format((float) $row->selisih, 0, ',', '.').($row->note_pph ? " · Note PPh: {$row->note_pph}" : '') : null,
+                    at: $taxCheck?->created_at?->toIso8601String() ?? $row->tax_checked_at?->toIso8601String(),
+                    person: $taxName, role: 'Pajak'),
+                // Hasil cek pajak dikirim otomatis ke Tim AP; baris lama (sudah ke SCM atau dari spreadsheet) tetap dianggap selesai
+                $this->step('ap', 'Notifikasi WhatsApp ke Tim AP', $taxChecked && ($ap !== null || $legacyScm !== null || ! $checkedThroughLink),
+                    log: $taxChecked ? ($ap ?? ($apAttempt?->success === false ? $apAttempt : $legacyScm)) : null,
+                    failed: $ap === null && $legacyScm === null && $checkedThroughLink && $apAttempt?->success === false,
+                    person: $apName, role: 'AP'),
+            ];
+        }
 
         // Langkah pertama yang belum selesai adalah posisi baris saat ini.
         // Cabang info potong ke SCM berjalan paralel setelah AR memotong sehingga kegagalannya tidak menghalangi langkah Tim Pajak.
@@ -220,7 +317,7 @@ class ProgramApprovalFlow
                 continue;
             }
 
-            if ($step['key'] === 'scm_cut') {
+            if (in_array($step['key'], ['scm_cut', 'telemarketing_cut'], true)) {
                 continue;
             }
 

@@ -869,12 +869,16 @@
         >
           <div class="space-y-2">
             <label class="block text-sm sm:text-base font-medium text-gray-900">
-              AGREEMENT <span v-if="!usesMasterAgreement" class="text-rose-500">*</span>
+              AGREEMENT
+              <span v-if="!isMsiCompany && !usesMasterAgreement" class="text-rose-500">*</span>
+              <span v-else-if="isMsiCompany" class="text-xs font-normal text-gray-400">(Opsional)</span>
             </label>
             <p class="text-xs text-gray-500">
-              {{ usesMasterAgreement
-                ? 'Agreement toko ini sudah ada di data master, jadi tidak perlu diunggah. Unggah file hanya kalau agreement-nya mau diganti.'
-                : 'Upload 1 file yang didukung: PDF, drawing, atau image. Maks 10 GB.' }}
+              {{ isMsiCompany
+                ? 'Opsional — upload 1 file PDF, drawing, atau image bila ada (Maks 10 GB).'
+                : (usesMasterAgreement
+                  ? 'Agreement toko ini sudah ada di data master, jadi tidak perlu diunggah. Unggah file hanya kalau agreement-nya mau diganti.'
+                  : 'Upload 1 file yang didukung: PDF, drawing, atau image. Maks 10 GB.') }}
             </p>
           </div>
 
@@ -1956,7 +1960,7 @@ function validateAllFields() {
     validationErrors.credit_note = '';
   }
 
-  if (!files.agreement && !usesMasterAgreement.value) {
+  if (!isMsiCompany.value && !files.agreement && !usesMasterAgreement.value) {
     validationErrors.agreement = 'Dokumen Agreement wajib diunggah.';
     isValid = false;
   } else {

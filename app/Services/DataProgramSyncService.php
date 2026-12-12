@@ -478,7 +478,7 @@ class DataProgramSyncService
         if (! app(CompanyContext::class)->isLegacy()) {
             if (blank($dp?->msi_tanggal_program) && filled($shareCnDateStr)) {
                 try {
-                    $attributes['msi_tanggal_program'] = Carbon::parse($shareCnDateStr)->format('j/n/Y');
+                    $attributes['msi_tanggal_program'] = Carbon::parse($shareCnDateStr)->format('n/j/Y');
                 } catch (\Throwable) {
                     $attributes['msi_tanggal_program'] = $shareCnDateStr;
                 }

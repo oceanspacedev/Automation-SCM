@@ -111,17 +111,20 @@ class DataProgram extends Model
     }
 
     /**
-     * Days since a date written as "2026-10-15" or "15/10/2026" (day first, as in the spreadsheet), or null when it
-     * isn't such a date. Lama Pending counts from Tgl Share CN this way.
+     * Days since a date written as "2026-10-15", "15/10/2026" (day first), or "10/7/2026" (month first when $monthFirst
+     * is true and the first number is <= 12).
      */
-    public static function daysSince(?string $date): ?int
+    public static function daysSince(?string $date, bool $monthFirst = false): ?int
     {
         $date = trim((string) $date);
 
         if (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})/', $date, $m)) {
             [$year, $month, $day] = [(int) $m[1], (int) $m[2], (int) $m[3]];
         } elseif (preg_match('#^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$#', $date, $m)) {
-            [$day, $month, $year] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+            $first = (int) $m[1];
+            $second = (int) $m[2];
+            $year = (int) $m[3];
+            [$month, $day] = ($monthFirst && $first <= 12) ? [$first, $second] : [$second, $first];
         } else {
             return null;
         }
@@ -130,16 +133,41 @@ class DataProgram extends Model
     }
 
     /**
-     * Lama Pending is the difference in calendar days: Today() - Tgl Share CN.
+     * Date from which Lama Pending (DAY) is counted: in MSI uses Tanggal Program (M/d/Y) when filled, else Tgl Share CN.
+     */
+    public function pendingSourceDate(): ?string
+    {
+        if ((int) $this->company_id !== 1 && filled($this->msi_tanggal_program)) {
+            return $this->msi_tanggal_program;
+        }
+
+        return $this->tgl_share_cn;
+    }
+
+    /**
+     * Calendar days elapsed from pendingSourceDate() to today.
+     */
+    public function pendingDays(): ?int
+    {
+        $sourceDate = $this->pendingSourceDate();
+        if (blank($sourceDate)) {
+            return null;
+        }
+
+        $usesMsiTanggalProgram = (int) $this->company_id !== 1 && filled($this->msi_tanggal_program);
+
+        return self::daysSince($sourceDate, monthFirst: $usesMsiTanggalProgram);
+    }
+
+    /**
+     * Lama Pending is the difference in calendar days: Today() - Tanggal Program (MSI) / Tgl Share CN (CV TOP).
      * Equivalent to Excel formula: =DAYS(TODAY(), [Tgl Share CN]).
      */
     public function getLamaPendingAttribute($value): ?string
     {
-        if (filled($this->tgl_share_cn)) {
-            $days = self::daysSince($this->tgl_share_cn);
-            if ($days !== null) {
-                return (string) $days;
-            }
+        $days = $this->pendingDays();
+        if ($days !== null) {
+            return (string) $days;
         }
 
         return $value !== null && $value !== '' ? (string) $value : null;
@@ -152,11 +180,9 @@ class DataProgram extends Model
     public function getKeteranganAttribute($value): ?string
     {
         if (empty($value) || in_array($value, ['LEBIH DARI 30 HARI', 'KURANG DARI 30 HARI'], true)) {
-            if (filled($this->tgl_share_cn)) {
-                $days = self::daysSince($this->tgl_share_cn);
-                if ($days !== null) {
-                    return self::agingKeterangan($days);
-                }
+            $days = $this->pendingDays();
+            if ($days !== null) {
+                return self::agingKeterangan($days);
             }
         }
 
@@ -278,6 +304,23 @@ class DataProgram extends Model
     }
 
     /**
+     * Resolve the active MSI PPh rate label (PPH 23 2%, PPH 23 15%, or PPH 21 2,5%) and amount.
+     *
+     * @return array{label: string, amount: float, rate: ?string}
+     */
+    public function msiPphDisplay(): array
+    {
+        $breakdown = $this->msiTaxBreakdown();
+
+        return match (true) {
+            $breakdown['pph23_2'] !== null => ['label' => 'PPH 23 2%', 'amount' => $breakdown['pph23_2'], 'rate' => 'PPH 23 2%'],
+            $breakdown['pph23_15'] !== null => ['label' => 'PPH 23 15%', 'amount' => $breakdown['pph23_15'], 'rate' => 'PPH 23 15%'],
+            $breakdown['pph21'] !== null => ['label' => 'PPH 21 2,5%', 'amount' => $breakdown['pph21'], 'rate' => 'PPH 21 2,5%'],
+            default => ['label' => 'PPh', 'amount' => (float) ($this->nilai_pph ?? 0), 'rate' => null],
+        };
+    }
+
+    /**
      * Match Remark II only when it explicitly names one of the 6 tax categories (ignoring program titles stored there).
      *
      * @return array{category: string, npwp_type: string, pph_type: string, pph_column: ?string, has_dpp: bool, has_ppn: bool}|null
@@ -290,5 +333,59 @@ class DataProgram extends Model
         }
 
         return self::resolveMsiTaxSpec($remark);
+    }
+
+    /**
+     * Resolve telemarketing name & WhatsApp number from this row, fallback to Master Dealer or Master Telemarketing.
+     *
+     * @return array{name: ?string, phone: ?string}
+     */
+    public function resolvedTelemarketingContact(): array
+    {
+        $clean = static fn (?string $value): ?string => filled($value) && trim($value) !== '-' ? trim($value) : null;
+
+        $name = $clean($this->telemarketing);
+        $phone = $clean($this->telemarketing_phone);
+
+        if ($phone === null || $name === null) {
+            $dealerQuery = Dealer::withoutGlobalScope('area');
+            if ($this->company_id) {
+                $dealerQuery->withoutGlobalScope('company')->where('company_id', (int) $this->company_id);
+            }
+
+            $dealer = null;
+            if ($clean($this->kode_bt) !== null) {
+                $dealer = (clone $dealerQuery)->where('kode_bt', trim((string) $this->kode_bt))->first();
+            }
+            if ($dealer === null && $clean($this->dealer_name) !== null) {
+                $dealer = (clone $dealerQuery)->where('dealer_name', trim((string) $this->dealer_name))->first();
+            }
+
+            if ($dealer !== null) {
+                $name ??= $clean($dealer->telemarketing);
+                $phone ??= $clean($dealer->telemarketing_phone);
+            }
+        }
+
+        if ($phone === null || $name === null) {
+            $region = strtoupper(trim((string) ($this->region ?: $this->big_region)));
+            if ($region !== '' && $region !== '-') {
+                $tmQuery = TelemarketingContact::query();
+                if ($this->company_id) {
+                    $tmQuery->withoutGlobalScope('company')->where('company_id', (int) $this->company_id);
+                }
+
+                $master = $tmQuery->where('region', $region)->where('is_active', true)->first();
+                if ($master !== null) {
+                    $name ??= $clean($master->name);
+                    $phone ??= $clean($master->whatsapp);
+                }
+            }
+        }
+
+        return [
+            'name' => $name,
+            'phone' => $phone,
+        ];
     }
 }

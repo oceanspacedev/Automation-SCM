@@ -1233,15 +1233,16 @@ class ProgramReconciliationService
         }
 
         $isPkp = $this->isPkp($dataProgram, $sub);
+        $requireAgr = (int) ($dataProgram->company_id ?: $sub->company_id ?: app(CompanyContext::class)->id()) === 1;
         if ($isPkp && $hasFaktur) {
             $fakturComparison = $this->compareFakturForSubmission($dataProgram, $sub);
             if ($fakturComparison['evaluated']) {
                 $score += $fakturComparison['matches'] ? 15 : -15;
             }
         }
-        if ($isPkp && $hasCn && $hasAgr && $hasFaktur) {
+        if ($isPkp && $hasCn && (! $requireAgr || $hasAgr) && $hasFaktur) {
             $score += 30; // Complete documents for PKP
-        } elseif (! $isPkp && $hasCn && $hasAgr) {
+        } elseif (! $isPkp && $hasCn && (! $requireAgr || $hasAgr)) {
             $score += 25; // Complete documents for Non-PKP
         }
 
@@ -1563,13 +1564,14 @@ class ProgramReconciliationService
         }
 
         // 4. Missing Documents Summary based on PKP status
-        // PKP (Badan & Pribadi PKP) requires CN, AGR, and FAKTUR.
-        // NON-PKP only requires CN and AGR (Faktur Pajak is not required).
+        // PKP (Badan & Pribadi PKP) requires CN and FAKTUR (plus AGR in CV TOP; optional in MSI).
+        // NON-PKP requires CN (plus AGR in CV TOP; Faktur Pajak is not required).
+        $requireAgr = (int) ($dataProgram->company_id ?: $submission->company_id ?: app(CompanyContext::class)->id()) === 1;
         $missingDocs = [];
         if (! $hasCn) {
             $missingDocs[] = 'CN';
         }
-        if (! $hasAgr) {
+        if ($requireAgr && ! $hasAgr) {
             $missingDocs[] = 'AGR';
         }
         if ($isPkp && ! $hasFaktur) {
@@ -2097,7 +2099,8 @@ class ProgramReconciliationService
     }
 
     /**
-     * In MSI, when the form already chose Potong or Transfer, route directly to AR or SCM without going through Telemarketing.
+     * In MSI, when the form already chose Potong or Transfer, record the method and route to Tim Pajak first (to verify
+     * PPN & PPh) before forwarding to AR or SCM.
      */
     protected function applyMsiDirectSettlement(DataProgram $dp, ProgramSubmission $submission): void
     {
@@ -2120,83 +2123,63 @@ class ProgramReconciliationService
 
         if ($method === 'potong') {
             $dp->update([
-                'status_potong_ar' => 'DEALER SETUJU (PROSES AR)',
                 'tf_status' => 'POTONG',
             ]);
-            ProgramApprovalLog::record($dp, ProgramApprovalLog::APPROVED, actor: 'Form Program', note: 'Potong tagihan (dipilih di Form Program)', submission: $submission);
-
-            $alreadyNotified = ProgramApprovalLog::query()
-                ->where('data_program_id', $dp->id)
-                ->where('event', ProgramApprovalLog::AR_NOTIFIED)
-                ->where('success', true)
-                ->exists();
-
-            if (! $alreadyNotified) {
-                try {
-                    $arNotification = $whatsApp->sendDataProgramClaimNotificationToAr($dp);
-                } catch (\Throwable $e) {
-                    $arNotification = ['success' => false, 'message' => $e->getMessage()];
-                }
-
-                if (! ($arNotification['success'] ?? false)) {
-                    Log::warning("Gagal auto-forward WA ke AR untuk DataProgram ID {$dp->id}: ".($arNotification['message'] ?? 'Unknown error'));
-                }
-
+            if (! ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::APPROVED)->exists()) {
                 ProgramApprovalLog::record(
                     $dp,
-                    ProgramApprovalLog::AR_NOTIFIED,
-                    (bool) ($arNotification['success'] ?? false),
-                    actor: ProgramApprovalLog::AUTOMATIC,
-                    recipient: ProgramApprovalLog::arRecipient($dp),
-                    note: $arNotification['message'] ?? null,
+                    ProgramApprovalLog::APPROVED,
+                    actor: 'Form Program',
+                    note: 'Potong tagihan (dipilih di Form Program — menunggu cek Pajak)',
                     submission: $submission,
                 );
             }
-
-            return;
+        } else {
+            $ktpUrl = trim((string) ($settlement['ktp_npwp_url'] ?? ''));
+            $dp->update([
+                'tf_status' => 'TF',
+                'bank' => trim((string) ($settlement['bank'] ?? '')),
+                'norek' => trim((string) ($settlement['norek'] ?? '')),
+                'namrek' => trim((string) ($settlement['namrek'] ?? '')),
+                'cek_evidance' => $ktpUrl !== '' ? $ktpUrl : $dp->cek_evidance,
+            ]);
+            if (! ProgramApprovalLog::where('data_program_id', $dp->id)->where('event', ProgramApprovalLog::TRANSFER_APPROVED)->exists()) {
+                ProgramApprovalLog::record(
+                    $dp,
+                    ProgramApprovalLog::TRANSFER_APPROVED,
+                    actor: 'Form Program',
+                    note: "Transfer ke {$dp->bank} {$dp->norek} a.n. {$dp->namrek} (menunggu cek Pajak)",
+                    submission: $submission,
+                );
+            }
         }
 
-        $ktpUrl = trim((string) ($settlement['ktp_npwp_url'] ?? ''));
-        $dp->update([
-            'status_potong_ar' => DataProgram::TRANSFER_APPROVED,
-            'tf_status' => 'TF',
-            'bank' => trim((string) ($settlement['bank'] ?? '')),
-            'norek' => trim((string) ($settlement['norek'] ?? '')),
-            'namrek' => trim((string) ($settlement['namrek'] ?? '')),
-            'cek_evidance' => $ktpUrl !== '' ? $ktpUrl : $dp->cek_evidance,
-        ]);
-        ProgramApprovalLog::record(
-            $dp,
-            ProgramApprovalLog::TRANSFER_APPROVED,
-            actor: 'Form Program',
-            note: "Transfer ke {$dp->bank} {$dp->norek} a.n. {$dp->namrek}",
-            submission: $submission,
-        );
-
-        $alreadyNotified = ProgramApprovalLog::query()
+        $alreadyTaxNotified = ProgramApprovalLog::query()
             ->where('data_program_id', $dp->id)
-            ->where('event', ProgramApprovalLog::SCM_TRANSFER_NOTIFIED)
+            ->where('event', ProgramApprovalLog::TAX_NOTIFIED)
             ->where('success', true)
             ->exists();
 
-        if (! $alreadyNotified) {
+        if (! $alreadyTaxNotified) {
             try {
-                $scmNotification = $whatsApp->sendDataProgramTransferRequestToScm($dp);
+                $taxNotification = $whatsApp->sendDataProgramTaxCheckNotification($dp);
             } catch (\Throwable $e) {
-                $scmNotification = ['success' => false, 'message' => $e->getMessage()];
+                $taxNotification = ['success' => false, 'message' => $e->getMessage()];
             }
 
-            if (! ($scmNotification['success'] ?? false)) {
-                Log::warning("Gagal auto-forward WA permintaan transfer ke SCM untuk DataProgram ID {$dp->id}: ".($scmNotification['message'] ?? 'Unknown error'));
+            if ($taxNotification['success'] ?? false) {
+                $dp->forceFill(['tax_notified_at' => now()])->save();
+            } else {
+                Log::warning("Gagal auto-forward WA cek pajak untuk DataProgram ID {$dp->id}: ".($taxNotification['message'] ?? 'Unknown error'));
             }
 
             ProgramApprovalLog::record(
                 $dp,
-                ProgramApprovalLog::SCM_TRANSFER_NOTIFIED,
-                (bool) ($scmNotification['success'] ?? false),
+                ProgramApprovalLog::TAX_NOTIFIED,
+                (bool) ($taxNotification['success'] ?? false),
                 actor: ProgramApprovalLog::AUTOMATIC,
-                recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::SCM),
-                note: $scmNotification['message'] ?? null,
+                recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::TAX),
+                note: $taxNotification['message'] ?? null,
                 submission: $submission,
             );
         }

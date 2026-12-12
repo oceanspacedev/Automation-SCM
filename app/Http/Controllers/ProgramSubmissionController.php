@@ -1348,7 +1348,7 @@ class ProgramSubmissionController extends Controller
             }],
             'namrek' => [$isMsi && $request->input('settlement_method') === 'transfer' ? 'required' : 'nullable', 'string', 'max:255', 'regex:/[\pL\pN]/u'],
             'ktp_npwp_file' => [$isMsi && $request->input('settlement_method') === 'transfer' ? 'required' : 'prohibited', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
-            'agreement_file' => [$masterAgreement ? 'nullable' : 'required_without:agreement_url', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
+            'agreement_file' => [$isMsi || $masterAgreement ? 'nullable' : 'required_without:agreement_url', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
             'tax_invoice_file' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
         ], [
             'program_name.required' => 'Nama Program wajib dipilih atau diisi.',

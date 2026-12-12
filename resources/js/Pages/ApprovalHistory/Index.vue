@@ -223,7 +223,7 @@
                   <div class="flex items-center justify-between gap-2">
                     <span :class="['font-medium text-xs', stepLabelClass(step.state)]">
                       {{ step.label }}
-                      <span v-if="step.key === 'scm_cut'" class="ml-1.5 px-1.5 py-0.5 rounded bg-gray-100 dark:bg-slate-800 text-[10px] font-normal text-gray-500 dark:text-slate-400">Cabang info</span>
+                      <span v-if="step.key === 'scm_cut' || step.key === 'telemarketing_cut'" class="ml-1.5 px-1.5 py-0.5 rounded bg-gray-100 dark:bg-slate-800 text-[10px] font-normal text-gray-500 dark:text-slate-400">Cabang info</span>
                     </span>
                     <span :class="['text-[10px] px-2 py-0.5 rounded-full font-medium', stepBadgeClass(step.state)]">
                       {{ stepStateLabel(step) }}
@@ -500,8 +500,17 @@ const availableRollbackTargets = computed(() => {
     ];
   }
 
+  if (currentStage === 'waiting_tax') {
+    return [
+      { value: 'approved', label: 'Alihkan ke Potong AR (Tim AR proses potong)' },
+      { value: 'awaiting_transfer', label: 'Alihkan ke Transfer SCM (Tim SCM proses transfer)' },
+      { value: 'postponed', label: 'Ditunda Dealer (Pending Dealer)' },
+    ];
+  }
+
   if (currentStage === 'approved') {
     return [
+      { value: 'waiting_tax', label: 'Kembalikan ke Tim Pajak (Cek ulang PPN & PPh)' },
       { value: 'awaiting_transfer', label: 'Alihkan ke Transfer SCM (Dealer minta transfer bank)' },
       { value: 'postponed', label: 'Ditunda Dealer (Pending Dealer)' },
       { value: 'waiting_telemarketing', label: 'Reset ke Awal (Belum ke Telemarketing)' },
@@ -510,6 +519,7 @@ const availableRollbackTargets = computed(() => {
 
   if (currentStage === 'awaiting_transfer') {
     return [
+      { value: 'waiting_tax', label: 'Kembalikan ke Tim Pajak (Cek ulang PPN & PPh)' },
       { value: 'approved', label: 'Alihkan ke Potong AR (Dealer minta potong piutang)' },
       { value: 'postponed', label: 'Ditunda Dealer (Pending Dealer)' },
       { value: 'waiting_telemarketing', label: 'Reset ke Awal (Belum ke Telemarketing)' },
@@ -539,12 +549,22 @@ const canRollback = computed(() => availableRollbackTargets.value.length > 0);
 // dan hasil cek PPh ke Tim AP bila belum terkirim
 const resendActions = computed(() => {
   const actions = [];
+  if (detail.value?.stage === 'waiting_tax') {
+    actions.push({ endpoint: 'send-wa-tax', label: 'Kirim WA cek pajak ke Tim Pajak' });
+  }
+  if (detail.value?.stage === 'approved') {
+    actions.push({ endpoint: 'send-wa-ar', label: 'Kirim WA ke Tim AR' });
+  }
   if (detail.value?.stage === 'awaiting_transfer') {
     actions.push({ endpoint: 'send-wa-scm-transfer', label: 'Kirim WA transfer ke Tim SCM' });
   }
   const scmCutStep = detail.value?.steps?.find((step) => step.key === 'scm_cut');
   if (['cut', 'tax_checked'].includes(detail.value?.stage) && scmCutStep && scmCutStep.state !== 'done') {
     actions.push({ endpoint: 'send-wa-scm', label: 'Kirim info potong ke Tim SCM' });
+  }
+  const tmCutStep = detail.value?.steps?.find((step) => step.key === 'telemarketing_cut');
+  if (['cut', 'tax_checked'].includes(detail.value?.stage) && tmCutStep && tmCutStep.state !== 'done') {
+    actions.push({ endpoint: 'send-wa-telemarketing-cut', label: 'Kirim info potong ke Telemarketing' });
   }
   if (detail.value?.stage === 'cut') {
     actions.push({ endpoint: 'send-wa-tax', label: 'Kirim WA ke Tim Pajak' });
@@ -596,6 +616,7 @@ const STEP_SHORT_LABELS = {
   ar: 'Dikirim ke AR',
   cut: 'Dipotong AR',
   scm_cut: 'Info ke SCM',
+  telemarketing_cut: 'Info ke Telemarketing',
   scm_transfer: 'Dikirim ke SCM',
   transferred: 'Ditransfer SCM',
   tax: 'Dikirim ke Pajak',
@@ -638,6 +659,7 @@ const stepLabelClass = (state) => ({
 // Mode gelap: latar transparan berwarna, teks lebih terang, cincin redup (amber & emerald diatur di app.css)
 const stageBadgeClass = (value) => ({
   waiting_telemarketing: 'bg-gray-50 text-gray-600 ring-gray-200 dark:ring-slate-700',
+  waiting_tax: 'bg-teal-50 text-teal-700 ring-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:ring-teal-500/30',
   waiting_approval: 'bg-amber-50 text-amber-700 ring-amber-200 dark:ring-amber-500/30',
   postponed: 'bg-orange-50 text-orange-700 ring-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30',
   approved: 'bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30',

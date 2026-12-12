@@ -1637,14 +1637,6 @@ const msiBadgeClass = (value, field) => {
 };
 
 const msiCellValue = (row, column) => {
-  if (column.field === 'no_po_sj') {
-    const val = row.no_po_sj || row.invoice_number;
-    return val !== null && val !== undefined && val !== '' ? val : '-';
-  }
-  if (column.field === 'no_transaksi') {
-    const val = row.no_transaksi || row.no_pembayaran;
-    return val !== null && val !== undefined && val !== '' ? val : '-';
-  }
   const displayFieldMap = {
     dpp: 'msi_dpp_display',
     dpp_lain: 'msi_dpp_lain_display',

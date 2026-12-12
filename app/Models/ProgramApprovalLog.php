@@ -39,6 +39,8 @@ class ProgramApprovalLog extends Model
 
     public const SCM_CUT_NOTIFIED = 'scm_cut_notified';
 
+    public const TELEMARKETING_CUT_NOTIFIED = 'telemarketing_cut_notified';
+
     public const TAX_NOTIFIED = 'tax_notified';
 
     public const TAX_CHECKED = 'tax_checked';
@@ -110,6 +112,22 @@ class ProgramApprovalLog extends Model
         }
 
         return TeamContact::activeOf($team)->map(fn (TeamContact $contact) => "{$contact->name} {$contact->whatsapp}")->implode(', ') ?: null;
+    }
+
+    /**
+     * Who a WhatsApp to Telemarketing about a cut claim goes to: the given number, else Data Program / Master Dealer /
+     * Master Telemarketing contact.
+     */
+    public static function telemarketingRecipient(DataProgram $dataProgram, ?string $phone = null): ?string
+    {
+        $resolved = $dataProgram->resolvedTelemarketingContact();
+        $targetPhone = filled($phone) ? trim((string) $phone) : $resolved['phone'];
+
+        if (blank($targetPhone)) {
+            return $resolved['name'];
+        }
+
+        return trim(($resolved['name'] ? "{$resolved['name']} " : '').$targetPhone) ?: null;
     }
 
     /**
