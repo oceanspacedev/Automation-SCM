@@ -34,6 +34,7 @@ class ProgramApprovalController extends Controller
         ProgramApprovalLog::AR_NOTIFIED => 'Notifikasi WhatsApp ke AR',
         ProgramApprovalLog::CUT => 'Dipotong oleh AR',
         ProgramApprovalLog::SCM_CUT_NOTIFIED => 'Info sudah potong ke Tim SCM',
+        ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED => 'Info sudah potong ke Telemarketing',
         ProgramApprovalLog::SCM_TRANSFER_NOTIFIED => 'Notifikasi WhatsApp ke Tim SCM (transfer)',
         ProgramApprovalLog::TRANSFERRED => 'Ditransfer oleh Tim SCM',
         ProgramApprovalLog::TAX_NOTIFIED => 'Notifikasi WhatsApp ke Tim Pajak',
@@ -54,8 +55,10 @@ class ProgramApprovalController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $companyStages = $this->flow->stagesForCurrentCompany();
+
         $request->validate([
-            'stage' => ['nullable', Rule::in(['all', ...array_keys(ProgramApprovalFlow::STAGES)])],
+            'stage' => ['nullable', Rule::in(['all', ...array_keys($companyStages)])],
             'region' => ['nullable', 'string', 'max:100'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
@@ -98,9 +101,9 @@ class ProgramApprovalController extends Controller
                 'total' => $rows->total(),
             ],
             'regions' => $regions,
-            'stages' => ProgramApprovalFlow::STAGES,
+            'stages' => $companyStages,
             'counts' => ['all' => $rowsInFlow()->count()]
-                + collect(ProgramApprovalFlow::STAGES)->map(fn (string $label, string $stage) => $this->flow->whereStage($rowsInFlow(), $stage)->count())->all(),
+                + collect($companyStages)->map(fn (string $label, string $stage) => $this->flow->whereStage($rowsInFlow(), $stage)->count())->all(),
         ]);
     }
 
@@ -182,7 +185,7 @@ class ProgramApprovalController extends Controller
             'status_potong_purchase' => $row->status_potong_purchase,
             'status_potong_ar' => $row->status_potong_ar,
             'stage' => $stage,
-            'stage_label' => ProgramApprovalFlow::STAGES[$stage],
+            'stage_label' => $this->flow->stagesForCurrentCompany()[$stage] ?? ProgramApprovalFlow::STAGES[$stage] ?? 'Menunggu Tim Pajak',
             // Cara klaim diselesaikan: dipotong di order (AR) atau ditransfer (Tim SCM)
             'settlement' => in_array($stage, ['cut', 'tax_checked'], true) ? ($row->isTransfer() ? 'Done transfer' : 'Sudah potong') : null,
             'steps' => $this->flow->steps($row, $row->approvalLogs, $arName, $teamNames['tax'], $teamNames['scm'], $teamNames['ap']),
@@ -195,7 +198,7 @@ class ProgramApprovalController extends Controller
     public function rollback(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
-            'target_stage' => ['required', Rule::in(['approved', 'postponed', 'waiting_telemarketing', 'awaiting_transfer'])],
+            'target_stage' => ['required', Rule::in(['approved', 'postponed', 'waiting_telemarketing', 'waiting_tax', 'awaiting_transfer'])],
             'reason' => ['required', 'string', 'max:500'],
             'notify_ar' => ['nullable', 'boolean'],
             'notify_scm' => ['nullable', 'boolean'],
@@ -216,11 +219,25 @@ class ProgramApprovalController extends Controller
             'approved' => 'Menunggu AR',
             'postponed' => 'Ditunda Dealer (Pending)',
             'waiting_telemarketing' => 'Awal (Belum ke Telemarketing)',
+            'waiting_tax' => 'Menunggu Tim Pajak',
             'awaiting_transfer' => 'Menunggu Transfer SCM',
         ];
         $targetLabel = $stageLabels[$targetStage] ?? $targetStage;
 
         match ($targetStage) {
+            'waiting_tax' => $row->fill([
+                'status_potong_purchase' => 'BISA DI POTONG',
+                'status_potong_ar' => 'BELUM POTONG',
+                'no_pembayaran' => null,
+                'tgl_potong_tf' => null,
+                'tax_checked_at' => null,
+                'cek_pajak_tarif' => null,
+                'ket_faktur_pajak' => null,
+                'selisih' => 0,
+                'note_pph' => null,
+                'tax_notified_at' => null,
+                'scm_notified_at' => null,
+            ]),
             'approved' => $row->fill([
                 'status_potong_purchase' => 'BISA DI POTONG',
                 'status_potong_ar' => 'DEALER SETUJU (PROSES AR)',

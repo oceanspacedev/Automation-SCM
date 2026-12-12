@@ -1248,6 +1248,55 @@ class WhatsAppService
     }
 
     /**
+     * Inform the Telemarketing contact (Data Program / Master Dealer / Master Telemarketing) that AR has cut an MSI claim.
+     *
+     * @return array{success: bool, message: string, provider_id: ?string}
+     */
+    public function sendDataProgramCutInfoToTelemarketing(DataProgram $dp, ?string $overridePhone = null): array
+    {
+        $resolved = $dp->resolvedTelemarketingContact();
+        $cleanPhone = $this->formatPhone($overridePhone ?: $resolved['phone']);
+
+        if (empty($cleanPhone)) {
+            return [
+                'success' => false,
+                'message' => 'Nomor WhatsApp Telemarketing untuk dealer/region ini belum diisi di Data Program, Master Dealer, atau Master Telemarketing.',
+                'provider_id' => null,
+            ];
+        }
+
+        if (empty(config('services.wag.token'))) {
+            return [
+                'success' => false,
+                'message' => 'WAG_TOKEN belum dikonfigurasi pada sistem.',
+                'provider_id' => null,
+            ];
+        }
+
+        $result = $this->sendTeamText(
+            $cleanPhone,
+            $this->buildDataProgramCutInfoTelemarketingMessage($dp, $resolved['name']),
+            "DP-TM-CUT-INFO-{$dp->id}"
+        );
+
+        $who = trim(($resolved['name'] ?? '')." ({$cleanPhone})");
+
+        if ($result['success']) {
+            return [
+                'success' => true,
+                'message' => "Info klaim sudah dipotong {$dp->dealer_name} berhasil dikirim ke WhatsApp Telemarketing {$who}.",
+                'provider_id' => $result['provider_id'],
+            ];
+        }
+
+        return [
+            'success' => false,
+            'message' => "Gagal mengirim info potong ke WhatsApp Telemarketing {$who}: {$result['error']}",
+            'provider_id' => null,
+        ];
+    }
+
+    /**
      * Send the result of the tax check of a cut/transferred claim (Cek Pajak, Selisih, Note PPh) to the AP team
      * (Master Tim Pajak, SCM & AP).
      *
@@ -1384,7 +1433,6 @@ class WhatsAppService
                 return [
                     'success' => true,
                     'error' => null,
-                    'provider_id' => $data['data']['provider_message_id'] ?? ($data['data']['id'] ?? null),
                     'provider_id' => $gateway['provider_id'],
                     'message_id' => $gateway['message_id'],
                     'provider_status' => $gateway['provider_status'],
@@ -1396,41 +1444,80 @@ class WhatsAppService
                 $errorMessage .= ' ('.json_encode($data['errors']).')';
             }
 
-            return ['success' => false, 'error' => $errorMessage, 'provider_id' => null];
-
             return ['success' => false, 'error' => $errorMessage, 'provider_id' => null, 'message_id' => null, 'provider_status' => 'failed'];
         } catch (Exception $e) {
-            return ['success' => false, 'error' => 'Exception: '.$e->getMessage(), 'provider_id' => null];
-
             return ['success' => false, 'error' => 'Exception: '.$e->getMessage(), 'provider_id' => null, 'message_id' => null, 'provider_status' => 'failed'];
         }
     }
 
     /**
-     * Build the WhatsApp asking the tax team to check the PPh of a claim AR has cut.
+     * Format PPh label and Rupiah amount, showing the active MSI rate (PPH 23 2%, PPH 23 15%, PPH 21 2,5%) when known.
+     *
+     * @return array{label: string, formatted: string, rate: ?string}
+     */
+    private function formatDataProgramPph(DataProgram $dp): array
+    {
+        $rupiah = static fn (float $amount): string => 'Rp '.number_format($amount, 0, ',', '.');
+
+        if ((int) $dp->company_id !== 1) {
+            $display = $dp->msiPphDisplay();
+
+            return [
+                'label' => $display['label'],
+                'formatted' => $rupiah($display['amount']),
+                'rate' => $display['rate'],
+            ];
+        }
+
+        return [
+            'label' => 'PPh',
+            'formatted' => $rupiah((float) ($dp->nilai_pph ?? 0)),
+            'rate' => null,
+        ];
+    }
+
+    /**
+     * Build the WhatsApp asking the tax team to check PPN & PPh (before AR/SCM in MSI, or after AR cut in CV TOP).
      */
     public function buildDataProgramTaxCheckMessage(DataProgram $dp, string $confirmUrl, ?string $taxTeamName = null): string
     {
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
         $npwp = trim(($dp->npwp ?: '').' '.($dp->nama_npwp ? "({$dp->nama_npwp})" : ''));
+        $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
+        $isMsi = (int) $dp->company_id !== 1;
+        $isPreSettlementMsi = $isMsi
+            && ! in_array(strtoupper(trim((string) $dp->status_potong_purchase)), ['SUDAH POTONG', DataProgram::DONE_TRANSFER], true);
+        $cutRef = $isMsi ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
+
+        $header = $isPreSettlementMsi
+            ? '*CEK PAJAK KLAIM PROGRAM (PPN & PPh)*'
+            : ($transfer ? '*CEK PAJAK KLAIM SUDAH DITRANSFER (DATA PROGRAM)*' : '*CEK PAJAK KLAIM SUDAH DIPOTONG (DATA PROGRAM)*');
+
+        $intro = $isPreSettlementMsi
+            ? 'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah *BISA DI POTONG* (Metode: '.($transfer ? 'Transfer Tim SCM' : 'Potong Tagihan AR').'). Mohon cek *PPN dan PPh*-nya terlebih dahulu lewat tautan di bawah sebelum diteruskan ke Tim '.($transfer ? 'SCM' : 'AR').':'
+            : 'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah '.($transfer ? 'DITRANSFER oleh Tim SCM' : 'DIPOTONG oleh AR').'. Mohon cek PPh-nya, lalu isi Cek Pajak, Selisih, dan Note PPh lewat tautan di bawah:';
 
         $lines = [
-            $transfer ? '*CEK PAJAK KLAIM SUDAH DITRANSFER (DATA PROGRAM)*' : '*CEK PAJAK KLAIM SUDAH DIPOTONG (DATA PROGRAM)*',
+            $header,
             '',
-            'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah '.($transfer ? 'DITRANSFER oleh Tim SCM' : 'DIPOTONG oleh AR').'. Mohon cek PPh-nya, lalu isi Cek Pajak, Selisih, dan Note PPh lewat tautan di bawah:',
+            $intro,
             '',
             '*Kode BT / ID Real:* '.($dp->kode_bt ?: '-'),
             '*Dealer:* '.($dp->dealer_name ?: '-'),
             '*Region:* '.($dp->region ?: ($dp->big_region ?: '-')),
             '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
-            '*Wajib Pajak / Tarif PPh:* '.($dp->wajib_pajak ?: '-').' / '.($dp->trf_pph ?: '-'),
+            '*Wajib Pajak / Tarif PPh:* '.($dp->wajib_pajak ?: '-').' / '.($pph['rate'] ?: ($dp->trf_pph ?: '-')),
             '*NPWP:* '.($npwp ?: '-'),
             '*DPP:* '.$rupiah($dp->dpp),
+            ...((float) $dp->dpp_lain > 0 ? ['*DPP Lainnya:* '.$rupiah($dp->dpp_lain)] : []),
             '*PPN:* '.$rupiah($dp->ppn),
-            '*PPh:* '.$rupiah($dp->nilai_pph),
+            '*'.$pph['label'].':* '.$pph['formatted'],
             '*Net Pay:* '.$rupiah($dp->net_pay),
-            ($transfer ? '*Tgl Transfer / No. Referensi:* ' : '*Tgl Potong / No. Pembayaran:* ').($dp->tgl_potong_tf ?: '-').' / '.($dp->no_pembayaran ?: '-'),
+            ...($dp->no_faktur_pajak ? ['*No. Faktur Pajak:* '.$dp->no_faktur_pajak] : []),
+            ...($isPreSettlementMsi
+                ? []
+                : [($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsi ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ')).($dp->tgl_potong_tf ?: '-').' / '.(($transfer ? $dp->no_pembayaran : $cutRef) ?: '-')]),
             '',
             '👉 *[ KLIK: ISI CEK PAJAK ]*',
             $confirmUrl,
@@ -1448,11 +1535,14 @@ class WhatsAppService
     public function buildDataProgramCutInfoScmMessage(DataProgram $dp, ?string $scmTeamName = null): string
     {
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
+        $pph = $this->formatDataProgramPph($dp);
+        $isMsi = (int) $dp->company_id !== 1;
+        $refNumber = $isMsi ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
 
         $lines = [
             '*INFO KLAIM SUDAH DIPOTONG AR (DATA PROGRAM)*',
             '',
-            'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR* dan saat ini diteruskan ke Tim Pajak untuk cek PPh:',
+            'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR*'.($isMsi ? ':' : ' dan saat ini diteruskan ke Tim Pajak untuk cek PPh:'),
             '',
             '*Kode BT / ID Real:* '.($dp->kode_bt ?: '-'),
             '*Dealer:* '.($dp->dealer_name ?: '-'),
@@ -1460,9 +1550,39 @@ class WhatsAppService
             '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
             '*DPP:* '.$rupiah($dp->dpp),
             '*PPN:* '.$rupiah($dp->ppn),
-            '*PPh:* '.$rupiah($dp->nilai_pph),
+            '*'.$pph['label'].':* '.$pph['formatted'],
             '*Net Pay:* '.$rupiah($dp->net_pay),
-            '*Tgl Potong / No. Pembayaran:* '.($dp->tgl_potong_tf ?: '-').' / '.($dp->no_pembayaran ?: '-'),
+            ($isMsi ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ').($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
+            '',
+            '_Pesan otomatis dari Sistem SCM_',
+        ];
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Build the informational WhatsApp telling Telemarketing that AR has cut an MSI claim.
+     */
+    public function buildDataProgramCutInfoTelemarketingMessage(DataProgram $dp, ?string $telemarketingName = null): string
+    {
+        $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
+        $pph = $this->formatDataProgramPph($dp);
+        $refNumber = $dp->msi_no_referensi_cn ?: $dp->no_pembayaran;
+
+        $lines = [
+            '*INFO KLAIM SUDAH DIPOTONG AR (DATA PROGRAM)*',
+            '',
+            'Halo '.($telemarketingName ?: 'Telemarketing').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh Tim AR*:',
+            '',
+            '*Kode BT / ID Real:* '.($dp->kode_bt ?: '-'),
+            '*Dealer:* '.($dp->dealer_name ?: '-'),
+            '*Region:* '.($dp->region ?: ($dp->big_region ?: '-')),
+            '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
+            '*DPP:* '.$rupiah($dp->dpp),
+            '*PPN:* '.$rupiah($dp->ppn),
+            '*'.$pph['label'].':* '.$pph['formatted'],
+            '*Net Pay:* '.$rupiah($dp->net_pay),
+            '*Tgl Potong / No. Referensi CN:* '.($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
             '',
             '_Pesan otomatis dari Sistem SCM_',
         ];
@@ -1476,7 +1596,10 @@ class WhatsAppService
     public function buildDataProgramApMessage(DataProgram $dp, ?string $apTeamName = null): string
     {
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
+        $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
+        $isMsiCut = (int) $dp->company_id !== 1 && ! $transfer;
+        $refNumber = $isMsiCut ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
 
         $lines = [
             '*HASIL CEK PAJAK KLAIM (DATA PROGRAM)*',
@@ -1488,9 +1611,10 @@ class WhatsAppService
             '*Region:* '.($dp->region ?: ($dp->big_region ?: '-')),
             '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
             '*Net Pay:* '.$rupiah($dp->net_pay),
-            ($transfer ? '*Tgl Transfer / No. Referensi:* ' : '*Tgl Potong / No. Pembayaran:* ').($dp->tgl_potong_tf ?: '-').' / '.($dp->no_pembayaran ?: '-'),
-            '*PPh:* '.$rupiah($dp->nilai_pph),
+            ($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsiCut ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ')).($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
+            '*'.$pph['label'].':* '.$pph['formatted'],
             '',
+            ...(filled($dp->ket_faktur_pajak) ? ['*Cek PPN:* '.$dp->ket_faktur_pajak] : []),
             '*Cek Pajak:* '.($dp->cek_pajak_tarif ?: '-'),
             '*Selisih:* '.$rupiah($dp->selisih),
             '*Note PPh:* '.($dp->note_pph ?: '-'),
@@ -1508,7 +1632,10 @@ class WhatsAppService
     public function buildDataProgramScmMessage(DataProgram $dp, ?string $scmTeamName = null): string
     {
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
+        $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
+        $isMsiCut = (int) $dp->company_id !== 1 && ! $transfer;
+        $refNumber = $isMsiCut ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
 
         $lines = [
             '*HASIL CEK PAJAK KLAIM (DATA PROGRAM)*',
@@ -1520,9 +1647,10 @@ class WhatsAppService
             '*Region:* '.($dp->region ?: ($dp->big_region ?: '-')),
             '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
             '*Net Pay:* '.$rupiah($dp->net_pay),
-            ($transfer ? '*Tgl Transfer / No. Referensi:* ' : '*Tgl Potong / No. Pembayaran:* ').($dp->tgl_potong_tf ?: '-').' / '.($dp->no_pembayaran ?: '-'),
-            '*PPh:* '.$rupiah($dp->nilai_pph),
+            ($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsiCut ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ')).($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
+            '*'.$pph['label'].':* '.$pph['formatted'],
             '',
+            ...(filled($dp->ket_faktur_pajak) ? ['*Cek PPN:* '.$dp->ket_faktur_pajak] : []),
             '*Cek Pajak:* '.($dp->cek_pajak_tarif ?: '-'),
             '*Selisih:* '.$rupiah($dp->selisih),
             '*Note PPh:* '.($dp->note_pph ?: '-'),
@@ -1659,6 +1787,7 @@ class WhatsAppService
         $region = $dp->region ?: ($dp->big_region ?: '-');
         $salesName = $dp->sales_person ?: '-';
         $netPayFormatted = 'Rp '.number_format((float) ($dp->net_pay ?? 0), 0, ',', '.');
+        $pph = $this->formatDataProgramPph($dp);
 
         $lines = [
             '*PEMBERITAHUAN POTONG KLAIM (TIM AR)*',
@@ -1670,6 +1799,7 @@ class WhatsAppService
             "*Region:* {$region}",
             "*Program:* {$programName}",
             "*Sales:* {$salesName}",
+            ...((int) $dp->company_id !== 1 ? ["*{$pph['label']}:* {$pph['formatted']}"] : []),
             "*Nominal Potongan (Net Pay):* {$netPayFormatted}",
             '*Status Telemarketing:* DEALER SETUJU (PROSES AR)',
             '',

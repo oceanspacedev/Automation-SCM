@@ -151,8 +151,8 @@
           <table class="w-full text-xs">
             <tbody>
               <tr>
-                <td class="py-1 text-gray-500 w-28">Dealer Code</td>
-                <td class="py-1 font-medium text-gray-900">{{ invoice.dealer_code || '-' }}</td>
+                <td class="py-1 text-gray-500 w-28">{{ isMsi ? 'Shop Code' : 'Dealer Code' }}</td>
+                <td class="py-1 font-medium text-gray-900">{{ dealerDisplayCode(invoice) }}</td>
               </tr>
               <tr>
                 <td class="py-1 text-gray-500">Dealer Name</td>
@@ -307,7 +307,7 @@
 </template>
 
 <script setup>
-import { companyUrl } from '../../composables/useCompany';
+import { companySlug, companyUrl } from '../../composables/useCompany';
 import { ref, onMounted, watch } from 'vue';
 import axios from 'axios';
 import { Send as SendIcon, CheckCircle as CheckCircleIcon, AlertCircle as AlertCircleIcon } from '@lucide/vue';
@@ -326,6 +326,8 @@ const props = defineProps({
 });
 
 const { canEdit } = useAuth();
+const isMsi = companySlug === 'msi';
+const dealerDisplayCode = (inv) => (isMsi ? (inv?.draft?.kode_bt || inv?.dealer_code || '-') : (inv?.dealer_code || '-'));
 
 const invoice = ref({});
 const loading = ref(true);

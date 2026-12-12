@@ -384,7 +384,7 @@
                   <p class="text-sm font-semibold text-gray-950 whitespace-nowrap shrink-0">{{ formatCurrency(inv.netpay) }}</p>
                 </div>
 
-                <p class="text-gray-800 truncate">{{ inv.dealer_code }} - {{ inv.dealer_name }}</p>
+                <p class="text-gray-800 truncate">{{ dealerDisplayCode(inv) }} - {{ inv.dealer_name }}</p>
                 <p class="text-gray-500 truncate">{{ inv.customer_name || '-' }}</p>
 
                 <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -565,8 +565,8 @@
               </td>
 
               <!-- Dealer Tujuan -->
-              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap max-w-[200px] truncate text-gray-800" :title="`${inv.dealer_code} - ${inv.dealer_name}`">
-                {{ inv.dealer_code }} - {{ inv.dealer_name }}
+              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap max-w-[200px] truncate text-gray-800" :title="`${dealerDisplayCode(inv)} - ${inv.dealer_name}`">
+                {{ dealerDisplayCode(inv) }} - {{ inv.dealer_name }}
               </td>
 
               <!-- Customer -->
@@ -748,7 +748,7 @@
 </template>
 
 <script setup>
-import { companyUrl } from '../../composables/useCompany';
+import { companySlug, companyUrl } from '../../composables/useCompany';
 import { ref, reactive, computed, onMounted } from 'vue';
 import axios from 'axios';
 import { CalendarDate, parseDate } from '@internationalized/date';
@@ -790,6 +790,7 @@ const headerDangerButtonClass = 'h-9 px-2 sm:px-3.5 inline-flex items-center jus
 const { area } = useArea();
 const { brand } = useBrands();
 const { canEdit, canDelete } = useAuth();
+const dealerDisplayCode = (inv) => (companySlug === 'msi' ? (inv?.draft?.kode_bt || inv?.dealer_code || '-') : (inv?.dealer_code || '-'));
 const deleteRecord = (record) => {
   if (!canDelete.value) return;
   confirmState.title = 'Hapus Invoice';

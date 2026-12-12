@@ -311,10 +311,24 @@ class CompanyIsolationTest extends TestCase
         $this->assertNull($rows[1][11]);
         $this->assertEquals(2702.70, $rows[1][12]);
         $this->assertSame('MARKETING SERVICE FEE TECNO RULLY CELL', $rows[1][14]);
-        $this->assertSame('9/12/2026', $rows[1][15]);
+        $this->assertSame('12/9/2026', $rows[1][15]);
         $this->assertSame('NON PKP', $rows[1][17]);
         $this->assertSame('2612000101', $rows[1][21]);
         $this->assertSame('APPROVED', $rows[1][23]);
+        $this->assertSame('PO / SJ', $rows[0][25]);
+        $this->assertSame('NO TRANSAKSI', $rows[0][26]);
+        $this->assertNull($rows[1][25]);
+        $this->assertNull($rows[1][26]);
+
+        // DAY di MSI dihitung dari TANGGAL PROGRAM (msi_tanggal_program, format M/d/Y seperti 10/7/2026 -> 66 hari)
+        $this->travelTo(now()->setDate(2026, 12, 12));
+        $msiRow = $this->msi(fn () => DataProgram::where('row_hash', 'msi-tecno-1')->firstOrFail());
+        $this->putJson('/api/data-program/bulk', [
+            'field' => 'msi_tanggal_program',
+            'rows' => [['id' => $msiRow->id, 'value' => '10/7/2026']],
+        ], ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('data.0.lama_pending', '66');
 
         $msiCsv = $this->get('/api/data-program/export?company=msi&area=jabar&brand=tecno&format=csv')->assertOk()->streamedContent();
         $this->assertStringContainsString('CODE SHOP', $msiCsv);
@@ -469,5 +483,39 @@ class CompanyIsolationTest extends TestCase
             $this->assertEquals($expected['pph21'], $item['msi_pph21']);
             $this->assertEquals($expected['net_pay'], $item['net_pay']);
         }
+    }
+
+    public function test_msi_invoice_search_matches_shop_code_and_includes_draft_kode_bt(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'admin', 'company_slugs' => ['top', 'msi']]));
+
+        $this->msi(function (): void {
+            $draft = Draft::create([
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'kode_bt' => '319.349',
+                'dealer_code' => 'ID424203',
+                'dealer_name' => 'PAGARUYUNG PONSEL',
+                'support_amount' => 100000,
+                'status' => 'invoiced',
+            ]);
+
+            Invoice::create([
+                'draft_id' => $draft->id,
+                'invoice_number' => '2611000900',
+                'invoice_type' => 'REGULAR',
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'dealer_code' => 'ID424203',
+                'dealer_name' => 'PAGARUYUNG PONSEL',
+                'netpay' => 98198,
+                'status' => 'generated',
+            ]);
+        });
+
+        $this->getJson('/api/invoices?search=319.349', ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.draft.kode_bt', '319.349');
     }
 }

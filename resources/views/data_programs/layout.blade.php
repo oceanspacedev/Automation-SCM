@@ -25,18 +25,18 @@
     Halaman link WA (telemarketing, AR, Tim Pajak): satu kartu tanpa garis pemisah di header/footer,
     jarak di grid 4px, teks 12 / 14 / 16px dan satu angka besar 24px untuk nominal; muat satu layar laptop di zoom 100%
 --}}
-<body class="bg-gray-50 text-gray-900 text-sm min-h-screen flex items-center justify-center p-4">
-    <main class="w-full max-w-md bg-white rounded-2xl border border-gray-200/80 shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
-        <header class="px-5 pt-4 flex items-center justify-between gap-4">
-            <span class="text-xs font-medium text-gray-900">SCM Automation</span>
-            <span class="text-xs @yield('tag_class', 'text-gray-500')">@yield('tag')</span>
+<body class="bg-gray-50 text-gray-900 text-sm min-h-screen flex items-center justify-center p-3 sm:p-4">
+    <main class="w-full @yield('card_width', 'max-w-lg') bg-white rounded-2xl border border-gray-200/80 shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
+        <header class="px-5 pt-3.5 pb-2.5 border-b border-gray-100 flex items-center justify-between gap-4">
+            <span class="text-xs font-semibold text-gray-900">SCM Automation</span>
+            <span class="text-xs font-medium @yield('tag_class', 'text-gray-500')">@yield('tag')</span>
         </header>
 
-        <div class="px-5 pt-4 pb-5 space-y-5">
+        <div class="px-5 py-4 space-y-4">
             @yield('content')
         </div>
 
-        <footer class="px-5 pb-4 text-xs text-gray-500">@yield('footer')</footer>
+        <footer class="px-5 pb-3.5 text-[11px] text-gray-400">@yield('footer')</footer>
     </main>
 </body>
 </html>

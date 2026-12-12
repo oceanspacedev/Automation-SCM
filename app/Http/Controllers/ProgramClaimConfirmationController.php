@@ -12,6 +12,7 @@ use App\Services\ProgramDocumentStorage;
 use App\Services\ProgramReconciliationService;
 use App\Services\WhatsAppService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -43,7 +44,7 @@ class ProgramClaimConfirmationController extends Controller
         'tunda' => ['waiting_telemarketing', 'waiting_approval', 'postponed', 'approved', 'awaiting_transfer'],
         'potong' => ['approved'],
         'transfer' => ['awaiting_transfer'],
-        'cek_pajak' => ['cut', 'tax_checked'],
+        'cek_pajak' => ['waiting_tax', 'cut', 'tax_checked'],
         'kembalikan_ke_ar' => ['cut', 'tax_checked'],
     ];
 
@@ -76,6 +77,7 @@ class ProgramClaimConfirmationController extends Controller
             $action = $request->input('action') ?? $request->query('action', 'setuju');
             $arNotification = null;
             $scmCutNotification = null;
+            $telemarketingCutNotification = null;
             $taxNotification = null;
 
             if ($action === 'setuju') {
@@ -157,6 +159,7 @@ class ProgramClaimConfirmationController extends Controller
                 'role' => $role,
                 'arNotification' => $arNotification,
                 'scmCutNotification' => $scmCutNotification,
+                'telemarketingCutNotification' => $telemarketingCutNotification,
                 'taxNotification' => $taxNotification,
             ]);
         }
@@ -193,6 +196,7 @@ class ProgramClaimConfirmationController extends Controller
             $action = $request->input('action') ?? $request->query('action', 'setuju');
             $arNotification = null;
             $scmCutNotification = null;
+            $telemarketingCutNotification = null;
             $taxNotification = null;
             $apNotification = null;
             $scmNotification = null;
@@ -277,8 +281,12 @@ class ProgramClaimConfirmationController extends Controller
 
                 $this->pushDpToSpreadsheet($dp);
 
-                // Estafet Otomatis: Tim Pajak mengecek PPh klaim yang sudah ditransfer
-                $taxNotification = $this->notifyTaxTeam($dp);
+                // Estafet ke Tim Pajak (jika belum dicek) atau langsung info hasil akhir ke Tim AP (bila MSI sudah cek pajak duluan)
+                if ((int) $dp->company_id !== 1 && $dp->tax_checked_at !== null) {
+                    $apNotification = $this->notifyApTeam($dp);
+                } else {
+                    $taxNotification = $this->notifyTaxTeam($dp);
+                }
             } elseif ($action === 'setuju') {
                 $dp->update([
                     'status_potong_ar' => 'DEALER SETUJU (PROSES AR)',
@@ -307,29 +315,57 @@ class ProgramClaimConfirmationController extends Controller
                 // Kirim perubahan status_potong_ar ke Google Spreadsheet
                 $this->pushDpToSpreadsheet($dp);
             } elseif ($action === 'potong') {
+                $isMsi = (int) $dp->company_id !== 1;
                 $validated = $request->validate([
                     'no_pembayaran' => ['required', 'string', 'max:255'],
+                    'tgl_potong_tf' => ['nullable', 'string', 'max:50'],
                 ], [
-                    'no_pembayaran.required' => 'No. Pembayaran wajib diisi sebelum menyelesaikan pemotongan.',
-                    'no_pembayaran.max' => 'No. Pembayaran maksimal 255 karakter.',
+                    'no_pembayaran.required' => ($isMsi ? 'No. Referensi CN' : 'No. Pembayaran').' wajib diisi sebelum menyelesaikan pemotongan.',
+                    'no_pembayaran.max' => ($isMsi ? 'No. Referensi CN' : 'No. Pembayaran').' maksimal 255 karakter.',
                 ]);
 
-                $todayDate = date('n/j/Y');
-                $dp->update([
+                $rawCutDate = trim((string) ($validated['tgl_potong_tf'] ?? ''));
+                if ($rawCutDate !== '') {
+                    $todayDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawCutDate)
+                        ? Carbon::createFromFormat('Y-m-d', $rawCutDate)->format('n/j/Y')
+                        : $rawCutDate;
+                } else {
+                    $todayDate = date('n/j/Y');
+                }
+
+                $reference = trim($validated['no_pembayaran']);
+                $cutUpdate = [
                     'status_potong_purchase' => 'SUDAH POTONG',
                     'status_potong_ar' => 'DONE',
                     'tgl_potong_tf' => $todayDate,
-                    'no_pembayaran' => trim($validated['no_pembayaran']),
-                ]);
-                ProgramApprovalLog::record($dp, ProgramApprovalLog::CUT, actor: $this->linkActor($role), note: "No. Pembayaran: {$dp->no_pembayaran}");
+                    'no_pembayaran' => $reference,
+                ];
+                if ($isMsi) {
+                    $cutUpdate['msi_no_referensi_cn'] = $reference;
+                }
+
+                $dp->update($cutUpdate);
+                $cutNote = $isMsi
+                    ? "No. Referensi CN: {$dp->msi_no_referensi_cn} · Tgl Potong: {$dp->tgl_potong_tf}"
+                    : "No. Pembayaran: {$dp->no_pembayaran}";
+                ProgramApprovalLog::record($dp, ProgramApprovalLog::CUT, actor: $this->linkActor($role), note: $cutNote);
 
                 // Kirim status SUDAH POTONG ke Google Spreadsheet
                 $this->pushDpToSpreadsheet($dp);
 
-                // Estafet Bercabang Otomatis setelah AR memotong:
-                // 1) Info sudah potong ke Tim SCM, 2) Permintaan cek PPh ke Tim Pajak
+                // Estafet otomatis setelah AR memotong:
+                // 1) Info sudah potong ke Tim SCM
+                // 2) Khusus MSI: info sudah potong ke Telemarketing, lalu hasil akhir ke Tim AP (jika sudah dicek pajak)
+                // 3) Permintaan cek PPh ke Tim Pajak (CV TOP / bila belum dicek pajak)
                 $scmCutNotification = $this->notifyScmCut($dp);
-                $taxNotification = $this->notifyTaxTeam($dp);
+                if ((int) $dp->company_id !== 1) {
+                    $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
+                }
+                if ((int) $dp->company_id !== 1 && $dp->tax_checked_at !== null) {
+                    $apNotification = $this->notifyApTeam($dp);
+                } else {
+                    $taxNotification = $this->notifyTaxTeam($dp);
+                }
             } elseif ($action === 'tunda') {
                 $dp->update([
                     'status_potong_ar' => 'PENDING DEALER',
@@ -340,30 +376,64 @@ class ProgramClaimConfirmationController extends Controller
                 $this->pushDpToSpreadsheet($dp);
             } elseif ($action === 'cek_pajak') {
                 $validated = $request->validate([
+                    'cek_ppn' => ['nullable', 'string', 'max:100'],
                     'cek_pajak_tarif' => ['required', 'string', 'max:100'],
                     'selisih' => ['nullable', 'string', 'max:30', 'regex:/^[\s\-()Rp\d.,]*$/i'],
                     'note_pph' => ['nullable', 'string', 'max:255'],
                 ], [
+                    'cek_ppn.max' => 'Cek PPN maksimal 100 karakter.',
                     'cek_pajak_tarif.required' => 'Cek Pajak wajib diisi.',
                     'cek_pajak_tarif.max' => 'Cek Pajak maksimal 100 karakter.',
                     'selisih.regex' => 'Selisih hanya boleh berisi angka, mis. 0 atau -1.500.',
                     'note_pph.max' => 'Note PPh maksimal 255 karakter.',
                 ]);
 
-                $dp->update([
+                $cekPpn = trim((string) ($validated['cek_ppn'] ?? ''));
+                $wasSettledBeforeCheck = in_array($stage, ['cut', 'tax_checked'], true);
+
+                $taxUpdate = [
                     'cek_pajak_tarif' => trim($validated['cek_pajak_tarif']),
                     'selisih' => $this->dpSyncService->parseAmount($validated['selisih'] ?? null),
                     'note_pph' => trim((string) ($validated['note_pph'] ?? '')) ?: null,
                     'tax_checked_at' => now(),
-                ]);
-                ProgramApprovalLog::record($dp, ProgramApprovalLog::TAX_CHECKED, actor: $this->linkActor($role),
-                    note: "Cek Pajak: {$dp->cek_pajak_tarif} · Selisih: ".number_format((float) $dp->selisih, 0, ',', '.').' · Note PPh: '.($dp->note_pph ?: '-'));
+                ];
+                if ($cekPpn !== '') {
+                    $taxUpdate['ket_faktur_pajak'] = $cekPpn;
+                }
+                $dp->update($taxUpdate);
 
-                // Kirim Cek Pajak, Selisih & Note PPh ke Google Spreadsheet
-                $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
+                $taxNote = implode(' · ', array_filter([
+                    $cekPpn !== '' ? "Cek PPN: {$cekPpn}" : null,
+                    "Cek PPh: {$dp->cek_pajak_tarif}",
+                    'Selisih: '.number_format((float) $dp->selisih, 0, ',', '.'),
+                    'Note PPh: '.($dp->note_pph ?: '-'),
+                ]));
+                ProgramApprovalLog::record($dp, ProgramApprovalLog::TAX_CHECKED, actor: $this->linkActor($role), note: $taxNote);
 
-                // Estafet Otomatis: hasil cek pajak dikirim ke WA Tim AP
-                $apNotification = $this->notifyApTeam($dp);
+                // Khusus MSI: setelah Tim Pajak cek PPN & PPh sebelum potong/transfer, teruskan otomatis ke AR atau SCM
+                if ((int) $dp->company_id !== 1 && ! $wasSettledBeforeCheck) {
+                    if ($dp->isTransfer()) {
+                        $dp->update([
+                            'status_potong_ar' => DataProgram::TRANSFER_APPROVED,
+                            'tf_status' => 'TF',
+                        ]);
+                        $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
+                        $scmTransferNotification = $this->notifyScmTransfer($dp);
+                    } else {
+                        $dp->update([
+                            'status_potong_ar' => 'DEALER SETUJU (PROSES AR)',
+                            'tf_status' => 'POTONG',
+                        ]);
+                        $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
+                        $arNotification = $this->notifyArTeam($dp);
+                    }
+                } else {
+                    // Kirim Cek Pajak, Selisih & Note PPh ke Google Spreadsheet
+                    $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
+
+                    // Estafet Otomatis: hasil cek pajak dikirim ke WA Tim AP
+                    $apNotification = $this->notifyApTeam($dp);
+                }
             } elseif ($action === 'kembalikan_ke_ar') {
                 $validated = $request->validate([
                     'alasan_kembali' => ['required', 'string', 'max:500'],
@@ -377,6 +447,7 @@ class ProgramClaimConfirmationController extends Controller
                     'status_potong_purchase' => 'BISA DI POTONG',
                     'status_potong_ar' => 'DEALER SETUJU (PROSES AR)',
                     'no_pembayaran' => null,
+                    ...((int) $dp->company_id !== 1 ? ['msi_no_referensi_cn' => null] : []),
                     'tgl_potong_tf' => null,
                     'tax_checked_at' => null,
                     'cek_pajak_tarif' => null,
@@ -403,10 +474,12 @@ class ProgramClaimConfirmationController extends Controller
                 'alasan' => $alasan ?? null,
                 'arNotification' => $arNotification,
                 'scmCutNotification' => $scmCutNotification,
+                'telemarketingCutNotification' => $telemarketingCutNotification,
                 'taxNotification' => $taxNotification,
                 'apNotification' => $apNotification,
                 'scmNotification' => $scmNotification,
                 'scmTransferNotification' => $scmTransferNotification,
+                'wasSettledBeforeCheck' => $wasSettledBeforeCheck ?? null,
             ]);
         }
 
@@ -431,7 +504,7 @@ class ProgramClaimConfirmationController extends Controller
 
         return [
             ['label' => 'CN', 'url' => $link($dp->cn), 'note' => 'Belum ada'],
-            ['label' => 'Agreement', 'url' => $link($dp->agrement), 'note' => 'Belum ada'],
+            ['label' => 'Agreement', 'url' => $link($dp->agrement), 'note' => (int) $dp->company_id !== 1 ? 'Opsional' : 'Belum ada'],
             ['label' => 'Faktur Pajak', 'url' => $link($dp->cek_fp), 'note' => $this->reconciliationService->isPkp($dp) ? 'Belum ada' : 'Tidak wajib'],
             // KTP / NPWP pemilik rekening dan bukti transfer dari Tim SCM hanya untuk klaim yang ditransfer
             ...($dp->isTransfer() ? [
@@ -447,6 +520,35 @@ class ProgramClaimConfirmationController extends Controller
     protected function linkActor(?string $role): string
     {
         return ProgramApprovalLog::LINK_ACTORS[$role] ?? 'Link WA';
+    }
+
+    /**
+     * Send WhatsApp notification to Tim AR after dealer / tax check approval, recording the attempt in approval history.
+     *
+     * @return array{success: bool, message: string}
+     */
+    protected function notifyArTeam(DataProgram $dp): array
+    {
+        try {
+            $result = $this->waService->sendDataProgramClaimNotificationToAr($dp);
+        } catch (\Throwable $e) {
+            $result = ['success' => false, 'message' => $e->getMessage()];
+        }
+
+        if (! ($result['success'] ?? false)) {
+            Log::warning("Gagal auto-forward WA ke AR untuk DataProgram ID {$dp->id}: ".($result['message'] ?? 'Unknown error'));
+        }
+
+        ProgramApprovalLog::record(
+            $dp,
+            ProgramApprovalLog::AR_NOTIFIED,
+            (bool) ($result['success'] ?? false),
+            actor: ProgramApprovalLog::AUTOMATIC,
+            recipient: ProgramApprovalLog::arRecipient($dp),
+            note: $result['message'] ?? null
+        );
+
+        return $result;
     }
 
     /**
@@ -519,6 +621,30 @@ class ProgramClaimConfirmationController extends Controller
 
         ProgramApprovalLog::record($dp, ProgramApprovalLog::SCM_CUT_NOTIFIED, $result['success'],
             actor: ProgramApprovalLog::AUTOMATIC, recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::SCM), note: $result['message']);
+
+        return $result;
+    }
+
+    /**
+     * After AR cuts an MSI claim, inform the dealer's Telemarketing contact; a failed WhatsApp is recorded and can be
+     * sent again from Riwayat Approval.
+     *
+     * @return array{success: bool, message: string}
+     */
+    protected function notifyTelemarketingCut(DataProgram $dp): array
+    {
+        try {
+            $result = $this->waService->sendDataProgramCutInfoToTelemarketing($dp);
+        } catch (\Throwable $e) {
+            $result = ['success' => false, 'message' => $e->getMessage()];
+        }
+
+        if (! $result['success']) {
+            Log::warning("Gagal kirim WA info potong ke Telemarketing untuk DataProgram ID {$dp->id}: {$result['message']}");
+        }
+
+        ProgramApprovalLog::record($dp, ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED, $result['success'],
+            actor: ProgramApprovalLog::AUTOMATIC, recipient: ProgramApprovalLog::telemarketingRecipient($dp), note: $result['message']);
 
         return $result;
     }

@@ -16,12 +16,13 @@ class UpdatePendingDaysCommand extends Command
     {
         $dpUpdated = 0;
         DataProgram::withoutGlobalScopes(['area', 'brand'])
-            ->select(['id', 'tgl_share_cn', 'lama_pending', 'keterangan'])
-            ->whereNotNull('tgl_share_cn')
-            ->where('tgl_share_cn', '!=', '')
+            ->select(['id', 'company_id', 'msi_tanggal_program', 'tgl_share_cn', 'lama_pending', 'keterangan'])
+            ->where(fn ($q) => $q
+                ->where(fn ($sub) => $sub->whereNotNull('tgl_share_cn')->where('tgl_share_cn', '!=', ''))
+                ->orWhere(fn ($msi) => $msi->where('company_id', '!=', 1)->whereNotNull('msi_tanggal_program')->where('msi_tanggal_program', '!=', '')))
             ->chunkById(200, function ($rows) use (&$dpUpdated) {
                 foreach ($rows as $row) {
-                    $days = DataProgram::daysSince($row->tgl_share_cn);
+                    $days = $row->pendingDays();
                     if ($days === null) {
                         continue;
                     }

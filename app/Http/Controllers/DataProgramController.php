@@ -430,7 +430,7 @@ class DataProgramController extends Controller
                 $rawDate = $draft?->invoice_date ?: $row->tgl_share_cn;
                 if (filled($rawDate)) {
                     try {
-                        $row->msi_tanggal_program = Carbon::parse($rawDate)->format('j/n/Y');
+                        $row->msi_tanggal_program = Carbon::parse($rawDate)->format('n/j/Y');
                     } catch (\Throwable) {
                         $row->msi_tanggal_program = $rawDate;
                     }
@@ -539,8 +539,8 @@ class DataProgramController extends Controller
                 $r->no_faktur_pajak,
                 $statusByPurchase,
                 $r->msi_ket_tgl_status,
-                $r->no_po_sj ?: $r->invoice_number,
-                $r->no_transaksi ?: $r->no_pembayaran,
+                $r->no_po_sj,
+                $r->no_transaksi,
                 $r->msi_po_wo,
                 $r->msi_no_bill_wo,
                 $formatLink($r->cn, 'Lihat dokumen'),
@@ -1003,6 +1003,13 @@ class DataProgramController extends Controller
                 $this->applyMsiTaxRecalculation($dp, $row['value'] ?? null);
             }
 
+            if ($validated['field'] === 'msi_tanggal_program' && $this->isMsi()) {
+                $days = $dp->pendingDays();
+                if ($days !== null) {
+                    $dp->lama_pending = (string) $days;
+                }
+            }
+
             $dp->save();
         }
 
@@ -1060,6 +1067,9 @@ class DataProgramController extends Controller
         } else {
             $dp->status_potong_purchase = 'SUDAH POTONG';
             $dp->status_potong_ar = 'DONE';
+            if ((int) $dp->company_id !== 1 && filled($dp->no_pembayaran) && blank($dp->msi_no_referensi_cn)) {
+                $dp->msi_no_referensi_cn = trim((string) $dp->no_pembayaran);
+            }
         }
 
         if (blank($dp->tgl_potong_tf)) {
@@ -1081,10 +1091,10 @@ class DataProgramController extends Controller
             );
         }
 
-        // Estafet otomatis ke Tim Pajak (jika belum dinotifikasi)
+        // Estafet otomatis ke Tim Pajak (jika belum dinotifikasi / belum dicek di MSI)
         $taxNotified = false;
         $taxMessage = null;
-        if ($dp->tax_notified_at === null) {
+        if ($dp->tax_notified_at === null && ((int) $dp->company_id === 1 || $dp->tax_checked_at === null)) {
             try {
                 $result = $this->waService->sendDataProgramTaxCheckNotification($dp);
                 $taxNotified = (bool) ($result['success'] ?? false);
@@ -1109,12 +1119,58 @@ class DataProgramController extends Controller
             }
         }
 
+        // Khusus MSI: setelah AR selesai potong, kirim info sudah potong ke Telemarketing
+        $tmCutNotified = false;
+        if ((int) $dp->company_id !== 1 && ! $dp->isTransfer() && ! $dp->approvalLogs()->where('event', ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED)->where('success', true)->exists()) {
+            try {
+                $tmResult = $this->waService->sendDataProgramCutInfoToTelemarketing($dp);
+                $tmCutNotified = (bool) ($tmResult['success'] ?? false);
+                if (! $tmCutNotified) {
+                    Log::warning("Gagal kirim WA info potong ke Telemarketing untuk DataProgram ID {$dp->id}: ".($tmResult['message'] ?? ''));
+                }
+                ProgramApprovalLog::record(
+                    $dp,
+                    ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED,
+                    $tmCutNotified,
+                    actor: ProgramApprovalLog::AUTOMATIC,
+                    recipient: ProgramApprovalLog::telemarketingRecipient($dp),
+                    note: $tmResult['message'] ?? null
+                );
+            } catch (\Throwable $e) {
+                Log::warning("Error kirim WA info potong ke Telemarketing untuk DataProgram ID {$dp->id}: {$e->getMessage()}");
+            }
+        }
+
+        // Khusus MSI: setelah settled dan pajak sudah dicek sebelumnya, kirim info akhir ke Tim AP
+        $apNotified = false;
+        if ((int) $dp->company_id !== 1 && $dp->tax_checked_at !== null && ! $dp->approvalLogs()->where('event', ProgramApprovalLog::AP_NOTIFIED)->where('success', true)->exists()) {
+            try {
+                $apResult = $this->waService->sendDataProgramApNotification($dp);
+                $apNotified = (bool) ($apResult['success'] ?? false);
+                if (! $apNotified) {
+                    Log::warning("Gagal kirim WA hasil ke Tim AP untuk DataProgram ID {$dp->id}: ".($apResult['message'] ?? ''));
+                }
+                ProgramApprovalLog::record(
+                    $dp,
+                    ProgramApprovalLog::AP_NOTIFIED,
+                    $apNotified,
+                    actor: ProgramApprovalLog::AUTOMATIC,
+                    recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::AP),
+                    note: $apResult['message'] ?? null
+                );
+            } catch (\Throwable $e) {
+                Log::warning("Error kirim WA hasil ke Tim AP untuk DataProgram ID {$dp->id}: {$e->getMessage()}");
+            }
+        }
+
         return [
             'settled' => true,
             'tax_notified' => $taxNotified,
             'message' => $taxNotified
                 ? 'Klaim diselesaikan (Sudah Potong) & notifikasi WA cek pajak terkirim ke Tim Pajak.'
-                : 'Klaim diselesaikan (Sudah Potong).',
+                : ($apNotified
+                    ? 'Klaim diselesaikan & info hasil terkirim ke Tim AP.'
+                    : ($tmCutNotified ? 'Klaim diselesaikan (Sudah Potong) & info WA terkirim ke Telemarketing.' : 'Klaim diselesaikan (Sudah Potong).')),
         ];
     }
 
@@ -1289,7 +1345,11 @@ class DataProgramController extends Controller
      */
     private function withAging(DataProgram $dp, array $attributes): array
     {
-        $days = DataProgram::daysSince($attributes['tgl_share_cn'] ?? $dp->tgl_share_cn);
+        $isMsi = (int) $dp->company_id !== 1;
+        $msiDate = $isMsi ? ($attributes['msi_tanggal_program'] ?? $dp->msi_tanggal_program) : null;
+        $sourceDate = filled($msiDate) ? $msiDate : ($attributes['tgl_share_cn'] ?? $dp->tgl_share_cn);
+
+        $days = DataProgram::daysSince($sourceDate, monthFirst: $isMsi && filled($msiDate));
         if ($days === null) {
             return $attributes;
         }
@@ -1408,10 +1468,10 @@ class DataProgramController extends Controller
         $dp = DataProgram::findOrFail($id);
         $phone = $request->input('phone');
 
-        if (! in_array($flow->stage($dp), ['cut', 'tax_checked'], true)) {
+        if (! in_array($flow->stage($dp), ['waiting_tax', 'cut', 'tax_checked'], true)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Baris ini belum dipotong AR atau ditransfer SCM, jadi belum perlu dicek Tim Pajak.',
+                'message' => 'Baris ini belum siap dicek Tim Pajak.',
             ], 422);
         }
 
@@ -1453,6 +1513,39 @@ class DataProgramController extends Controller
         $result = $this->waService->sendDataProgramCutInfoToScm($dp, $phone);
         ProgramApprovalLog::record($dp, ProgramApprovalLog::SCM_CUT_NOTIFIED, $result['success'],
             actor: $request->user()?->email, recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::SCM, $phone), note: $result['message']);
+
+        if (! $result['success']) {
+            return response()->json([
+                'success' => false,
+                'message' => $result['message'],
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $result['message'],
+            'provider_id' => $result['provider_id'] ?? null,
+        ]);
+    }
+
+    /**
+     * Send (again) the cut info to Telemarketing after AR cuts an MSI claim, e.g. when the automatic WhatsApp failed.
+     */
+    public function sendWaToTelemarketingCut(Request $request, int $id, ProgramApprovalFlow $flow): JsonResponse
+    {
+        $dp = DataProgram::findOrFail($id);
+        $phone = $request->input('phone');
+
+        if ((int) $dp->company_id === 1 || ! in_array($flow->stage($dp), ['cut', 'tax_checked'], true) || $dp->isTransfer()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Baris ini belum dipotong AR di MSI, jadi belum perlu info potong ke Telemarketing.',
+            ], 422);
+        }
+
+        $result = $this->waService->sendDataProgramCutInfoToTelemarketing($dp, $phone);
+        ProgramApprovalLog::record($dp, ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED, $result['success'],
+            actor: $request->user()?->email, recipient: ProgramApprovalLog::telemarketingRecipient($dp, $phone), note: $result['message']);
 
         if (! $result['success']) {
             return response()->json([

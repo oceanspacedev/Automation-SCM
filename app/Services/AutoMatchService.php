@@ -347,6 +347,10 @@ class AutoMatchService
         $rows = DataProgram::query()
             ->where('status_potong_purchase', 'BISA DI POTONG')
             ->whereNull('telemarketing_notified_at')
+            ->when(! app(CompanyContext::class)->isLegacy(), fn ($q) => $q
+                ->whereNull('tax_notified_at')
+                ->whereNull('tax_checked_at')
+                ->where(fn ($sub) => $sub->whereNull('tf_status')->orWhereNotIn('tf_status', ['POTONG', 'TF'])))
             ->where(fn ($q) => $q->whereNull('status_potong_ar')
                 ->orWhereIn('status_potong_ar', self::AR_STATUSES_BEFORE_TELEMARKETING))
             ->orderBy('id')
