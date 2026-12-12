@@ -302,6 +302,14 @@
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
                     <button
+                      v-if="canEdit && isMsi"
+                      type="button"
+                      @click="openEditModal(draft)"
+                      class="h-8 px-2.5 rounded-lg border border-gray-300 bg-white text-gray-700 font-medium cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
                       v-if="canGenerate && draft.status === 'ready'"
                       type="button"
                       @click="askGenerateSingle(draft)"
@@ -591,6 +599,17 @@
                     <EyeIcon class="w-3.5 h-3.5 text-gray-600" />
                   </router-link>
 
+                  <!-- 1b. Edit Button (khusus MSI) -->
+                  <button
+                    v-if="canEdit && isMsi"
+                    type="button"
+                    @click="openEditModal(draft)"
+                    class="h-7 w-7.5 inline-flex items-center justify-center text-gray-500 hover:text-gray-900 hover:bg-gray-50 transition cursor-pointer"
+                    title="Edit Draft / Ganti Pajak (PKP, BONUS, dll.)"
+                  >
+                    <PencilIcon class="w-3.5 h-3.5 text-gray-600" />
+                  </button>
+
                   <!-- 2. Generate Action (Ready) -->
                   <button
                     v-if="canGenerate && draft.status === 'ready'"
@@ -710,6 +729,14 @@
       @created="onDraftCreated"
     />
 
+    <!-- Edit Draft Modal -->
+    <EditInvoiceModal
+      v-model="showEditModal"
+      :invoice="editingDraft"
+      resource-type="draft"
+      @updated="onDraftUpdated"
+    />
+
     <!-- Confirmation Modal -->
     <ConfirmModal
       v-model="confirmState.show"
@@ -753,6 +780,7 @@ import {
   FileText as FileTextIcon,
   Trash2 as Trash2Icon,
   Table as TableIcon,
+  Pencil as PencilIcon,
 } from '@lucide/vue';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -763,6 +791,7 @@ import { useAuth } from '@/composables/useAuth';
 import { companySlug } from '@/composables/useCompany';
 import ImportModal from '@/components/ImportModal.vue';
 import CreateDraftModal from '@/components/CreateDraftModal.vue';
+import EditInvoiceModal from '@/components/EditInvoiceModal.vue';
 import ConfirmModal from '@/components/ConfirmModal.vue';
 import GenerateInvoiceModal from '@/components/GenerateInvoiceModal.vue';
 import FilamentPagination from '@/components/ui/FilamentPagination.vue';
@@ -810,6 +839,8 @@ const drafts = ref([]);
 const loading = ref(false);
 const showImportModal = ref(false);
 const showCreateModal = ref(false);
+const showEditModal = ref(false);
+const editingDraft = ref(null);
 const isFilterOpen = ref(false);
 const selectedIds = ref([]);
 const generatingId = ref(null);
@@ -990,7 +1021,7 @@ const fetchDrafts = async (page = 1, { silent = false } = {}) => {
 
 // Daftar draft dimuat ulang otomatis; berhenti selama modal terbuka atau generate / kirim ulang berjalan
 useAutoRefresh(() => fetchDrafts(pagination.current_page, { silent: true }), {
-  isPaused: () => loading.value || showImportModal.value || showCreateModal.value || confirmState.show || generateModalState.show
+  isPaused: () => loading.value || showImportModal.value || showCreateModal.value || showEditModal.value || confirmState.show || generateModalState.show
     || generatingId.value !== null || generatingBatch.value || generatingAll.value || pushingId.value !== null || pushingBatch.value,
 });
 
@@ -1191,6 +1222,22 @@ const onDraftCreated = (newDraft) => {
   alertMessage.value = `Draft invoice #${newDraft.no || newDraft.id} (${newDraft.dealer_name}) berhasil ditambahkan secara manual.`;
   alertSuccess.value = true;
   fetchDrafts(1);
+};
+
+const openEditModal = (draft) => {
+  if (!canEdit.value || !draft) return;
+  editingDraft.value = draft;
+  showEditModal.value = true;
+};
+
+const onDraftUpdated = (updated) => {
+  if (!updated?.id) return;
+  const idx = drafts.value.findIndex((d) => d.id === updated.id);
+  if (idx !== -1) {
+    drafts.value[idx] = { ...drafts.value[idx], ...updated };
+  }
+  alertMessage.value = `Draft ${updated.cn_number ? `CN ${updated.cn_number}` : `#${updated.id}`} (${updated.dealer_name}) berhasil diperbarui.`;
+  alertSuccess.value = true;
 };
 
 const askDeleteDraft = (draft) => {

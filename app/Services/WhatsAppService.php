@@ -1248,6 +1248,18 @@ class WhatsAppService
     }
 
     /**
+     * Inform the SCM Manager (Master Tim Pajak, SCM & AP) that AR has cut an MSI claim.
+     *
+     * @return array{success: bool, message: string, provider_id: ?string}
+     */
+    public function sendDataProgramCutInfoToManagerScm(DataProgram $dp, ?string $overridePhone = null): array
+    {
+        return $this->sendToTeam($dp, TeamContact::SCM_MANAGER, 'Manager SCM', $overridePhone, "DP-SCM-MGR-CUT-{$dp->id}",
+            fn (?string $name) => $this->buildDataProgramCutInfoScmMessage($dp, $name ?: 'Manager SCM'),
+            "Info klaim sudah dipotong {$dp->dealer_name}");
+    }
+
+    /**
      * Inform the Telemarketing contact (Data Program / Master Dealer / Master Telemarketing) that AR has cut an MSI claim.
      *
      * @return array{success: bool, message: string, provider_id: ?string}
@@ -1280,11 +1292,12 @@ class WhatsAppService
         );
 
         $who = trim(($resolved['name'] ?? '')." ({$cleanPhone})");
+        $actionWord = $dp->isTransfer() ? 'ditransfer' : 'dipotong';
 
         if ($result['success']) {
             return [
                 'success' => true,
-                'message' => "Info klaim sudah dipotong {$dp->dealer_name} berhasil dikirim ke WhatsApp Telemarketing {$who}.",
+                'message' => "Info klaim sudah {$actionWord} {$dp->dealer_name} berhasil dikirim ke WhatsApp Telemarketing {$who}.",
                 'provider_id' => $result['provider_id'],
             ];
         }
@@ -1561,18 +1574,19 @@ class WhatsAppService
     }
 
     /**
-     * Build the informational WhatsApp telling Telemarketing that AR has cut an MSI claim.
+     * Build the informational WhatsApp telling Telemarketing that AR has cut (or SCM has transferred) an MSI claim.
      */
     public function buildDataProgramCutInfoTelemarketingMessage(DataProgram $dp, ?string $telemarketingName = null): string
     {
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
         $pph = $this->formatDataProgramPph($dp);
-        $refNumber = $dp->msi_no_referensi_cn ?: $dp->no_pembayaran;
+        $transfer = $dp->isTransfer();
+        $refNumber = $transfer ? $dp->no_pembayaran : ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran);
 
         $lines = [
-            '*INFO KLAIM SUDAH DIPOTONG AR (DATA PROGRAM)*',
+            $transfer ? '*INFO KLAIM SUDAH DITRANSFER SCM (DATA PROGRAM)*' : '*INFO KLAIM SUDAH DIPOTONG AR (DATA PROGRAM)*',
             '',
-            'Halo '.($telemarketingName ?: 'Telemarketing').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh Tim AR*:',
+            'Halo '.($telemarketingName ?: 'Telemarketing').', sebagai informasi, klaim program berikut sudah '.($transfer ? '*DITRANSFER oleh Tim SCM*' : '*DIPOTONG oleh Tim AR*').':',
             '',
             '*Kode BT / ID Real:* '.($dp->kode_bt ?: '-'),
             '*Dealer:* '.($dp->dealer_name ?: '-'),
@@ -1582,7 +1596,7 @@ class WhatsAppService
             '*PPN:* '.$rupiah($dp->ppn),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '*Net Pay:* '.$rupiah($dp->net_pay),
-            '*Tgl Potong / No. Referensi CN:* '.($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
+            ($transfer ? '*Tgl Transfer / No. Referensi:* ' : '*Tgl Potong / No. Referensi CN:* ').($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
             '',
             '_Pesan otomatis dari Sistem SCM_',
         ];
@@ -1635,19 +1649,25 @@ class WhatsAppService
         $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
         $isMsiCut = (int) $dp->company_id !== 1 && ! $transfer;
+        $isPreCutMsi = $isMsiCut
+            && ! in_array(strtoupper(trim((string) $dp->status_potong_purchase)), ['SUDAH POTONG', DataProgram::DONE_TRANSFER], true);
         $refNumber = $isMsiCut ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
 
         $lines = [
             '*HASIL CEK PAJAK KLAIM (DATA PROGRAM)*',
             '',
-            'Halo '.($scmTeamName ?: 'Tim SCM').', Tim Pajak sudah mengecek PPh klaim yang sudah '.($transfer ? 'ditransfer' : 'dipotong AR').' berikut:',
+            $isPreCutMsi
+                ? 'Halo '.($scmTeamName ?: 'Tim SCM').', Tim Pajak sudah mengecek PPN & PPh klaim berikut dan saat ini diteruskan ke Tim AR untuk proses pemotongan:'
+                : 'Halo '.($scmTeamName ?: 'Tim SCM').', Tim Pajak sudah mengecek PPh klaim yang sudah '.($transfer ? 'ditransfer' : 'dipotong AR').' berikut:',
             '',
             '*Kode BT / ID Real:* '.($dp->kode_bt ?: '-'),
             '*Dealer:* '.($dp->dealer_name ?: '-'),
             '*Region:* '.($dp->region ?: ($dp->big_region ?: '-')),
             '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
             '*Net Pay:* '.$rupiah($dp->net_pay),
-            ($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsiCut ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ')).($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
+            ...($isPreCutMsi
+                ? ($dp->no_faktur_pajak ? ['*No. Faktur Pajak:* '.$dp->no_faktur_pajak] : [])
+                : [($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsiCut ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ')).($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-')]),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '',
             ...(filled($dp->ket_faktur_pajak) ? ['*Cek PPN:* '.$dp->ket_faktur_pajak] : []),

@@ -24,6 +24,8 @@ class TeamContact extends Model
 
     public const SCM = 'scm';
 
+    public const SCM_MANAGER = 'manager_scm';
+
     public const AP = 'ap';
 
     /**
@@ -32,6 +34,7 @@ class TeamContact extends Model
     public const LABELS = [
         self::TAX => 'Tim Pajak',
         self::SCM => 'Tim SCM',
+        self::SCM_MANAGER => 'Manager SCM',
         self::AP => 'Tim AP',
     ];
 

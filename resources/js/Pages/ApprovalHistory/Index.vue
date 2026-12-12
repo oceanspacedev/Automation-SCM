@@ -97,7 +97,7 @@
 
             <!-- Alur langkah (layar sedang & lebar): satu baris sejajar, tinggi seragam -->
             <ol
-              class="hidden md:grid grid-rows-[auto_auto_auto] w-full max-w-4xl xl:max-w-5xl lg:flex-1"
+              class="hidden md:grid grid-rows-[auto_auto_auto] w-full max-w-5xl xl:max-w-6xl lg:flex-1"
               :style="{ gridTemplateColumns: `repeat(${row.steps.length}, minmax(0, 1fr))` }"
             >
               <li v-for="(step, index) in row.steps" :key="step.key" :title="stepTooltip(step)" class="relative row-span-3 grid grid-rows-subgrid justify-items-center content-start text-center px-0.5 min-w-0 cursor-default">
@@ -106,7 +106,7 @@
                   <span v-if="step.state === 'current'" class="flow-runner"></span>
                 </span>
                 <StepDot :state="step.state" class="relative z-10 ring-4 ring-white" />
-                <p :class="['mt-1.5 w-full line-clamp-2 text-balance text-[10px] font-medium leading-[14px]', stepLabelClass(step.state)]">{{ shortLabel(step) }}</p>
+                <p :class="['mt-1.5 w-full line-clamp-2 text-[10px] font-medium leading-[14px]', stepLabelClass(step.state)]">{{ shortLabel(step) }}</p>
                 <!-- Nama panjang turun paling banyak dua baris -->
                 <p v-if="step.person" :class="['w-full line-clamp-2 break-words text-[10px] leading-[14px]', step.state === 'waiting' ? 'text-gray-400' : 'text-gray-600']">
                   {{ displayName(step.person) }}
@@ -559,12 +559,19 @@ const resendActions = computed(() => {
     actions.push({ endpoint: 'send-wa-scm-transfer', label: 'Kirim WA transfer ke Tim SCM' });
   }
   const scmCutStep = detail.value?.steps?.find((step) => step.key === 'scm_cut');
-  if (['cut', 'tax_checked'].includes(detail.value?.stage) && scmCutStep && scmCutStep.state !== 'done') {
-    actions.push({ endpoint: 'send-wa-scm', label: 'Kirim info potong ke Tim SCM' });
+  if (['approved', 'cut', 'tax_checked'].includes(detail.value?.stage) && scmCutStep && scmCutStep.state !== 'done') {
+    actions.push({ endpoint: 'send-wa-scm', label: detail.value?.stage === 'approved' ? 'Kirim info ke Tim SCM' : 'Kirim info potong ke Tim SCM' });
+  }
+  const scmManagerStep = detail.value?.steps?.find((step) => step.key === 'scm_manager_cut');
+  if (['cut', 'tax_checked'].includes(detail.value?.stage) && scmManagerStep && scmManagerStep.state !== 'done') {
+    actions.push({ endpoint: 'send-wa-scm-manager', label: 'Kirim info potong ke Manager SCM' });
   }
   const tmCutStep = detail.value?.steps?.find((step) => step.key === 'telemarketing_cut');
   if (['cut', 'tax_checked'].includes(detail.value?.stage) && tmCutStep && tmCutStep.state !== 'done') {
-    actions.push({ endpoint: 'send-wa-telemarketing-cut', label: 'Kirim info potong ke Telemarketing' });
+    actions.push({
+      endpoint: 'send-wa-telemarketing-cut',
+      label: detail.value?.settlement === 'Done transfer' ? 'Kirim info transfer ke Telemarketing' : 'Kirim info potong ke Telemarketing',
+    });
   }
   if (detail.value?.stage === 'cut') {
     actions.push({ endpoint: 'send-wa-tax', label: 'Kirim WA ke Tim Pajak' });
@@ -616,7 +623,8 @@ const STEP_SHORT_LABELS = {
   ar: 'Dikirim ke AR',
   cut: 'Dipotong AR',
   scm_cut: 'Info ke SCM',
-  telemarketing_cut: 'Info ke Telemarketing',
+  scm_manager_cut: 'Info Manager SCM',
+  telemarketing_cut: 'Info Telemarketing',
   scm_transfer: 'Dikirim ke SCM',
   transferred: 'Ditransfer SCM',
   tax: 'Dikirim ke Pajak',

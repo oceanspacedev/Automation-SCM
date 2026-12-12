@@ -39,6 +39,8 @@ class ProgramApprovalLog extends Model
 
     public const SCM_CUT_NOTIFIED = 'scm_cut_notified';
 
+    public const SCM_MANAGER_CUT_NOTIFIED = 'scm_manager_cut_notified';
+
     public const TELEMARKETING_CUT_NOTIFIED = 'telemarketing_cut_notified';
 
     public const TAX_NOTIFIED = 'tax_notified';

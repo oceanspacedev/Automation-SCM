@@ -1699,6 +1699,25 @@ class ProgramReconciliationService
         // catatan hasil pencocokan disimpan terpisah di 'match_note'
         $dataProgram->match_note = $keterangan;
 
+        // Salin data Bank, No. Rekening, Nama Pemilik Rekening & KTP dari Form Program MSI (walau status masih belum bisa potong)
+        if (! app(CompanyContext::class)->isLegacy()) {
+            $settlement = $submission->raw_data['settlement'] ?? null;
+            if (is_array($settlement) && ($settlement['method'] ?? null) === 'transfer') {
+                if (filled($settlement['bank'] ?? null)) {
+                    $dataProgram->bank = trim((string) $settlement['bank']);
+                }
+                if (filled($settlement['norek'] ?? null)) {
+                    $dataProgram->norek = trim((string) $settlement['norek']);
+                }
+                if (filled($settlement['namrek'] ?? null)) {
+                    $dataProgram->namrek = trim((string) $settlement['namrek']);
+                }
+                if (filled($settlement['ktp_npwp_url'] ?? null)) {
+                    $dataProgram->cek_evidance = trim((string) $settlement['ktp_npwp_url']);
+                }
+            }
+        }
+
         $dataProgram->save();
 
         if (! app(CompanyContext::class)->isLegacy() && $dataProgram->status_potong_purchase === 'BISA DI POTONG') {

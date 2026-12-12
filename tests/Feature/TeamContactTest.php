@@ -43,8 +43,12 @@ class TeamContactTest extends TestCase
         // One list for every area
         $this->getJson('/api/team-contacts', ['X-Area' => 'jateng'])->assertOk()->assertJsonCount(1, 'data');
 
+        $this->postJson('/api/team-contacts', ['team' => 'manager_scm', 'name' => 'Pak Hendra', 'whatsapp' => '081355551234'])
+            ->assertCreated()
+            ->assertJsonPath('message', 'Manager SCM berhasil ditambahkan.');
+
         $this->deleteJson("/api/team-contacts/{$id}")->assertOk();
-        $this->assertDatabaseCount('team_contacts', 0);
+        $this->assertDatabaseCount('team_contacts', 1);
     }
 
     public function test_the_tax_check_whatsapp_goes_to_every_active_member_of_the_tax_team(): void

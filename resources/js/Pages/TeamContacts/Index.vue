@@ -295,6 +295,7 @@ import { ref, reactive, computed, onMounted } from 'vue';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug } from '@/composables/useCompany';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
 import {
   ChevronRight as ChevronRightIcon,
@@ -305,8 +306,10 @@ import {
   Trash2 as Trash2Icon,
 } from 'lucide-vue-next';
 
-// Tim Pajak menerima WA cek PPh; Tim SCM menerima info potong AR & permintaan transfer; Tim AP menerima hasil cek PPh
-const TEAM_LABELS = { tax: 'Tim Pajak', scm: 'Tim SCM', ap: 'Tim AP' };
+// Tim Pajak menerima WA cek PPh; Tim SCM menerima info potong AR & permintaan transfer; Manager SCM (khusus MSI) menerima info sudah potong; Tim AP menerima hasil cek PPh
+const TEAM_LABELS = companySlug === 'msi'
+  ? { tax: 'Tim Pajak', scm: 'Tim SCM', manager_scm: 'Manager SCM', ap: 'Tim AP' }
+  : { tax: 'Tim Pajak', scm: 'Tim SCM', ap: 'Tim AP' };
 
 const { canEdit , canCreate, canDelete } = useAuth();
 

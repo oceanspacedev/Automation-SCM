@@ -317,6 +317,10 @@ class CompanyIsolationTest extends TestCase
         $this->assertSame('APPROVED', $rows[1][23]);
         $this->assertSame('PO / SJ', $rows[0][25]);
         $this->assertSame('NO TRANSAKSI', $rows[0][26]);
+        $this->assertSame('KTP', $rows[0][31]);
+        $this->assertSame('BANK', $rows[0][32]);
+        $this->assertSame('NO REKENING', $rows[0][33]);
+        $this->assertSame('NAMA PEMILIK BANK', $rows[0][34]);
         $this->assertNull($rows[1][25]);
         $this->assertNull($rows[1][26]);
 
