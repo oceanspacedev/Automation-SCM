@@ -144,7 +144,10 @@ Route::prefix('api')->middleware([SetCompanyContext::class, SetAreaContext::clas
         Route::get('/users', [UserController::class, 'index']);
         Route::post('/users', [UserController::class, 'store']);
         Route::post('/users/import', [UserController::class, 'import']);
+        Route::post('/users/bulk-company', [UserController::class, 'bulkUpdateCompany']);
+        Route::post('/users/bulk-status', [UserController::class, 'bulkUpdateStatus']);
         Route::put('/users/{id}', [UserController::class, 'update']);
+        Route::patch('/users/{id}/companies', [UserController::class, 'updateCompanies']);
         Route::delete('/users/{id}', [UserController::class, 'destroy']);
         Route::patch('/users/{id}/toggle-status', [UserController::class, 'toggleStatus']);
         Route::patch('/users/{id}/approve', [UserController::class, 'approve']);

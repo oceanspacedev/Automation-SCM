@@ -35,30 +35,44 @@
       </div>
     </div>
 
+    <!-- Tab Perusahaan + Jumlah -->
+    <div v-if="companyTabs.length > 1" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg border border-gray-200 bg-gray-50 dark:border-slate-700 dark:bg-slate-800/70 text-xs">
+      <button
+        v-for="tab in companyTabs"
+        :key="tab.key"
+        type="button"
+        @click="selectCompanyTab(tab.key)"
+        :class="[
+          'h-7 px-3 inline-flex items-center gap-1.5 rounded-md font-medium transition cursor-pointer whitespace-nowrap',
+          filterCompany === tab.key
+            ? 'bg-white text-gray-900 shadow-2xs border border-gray-200 dark:bg-slate-900 dark:text-white dark:border-slate-700'
+            : 'text-gray-500 hover:text-gray-900 dark:text-slate-400 dark:hover:text-white'
+        ]"
+      >
+        <span>{{ tab.label }}</span>
+        <span
+          :class="[
+            'px-1.5 py-0.5 rounded-full text-[10px] leading-none tabular-nums',
+            filterCompany === tab.key
+              ? 'bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-slate-200'
+              : 'bg-gray-200/70 text-gray-500 dark:bg-slate-700 dark:text-slate-400'
+          ]"
+        >
+          {{ tab.count }}
+        </span>
+      </button>
+    </div>
+
     <!-- Table Card (Clean spreadsheet aesthetic) -->
     <div class="rounded-xl border border-gray-200 bg-white shadow-xs overflow-hidden">
       <!-- Toolbar -->
       <div class="p-3 sm:px-4 border-b border-gray-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div class="text-xs text-gray-600 font-medium">
-          <span>Total: {{ filteredUsers.length }} data</span>
+          <span>Menampilkan {{ filteredUsers.length }} dari {{ users.length }} pengguna</span>
         </div>
 
         <!-- Filter & Cari; di layar kecil cari di atas, filter berdampingan -->
         <div class="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:flex-nowrap">
-          <!-- Company Filter -->
-          <div class="relative sm:min-w-[175px]">
-            <select
-              v-model="filterCompany"
-              class="h-9 w-full rounded-lg border border-gray-300 bg-white px-3 pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
-            >
-              <option value="all">Semua Perusahaan</option>
-              <option value="top">CV TOP SELULAR</option>
-              <option value="msi">PT MEDIA SELULAR INDONESIA</option>
-              <option value="both">Keduanya</option>
-            </select>
-            <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
-          </div>
-
           <!-- Role Filter -->
           <div class="relative sm:min-w-[130px]">
             <select
@@ -76,7 +90,7 @@
           </div>
 
           <!-- Status Filter -->
-          <div class="relative sm:min-w-[160px]">
+          <div class="relative sm:min-w-[150px]">
             <select
               v-model="filterStatus"
               class="h-9 w-full rounded-lg border border-gray-300 bg-white px-3 pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
@@ -109,6 +123,58 @@
         </div>
       </div>
 
+      <!-- Bar Aksi Massal -->
+      <div
+        v-if="canEdit && selectedIds.length > 0"
+        class="px-3 sm:px-4 py-2.5 border-b border-gray-200 bg-blue-50/60 dark:bg-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs"
+      >
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-semibold text-gray-900 dark:text-white">{{ selectedIds.length }} pengguna dipilih</span>
+
+          <template v-if="companyModeOptions.length > 1">
+            <span class="text-gray-300 dark:text-slate-600">|</span>
+            <span class="text-gray-600 dark:text-slate-300">Set akses:</span>
+            <button
+              v-for="opt in companyModeOptions"
+              :key="`bulk-${opt.key}`"
+              type="button"
+              @click="handleBulkCompany(opt.slugs)"
+              :disabled="isBulkProcessing"
+              class="h-7 px-2.5 rounded-md border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 font-medium transition cursor-pointer disabled:opacity-50"
+            >
+              {{ shortCompanyLabel(opt.key) }}
+            </button>
+          </template>
+
+          <span class="text-gray-300 dark:text-slate-600">|</span>
+          <button
+            type="button"
+            @click="handleBulkStatus(true)"
+            :disabled="isBulkProcessing"
+            class="h-7 px-2.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium transition cursor-pointer disabled:opacity-50"
+          >
+            Aktifkan / ACC
+          </button>
+          <button
+            type="button"
+            @click="handleBulkStatus(false)"
+            :disabled="isBulkProcessing"
+            class="h-7 px-2.5 rounded-md border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium transition cursor-pointer disabled:opacity-50"
+          >
+            Nonaktifkan
+          </button>
+        </div>
+
+        <button
+          type="button"
+          @click="selectedIds = []"
+          :disabled="isBulkProcessing"
+          class="h-7 px-2.5 rounded-md border border-gray-300 bg-white hover:bg-gray-50 text-gray-600 font-medium transition cursor-pointer disabled:opacity-50"
+        >
+          Batal
+        </button>
+      </div>
+
       <!-- Layar kecil: satu kartu per pengguna -->
       <div class="md:hidden">
         <div v-if="isLoading" class="py-8 text-center text-xs text-gray-500">Memuat data...</div>
@@ -116,11 +182,21 @@
         <ul v-else class="divide-y divide-gray-100">
           <li v-for="user in filteredUsers" :key="user.id" class="p-4 space-y-2 text-xs text-gray-700">
             <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0">
-                <p class="text-sm font-medium text-gray-900 break-words">
-                  {{ user.name }}<span v-if="currentUser?.id === user.id" class="text-gray-400 font-normal ml-1">(Anda)</span>
-                </p>
-                <p class="mt-0.5 text-gray-500 break-words">{{ user.email || '-' }}</p>
+              <div class="flex items-start gap-2.5 min-w-0">
+                <input
+                  v-if="canEdit"
+                  type="checkbox"
+                  :checked="selectedIds.includes(user.id)"
+                  :disabled="!canManageUser(user)"
+                  @change="toggleSelectUser(user.id)"
+                  class="mt-0.5 rounded border-gray-300 text-gray-900 focus:ring-gray-900 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                />
+                <div class="min-w-0">
+                  <p class="text-sm font-medium text-gray-900 break-words">
+                    {{ user.name }}<span v-if="currentUser?.id === user.id" class="text-gray-400 font-normal ml-1">(Anda)</span>
+                  </p>
+                  <p class="mt-0.5 text-gray-500 break-words">{{ user.email || '-' }}</p>
+                </div>
               </div>
               <button
                 v-if="canEdit"
@@ -144,10 +220,25 @@
               </span>
             </div>
 
-            <div class="flex items-end justify-between gap-3">
-              <p class="min-w-0 text-gray-500 break-words">
-                {{ formatRole(user.role) }} · {{ formatCompanies(user) }} · {{ user.whatsapp ? `+${user.whatsapp}` : '-' }}
-              </p>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2 min-w-0 text-gray-500">
+                <span>{{ formatRole(user.role) }}</span>
+                <span>·</span>
+                <select
+                  v-if="canEdit && canManageUser(user) && companyModeOptions.length > 1"
+                  :value="companyModeKeyFor(user)"
+                  :disabled="updatingCompanyUserId === user.id"
+                  @change="handleQuickCompanyChange(user, $event.target.value)"
+                  :class="['h-6 px-2 rounded-full border text-[11px] font-medium cursor-pointer focus:outline-none disabled:opacity-50', companyBadgeClass(companyModeKeyFor(user))]"
+                >
+                  <option v-for="opt in companyModeOptions" :key="opt.key" :value="opt.key">{{ shortCompanyLabel(opt.key) }}</option>
+                </select>
+                <span v-else :class="['inline-flex items-center h-6 px-2 rounded-full border text-[11px] font-medium', companyBadgeClass(companyModeKeyFor(user))]">
+                  {{ shortCompanyLabel(companyModeKeyFor(user)) }}
+                </span>
+                <span>·</span>
+                <span>{{ user.whatsapp ? `+${user.whatsapp}` : '-' }}</span>
+              </div>
               <div v-if="canEdit || canDelete" class="flex items-center gap-1.5 shrink-0">
                 <button
                   v-if="!user.is_active"
@@ -183,6 +274,16 @@
         <table class="w-full text-left text-xs text-gray-900 border-collapse">
           <thead>
             <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold whitespace-nowrap">
+              <th v-if="canEdit" scope="col" class="py-2.5 px-3 text-center w-10 border-r border-gray-200">
+                <input
+                  type="checkbox"
+                  :checked="isAllSelected"
+                  :disabled="manageableFilteredUsers.length === 0"
+                  @change="toggleSelectAll"
+                  title="Pilih semua pengguna yang tampil"
+                  class="rounded border-gray-300 text-gray-900 focus:ring-gray-900 cursor-pointer disabled:opacity-40"
+                />
+              </th>
               <th scope="col" class="py-2.5 px-3 text-center w-12 border-r border-gray-200">No</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Email</th>
@@ -195,14 +296,14 @@
           </thead>
           <tbody class="divide-y divide-gray-100">
             <tr v-if="isLoading" class="text-center">
-              <td :colspan="(canEdit || canDelete) ? 8 : 7" class="py-10 text-gray-500">
+              <td :colspan="tableColspan" class="py-10 text-gray-500">
                 <RefreshCwIcon class="w-4 h-4 animate-spin mx-auto mb-1 text-gray-400" />
                 <span>Memuat data...</span>
               </td>
             </tr>
 
             <tr v-else-if="filteredUsers.length === 0" class="text-center">
-              <td :colspan="(canEdit || canDelete) ? 8 : 7" class="py-10 text-gray-500">
+              <td :colspan="tableColspan" class="py-10 text-gray-500">
                 <span>Tidak ada data pengguna.</span>
               </td>
             </tr>
@@ -213,6 +314,17 @@
               :key="user.id"
               class="hover:bg-gray-50/70 text-gray-800"
             >
+              <!-- Checkbox -->
+              <td v-if="canEdit" class="py-2.5 px-3 text-center border-r border-gray-100">
+                <input
+                  type="checkbox"
+                  :checked="selectedIds.includes(user.id)"
+                  :disabled="!canManageUser(user)"
+                  @change="toggleSelectUser(user.id)"
+                  class="rounded border-gray-300 text-gray-900 focus:ring-gray-900 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                />
+              </td>
+
               <!-- 1. No -->
               <td class="py-2.5 px-3 text-center border-r border-gray-100 whitespace-nowrap text-gray-600">
                 {{ idx + 1 }}
@@ -234,9 +346,24 @@
                 {{ formatRole(user.role) }}
               </td>
 
-              <!-- 5. Akses Perusahaan -->
-              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap text-gray-700">
-                {{ formatCompanies(user) }}
+              <!-- 5. Akses Perusahaan (1 klik ubah langsung bila punya akses multi-perusahaan) -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                <select
+                  v-if="canEdit && canManageUser(user) && companyModeOptions.length > 1"
+                  :value="companyModeKeyFor(user)"
+                  :disabled="updatingCompanyUserId === user.id"
+                  @change="handleQuickCompanyChange(user, $event.target.value)"
+                  title="Klik untuk ubah akses perusahaan"
+                  :class="['h-6.5 px-2 pr-5 rounded-full border text-[11px] font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-gray-900 disabled:opacity-50', companyBadgeClass(companyModeKeyFor(user))]"
+                >
+                  <option v-for="opt in companyModeOptions" :key="opt.key" :value="opt.key">{{ shortCompanyLabel(opt.key) }}</option>
+                </select>
+                <span
+                  v-else
+                  :class="['inline-flex items-center h-6.5 px-2.5 rounded-full border text-[11px] font-medium', companyBadgeClass(companyModeKeyFor(user))]"
+                >
+                  {{ shortCompanyLabel(companyModeKeyFor(user)) }}
+                </span>
               </td>
 
               <!-- 6. No. WhatsApp -->
@@ -558,6 +685,16 @@ const searchQuery = ref('');
 const filterCompany = ref('all');
 const filterRole = ref('all');
 const filterStatus = ref('all');
+const selectedIds = ref([]);
+const updatingCompanyUserId = ref(null);
+const isBulkProcessing = ref(false);
+
+const tableColspan = computed(() => {
+  let cols = 7;
+  if (canEdit.value) cols += 1;
+  if (canEdit.value || canDelete.value) cols += 1;
+  return cols;
+});
 
 // Modal Form State
 const isModalOpen = ref(false);
@@ -587,7 +724,7 @@ const companyModeOptions = computed(() => {
   }
   return [
     ...list.map((c) => ({ key: c.slug, label: c.name, slugs: [c.slug] })),
-    { key: 'both', label: 'Keduanya', slugs: list.map((c) => c.slug) },
+    { key: 'both', label: 'CV TOP & PT MSI', slugs: list.map((c) => c.slug) },
   ];
 });
 
@@ -619,8 +756,58 @@ const userCompanySlugs = (user) => {
 
 const formatCompanies = (user) => {
   const slugs = userCompanySlugs(user);
-  if (slugs.length > 1) return 'Keduanya';
+  if (slugs.length > 1) return 'CV TOP & PT MSI';
   return COMPANY_NAMES[slugs[0]] || slugs[0] || '-';
+};
+
+const SHORT_COMPANY_LABELS = {
+  top: 'CV TOP',
+  msi: 'PT MSI',
+  both: 'TOP & MSI',
+};
+
+const shortCompanyLabel = (key) => SHORT_COMPANY_LABELS[key] || COMPANY_NAMES[key] || key || '-';
+
+const companyModeKeyFor = (user) => {
+  const slugs = userCompanySlugs(user);
+  if (slugs.length > 1) return 'both';
+  return slugs[0] || 'top';
+};
+
+const companyBadgeClass = (modeKey) => ({
+  both: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+  msi: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+  top: 'bg-gray-100 text-gray-700 border-gray-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+}[modeKey] || 'bg-gray-100 text-gray-700 border-gray-200');
+
+const companyTabs = computed(() => {
+  const list = availableCompanies.value.length ? availableCompanies.value : [];
+  if (list.length <= 1) return [];
+  const tabs = [
+    { key: 'all', label: 'Semua', count: users.value.length },
+    ...list.map((c) => ({
+      key: c.slug,
+      label: shortCompanyLabel(c.slug),
+      count: users.value.filter((u) => userCompanySlugs(u).includes(c.slug)).length,
+    })),
+    {
+      key: 'both',
+      label: shortCompanyLabel('both'),
+      count: users.value.filter((u) => userCompanySlugs(u).length > 1).length,
+    },
+  ];
+  return tabs;
+});
+
+const selectCompanyTab = (key) => {
+  filterCompany.value = key;
+  selectedIds.value = [];
+};
+
+const canManageUser = (user) => {
+  if (!canEdit.value || !user) return false;
+  if (user.role === 'admin' && currentUser.value?.role !== 'admin') return false;
+  return true;
 };
 
 // Filtered Users Computed
@@ -630,7 +817,7 @@ const filteredUsers = computed(() => {
       const slugs = userCompanySlugs(u);
       if (filterCompany.value === 'both') {
         if (slugs.length < 2) return false;
-      } else if (!(slugs.length === 1 && slugs[0] === filterCompany.value)) {
+      } else if (!slugs.includes(filterCompany.value)) {
         return false;
       }
     }
@@ -653,6 +840,29 @@ const filteredUsers = computed(() => {
     return true;
   });
 });
+
+const manageableFilteredUsers = computed(() => filteredUsers.value.filter(canManageUser));
+
+const isAllSelected = computed(() =>
+  manageableFilteredUsers.value.length > 0
+  && manageableFilteredUsers.value.every((u) => selectedIds.value.includes(u.id))
+);
+
+const toggleSelectAll = () => {
+  if (isAllSelected.value) {
+    selectedIds.value = [];
+  } else {
+    selectedIds.value = manageableFilteredUsers.value.map((u) => u.id);
+  }
+};
+
+const toggleSelectUser = (id) => {
+  if (selectedIds.value.includes(id)) {
+    selectedIds.value = selectedIds.value.filter((item) => item !== id);
+  } else {
+    selectedIds.value = [...selectedIds.value, id];
+  }
+};
 
 const areAllPermissionsChecked = computed(() => {
   const allKeys = Object.keys(permissionList.value);
@@ -687,6 +897,8 @@ const fetchUsers = async ({ silent = false } = {}) => {
     const res = await axios.get('/api/users');
     if (res.data?.success) {
       users.value = res.data.data || [];
+      const validIds = new Set(users.value.map((u) => u.id));
+      selectedIds.value = selectedIds.value.filter((id) => validIds.has(id));
       if (Array.isArray(res.data.companies) && res.data.companies.length) {
         availableCompanies.value = res.data.companies;
       }
@@ -709,7 +921,7 @@ const showUserImport = ref(false);
 
 useAutoRefresh(() => fetchUsers({ silent: true }), {
   isPaused: () => isLoading.value || isModalOpen.value || userToDelete.value !== null || isSaving.value || isDeleting.value
-    || showUserImport.value,
+    || showUserImport.value || updatingCompanyUserId.value !== null || isBulkProcessing.value,
 });
 
 // Modal Actions
@@ -781,6 +993,64 @@ const submitUserForm = async () => {
     formError.value = msg;
   } finally {
     isSaving.value = false;
+  }
+};
+
+const handleQuickCompanyChange = async (user, modeKey) => {
+  const opt = companyModeOptions.value.find((item) => item.key === modeKey);
+  if (!opt || updatingCompanyUserId.value === user.id) return;
+
+  updatingCompanyUserId.value = user.id;
+  try {
+    const res = await axios.patch(`/api/users/${user.id}/companies`, {
+      company_slugs: opt.slugs,
+    });
+    if (res.data?.success) {
+      user.company_slugs = res.data.data?.company_slugs || [...opt.slugs];
+      user.accessible_companies = res.data.data?.accessible_companies || [...opt.slugs];
+      notify.success(res.data.message || 'Akses perusahaan diperbarui.');
+    }
+  } catch (err) {
+    notify.error(err.response?.data?.message || 'Gagal mengubah akses perusahaan.');
+    await fetchUsers({ silent: true });
+  } finally {
+    updatingCompanyUserId.value = null;
+  }
+};
+
+const handleBulkCompany = async (companySlugs) => {
+  if (!selectedIds.value.length || isBulkProcessing.value) return;
+  isBulkProcessing.value = true;
+  try {
+    const res = await axios.post('/api/users/bulk-company', {
+      ids: selectedIds.value,
+      company_slugs: companySlugs,
+    });
+    notify.success(res.data?.message || 'Akses perusahaan pengguna diperbarui.');
+    selectedIds.value = [];
+    await fetchUsers({ silent: true });
+  } catch (err) {
+    notify.error(err.response?.data?.message || 'Gagal memperbarui akses perusahaan.');
+  } finally {
+    isBulkProcessing.value = false;
+  }
+};
+
+const handleBulkStatus = async (isActive) => {
+  if (!selectedIds.value.length || isBulkProcessing.value) return;
+  isBulkProcessing.value = true;
+  try {
+    const res = await axios.post('/api/users/bulk-status', {
+      ids: selectedIds.value,
+      is_active: isActive,
+    });
+    notify.success(res.data?.message || 'Status pengguna diperbarui.');
+    selectedIds.value = [];
+    await fetchUsers({ silent: true });
+  } catch (err) {
+    notify.error(err.response?.data?.message || 'Gagal memperbarui status pengguna.');
+  } finally {
+    isBulkProcessing.value = false;
   }
 };
 
