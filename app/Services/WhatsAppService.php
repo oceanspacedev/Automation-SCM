@@ -1369,18 +1369,30 @@ class WhatsAppService
     }
 
     /**
-     * Build the WhatsApp asking the tax team to check the PPh of a claim AR has cut.
+     * Build the WhatsApp asking the tax team to check the PPh of a claim (either before telemarketing or legacy post-cut).
      */
     public function buildDataProgramTaxCheckMessage(DataProgram $dp, string $confirmUrl, ?string $taxTeamName = null): string
     {
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
         $npwp = trim(($dp->npwp ?: '').' '.($dp->nama_npwp ? "({$dp->nama_npwp})" : ''));
         $transfer = $dp->isTransfer();
+        $settled = in_array(strtoupper(trim((string) $dp->status_potong_purchase)), ['SUDAH POTONG', DataProgram::DONE_TRANSFER], true)
+            || in_array(strtoupper(trim((string) $dp->status_potong_ar)), ['DONE', 'SUDAH POTONG', DataProgram::DONE_TRANSFER], true);
+
+        $header = match (true) {
+            ! $settled => '*CEK PAJAK KLAIM BISA DIPOTONG (DATA PROGRAM)*',
+            $transfer => '*CEK PAJAK KLAIM SUDAH DITRANSFER (DATA PROGRAM)*',
+            default => '*CEK PAJAK KLAIM SUDAH DIPOTONG (DATA PROGRAM)*',
+        };
+
+        $intro = $settled
+            ? 'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah '.($transfer ? 'DITRANSFER oleh Tim SCM' : 'DIPOTONG oleh AR').'. Mohon cek PPh-nya, lalu isi Cek Pajak, Selisih, dan Note PPh lewat tautan di bawah:'
+            : 'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah *BISA DI POTONG*. Mohon cek PPh-nya terlebih dahulu lewat tautan di bawah sebelum dikirim ke Telemarketing / dealer:';
 
         $lines = [
-            $transfer ? '*CEK PAJAK KLAIM SUDAH DITRANSFER (DATA PROGRAM)*' : '*CEK PAJAK KLAIM SUDAH DIPOTONG (DATA PROGRAM)*',
+            $header,
             '',
-            'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah '.($transfer ? 'DITRANSFER oleh Tim SCM' : 'DIPOTONG oleh AR').'. Mohon cek PPh-nya, lalu isi Cek Pajak, Selisih, dan Note PPh lewat tautan di bawah:',
+            $intro,
             '',
             '*Kode BT / ID Real:* '.($dp->kode_bt ?: '-'),
             '*Dealer:* '.($dp->dealer_name ?: '-'),
@@ -1388,18 +1400,25 @@ class WhatsAppService
             '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
             '*Wajib Pajak / Tarif PPh:* '.($dp->wajib_pajak ?: '-').' / '.($dp->trf_pph ?: '-'),
             '*NPWP:* '.($npwp ?: '-'),
+            '*No. Faktur Pajak:* '.($dp->no_faktur_pajak ?: '-'),
             '*DPP:* '.$rupiah($dp->dpp),
             '*PPN:* '.$rupiah($dp->ppn),
             '*PPh:* '.$rupiah($dp->nilai_pph),
             '*Net Pay:* '.$rupiah($dp->net_pay),
-            ($transfer ? '*Tgl Transfer / No. Referensi:* ' : '*Tgl Potong / No. Pembayaran:* ').($dp->tgl_potong_tf ?: '-').' / '.($dp->no_pembayaran ?: '-'),
+        ];
+
+        if ($settled) {
+            $lines[] = ($transfer ? '*Tgl Transfer / No. Referensi:* ' : '*Tgl Potong / No. Pembayaran:* ').($dp->tgl_potong_tf ?: '-').' / '.($dp->no_pembayaran ?: '-');
+        }
+
+        $lines = array_merge($lines, [
             '',
             '👉 *[ KLIK: ISI CEK PAJAK ]*',
             $confirmUrl,
             '',
             '_(Tautan ini aktif selama '.self::CONFIRM_LINK_DAYS.' hari)_',
             '_Pesan otomatis dari Sistem SCM_',
-        ];
+        ]);
 
         return implode("\n", $lines);
     }
@@ -1410,11 +1429,14 @@ class WhatsAppService
     public function buildDataProgramCutInfoScmMessage(DataProgram $dp, ?string $scmTeamName = null): string
     {
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
+        $alreadyTaxChecked = $dp->tax_checked_at !== null || ! in_array(trim((string) $dp->cek_pajak_tarif), ['', '-'], true);
 
         $lines = [
             '*INFO KLAIM SUDAH DIPOTONG AR (DATA PROGRAM)*',
             '',
-            'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR* dan saat ini diteruskan ke Tim Pajak untuk cek PPh:',
+            $alreadyTaxChecked
+                ? 'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR*:'
+                : 'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR* dan saat ini diteruskan ke Tim Pajak untuk cek PPh:',
             '',
             '*Kode BT / ID Real:* '.($dp->kode_bt ?: '-'),
             '*Dealer:* '.($dp->dealer_name ?: '-'),

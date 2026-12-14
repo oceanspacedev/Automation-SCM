@@ -7,6 +7,7 @@ use App\Models\DataProgram;
 use App\Models\ProgramApprovalLog;
 use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
+use App\Models\TeamContact;
 use App\Models\User;
 use App\Services\AutoMatchService;
 use App\Services\ProgramReconciliationService;
@@ -58,19 +59,35 @@ class AutoMatchTest extends TestCase
         $this->assertSame(1, ProgramReconciliationLog::where('data_program_id', $dataProgram->id)->count());
     }
 
-    public function test_whatsapp_cron_notifies_the_telemarketing_of_a_row_that_can_be_cut_once(): void
+    public function test_whatsapp_cron_notifies_tax_team_first_and_telemarketing_after_tax_check(): void
     {
+        TeamContact::create(['team' => TeamContact::TAX, 'area' => 'all', 'name' => 'Tim Pajak', 'whatsapp' => '081300000009', 'is_active' => true]);
         $dataProgram = $this->dataProgram(['status_potong_purchase' => 'BISA DI POTONG']);
 
+        // Tahap 1: belum dicek pajak -> cron mengabari Tim Pajak terlebih dahulu (sekali saja)
+        $this->artisan('program:notify-telemarketing')->assertSuccessful();
+
+        $fresh = $dataProgram->fresh();
+        $this->assertNotNull($fresh->tax_notified_at);
+        $this->assertNull($fresh->telemarketing_notified_at);
+        Http::assertSent(fn (Request $request) => $request['recipient']['value'] === '6281300000009'
+            && str_contains($request['message']['text'], 'CEK PAJAK KLAIM BISA DIPOTONG')
+            && str_contains($request['message']['text'], 'BT07777'));
+
+        $this->artisan('program:notify-telemarketing')->assertSuccessful();
+        Http::assertSentCount(1);
+
+        // Tahap 2: setelah Tim Pajak selesai mengecek (mis. import / cek pajak), cron mengirim ke Telemarketing sekali
+        $dataProgram->update(['tax_checked_at' => now()]);
         $this->artisan('program:notify-telemarketing')->assertSuccessful();
 
         $this->assertNotNull($dataProgram->fresh()->telemarketing_notified_at);
         Http::assertSent(fn (Request $request) => $request['recipient']['value'] === '6281200000001'
             && str_contains($request['message']['text'], 'BT07777'));
+        Http::assertSentCount(2);
 
         $this->artisan('program:notify-telemarketing')->assertSuccessful();
-
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
     }
 
     public function test_cron_skips_rows_without_a_submission_and_rows_already_handled(): void
@@ -154,10 +171,10 @@ class AutoMatchTest extends TestCase
     public function test_whatsapp_cron_reminds_the_telemarketing_every_few_days_up_to_the_maximum(): void
     {
         $this->travelTo(Carbon::parse('2026-10-20 09:00'));
-        $dataProgram = $this->dataProgram(['status_potong_purchase' => 'BISA DI POTONG']);
+        $dataProgram = $this->dataProgram(['status_potong_purchase' => 'BISA DI POTONG', 'tax_checked_at' => now()]);
         // Baris lama yang hanya ditandai terkirim saat WA otomatis dipasang (tanpa WA sungguhan) tidak diingatkan
         $this->dataProgram(['row_hash' => 'dp_marked_only', 'kode_bt' => 'BT08888', 'dealer_name' => 'TOKO LAMA',
-            'status_potong_purchase' => 'BISA DI POTONG', 'telemarketing_notified_at' => now()->subMonth()]);
+            'status_potong_purchase' => 'BISA DI POTONG', 'tax_checked_at' => now(), 'telemarketing_notified_at' => now()->subMonth()]);
 
         $this->artisan('program:notify-telemarketing')->assertSuccessful();
         Http::assertSentCount(1);
@@ -179,8 +196,8 @@ class AutoMatchTest extends TestCase
     public function test_reminders_stop_once_the_dealer_approves_and_wait_again_after_a_postponement(): void
     {
         $this->travelTo(Carbon::parse('2026-10-20 09:00'));
-        $approved = $this->dataProgram(['status_potong_purchase' => 'BISA DI POTONG']);
-        $postponed = $this->dataProgram(['row_hash' => 'dp_postponed', 'kode_bt' => 'BT07778', 'dealer_name' => 'TOKO TUNDA', 'status_potong_purchase' => 'BISA DI POTONG']);
+        $approved = $this->dataProgram(['status_potong_purchase' => 'BISA DI POTONG', 'tax_checked_at' => now()]);
+        $postponed = $this->dataProgram(['row_hash' => 'dp_postponed', 'kode_bt' => 'BT07778', 'dealer_name' => 'TOKO TUNDA', 'status_potong_purchase' => 'BISA DI POTONG', 'tax_checked_at' => now()]);
         $this->artisan('program:notify-telemarketing')->assertSuccessful();
 
         $approved->update(['status_potong_ar' => 'DEALER SETUJU (PROSES AR)']);
@@ -206,7 +223,7 @@ class AutoMatchTest extends TestCase
     {
         AutomationSchedule::forKey(AutomationSchedule::TELEMARKETING_WA)->update(['options' => ['reminder_every_days' => 0]]);
         $this->travelTo(Carbon::parse('2026-10-20 09:00'));
-        $this->dataProgram(['status_potong_purchase' => 'BISA DI POTONG']);
+        $this->dataProgram(['status_potong_purchase' => 'BISA DI POTONG', 'tax_checked_at' => now()]);
 
         $this->artisan('program:notify-telemarketing')->assertSuccessful();
         $this->travelTo(Carbon::parse('2026-10-30 09:00'));

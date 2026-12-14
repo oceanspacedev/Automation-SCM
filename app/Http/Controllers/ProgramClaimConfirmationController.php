@@ -38,12 +38,12 @@ class ProgramClaimConfirmationController extends Controller
      * @var array<string, list<string>>
      */
     private const ACTION_STAGES = [
-        'setuju' => ['waiting_telemarketing', 'waiting_approval', 'postponed', 'approved', 'awaiting_transfer'],
-        'setuju_transfer' => ['waiting_telemarketing', 'waiting_approval', 'postponed', 'approved', 'awaiting_transfer'],
-        'tunda' => ['waiting_telemarketing', 'waiting_approval', 'postponed', 'approved', 'awaiting_transfer'],
+        'setuju' => ['waiting_tax', 'waiting_telemarketing', 'waiting_approval', 'postponed', 'approved', 'awaiting_transfer'],
+        'setuju_transfer' => ['waiting_tax', 'waiting_telemarketing', 'waiting_approval', 'postponed', 'approved', 'awaiting_transfer'],
+        'tunda' => ['waiting_tax', 'waiting_telemarketing', 'waiting_approval', 'postponed', 'approved', 'awaiting_transfer'],
         'potong' => ['approved'],
         'transfer' => ['awaiting_transfer'],
-        'cek_pajak' => ['cut', 'tax_checked'],
+        'cek_pajak' => ['waiting_tax', 'waiting_telemarketing', 'cut', 'tax_checked'],
         'kembalikan_ke_ar' => ['cut', 'tax_checked'],
     ];
 
@@ -192,11 +192,14 @@ class ProgramClaimConfirmationController extends Controller
         if ($request->isMethod('post')) {
             $action = $request->input('action') ?? $request->query('action', 'setuju');
             $arNotification = null;
+            $telemarketingNotification = null;
             $scmCutNotification = null;
             $taxNotification = null;
             $apNotification = null;
             $scmNotification = null;
             $scmTransferNotification = null;
+            $wasSettledBeforeTaxCheck = in_array($stage, ['cut', 'tax_checked'], true);
+            $alreadyTaxChecked = $dp->tax_checked_at !== null || ! in_array(trim((string) $dp->cek_pajak_tarif), ['', '-'], true);
 
             // Tiap tautan hanya untuk aksi perannya (potong / transfer dipilih telemarketing, transfer dikonfirmasi SCM)
             if (! in_array($action, self::ROLE_ACTIONS[$role] ?? [], true)) {
@@ -277,8 +280,12 @@ class ProgramClaimConfirmationController extends Controller
 
                 $this->pushDpToSpreadsheet($dp);
 
-                // Estafet Otomatis: Tim Pajak mengecek PPh klaim yang sudah ditransfer
-                $taxNotification = $this->notifyTaxTeam($dp);
+                // Alur baru: jika sudah dicek Tim Pajak sebelum penawaran, teruskan langsung ke Tim AP; jika belum (baris lama), ke Tim Pajak dulu
+                if ($alreadyTaxChecked) {
+                    $apNotification = $this->notifyApTeam($dp);
+                } else {
+                    $taxNotification = $this->notifyTaxTeam($dp);
+                }
             } elseif ($action === 'setuju') {
                 $dp->update([
                     'status_potong_ar' => 'DEALER SETUJU (PROSES AR)',
@@ -327,9 +334,14 @@ class ProgramClaimConfirmationController extends Controller
                 $this->pushDpToSpreadsheet($dp);
 
                 // Estafet Bercabang Otomatis setelah AR memotong:
-                // 1) Info sudah potong ke Tim SCM, 2) Permintaan cek PPh ke Tim Pajak
+                // 1) Info sudah potong ke Tim SCM
+                // 2) Ke Tim AP jika sudah dicek Tim Pajak di awal, atau ke Tim Pajak untuk baris lama
                 $scmCutNotification = $this->notifyScmCut($dp);
-                $taxNotification = $this->notifyTaxTeam($dp);
+                if ($alreadyTaxChecked) {
+                    $apNotification = $this->notifyApTeam($dp);
+                } else {
+                    $taxNotification = $this->notifyTaxTeam($dp);
+                }
             } elseif ($action === 'tunda') {
                 $dp->update([
                     'status_potong_ar' => 'PENDING DEALER',
@@ -362,8 +374,13 @@ class ProgramClaimConfirmationController extends Controller
                 // Kirim Cek Pajak, Selisih & Note PPh ke Google Spreadsheet
                 $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
 
-                // Estafet Otomatis: hasil cek pajak dikirim ke WA Tim AP
-                $apNotification = $this->notifyApTeam($dp);
+                if ($wasSettledBeforeTaxCheck) {
+                    // Alur lama (baris sudah dipotong/ditransfer sebelum dicek pajak): hasil dikirim ke WA Tim AP
+                    $apNotification = $this->notifyApTeam($dp);
+                } elseif ($dp->telemarketing_notified_at === null) {
+                    // Alur baru: setelah dicek Tim Pajak di awal, teruskan otomatis ke WA Telemarketing
+                    $telemarketingNotification = $this->notifyTelemarketingTeam($dp);
+                }
             } elseif ($action === 'kembalikan_ke_ar') {
                 $validated = $request->validate([
                     'alasan_kembali' => ['required', 'string', 'max:500'],
@@ -401,6 +418,8 @@ class ProgramClaimConfirmationController extends Controller
                 'action' => $action,
                 'role' => $role,
                 'alasan' => $alasan ?? null,
+                'wasSettledBeforeTaxCheck' => $wasSettledBeforeTaxCheck,
+                'telemarketingNotification' => $telemarketingNotification,
                 'arNotification' => $arNotification,
                 'scmCutNotification' => $scmCutNotification,
                 'taxNotification' => $taxNotification,
@@ -450,8 +469,40 @@ class ProgramClaimConfirmationController extends Controller
     }
 
     /**
-     * After AR cuts a claim, ask the area's tax team to check its PPh; a failed WhatsApp is recorded and can be sent
-     * again from Riwayat Approval.
+     * After the tax team finishes checking PPh before the dealer offer, forward the claim offer to Telemarketing.
+     * A failed WhatsApp is recorded and can be sent again from Data Program or Riwayat Approval.
+     *
+     * @return array{success: bool, message: string}
+     */
+    protected function notifyTelemarketingTeam(DataProgram $dp): array
+    {
+        try {
+            $result = $this->waService->sendDataProgramClaimNotificationToTelemarketing($dp, $dp->telemarketing_phone);
+        } catch (\Throwable $e) {
+            $result = ['success' => false, 'message' => $e->getMessage()];
+        }
+
+        if ($result['success']) {
+            $dp->forceFill(['telemarketing_notified_at' => now()])->save();
+        } else {
+            Log::warning("Gagal auto-forward WA ke Telemarketing untuk DataProgram ID {$dp->id}: {$result['message']}");
+        }
+
+        ProgramApprovalLog::record(
+            $dp,
+            ProgramApprovalLog::TELEMARKETING_NOTIFIED,
+            $result['success'],
+            actor: ProgramApprovalLog::AUTOMATIC,
+            recipient: trim(($dp->telemarketing ?: '').' '.($dp->telemarketing_phone ?: '')) ?: null,
+            note: $result['message']
+        );
+
+        return $result;
+    }
+
+    /**
+     * After AR cuts a claim (or before dealer offer in the new flow), ask the tax team to check its PPh; a failed
+     * WhatsApp is recorded and can be sent again from Riwayat Approval.
      *
      * @return array{success: bool, message: string}
      */

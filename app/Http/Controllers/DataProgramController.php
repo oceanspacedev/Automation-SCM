@@ -901,10 +901,33 @@ class DataProgramController extends Controller
             );
         }
 
-        // Estafet otomatis ke Tim Pajak (jika belum dinotifikasi)
+        // Estafet otomatis: jika sudah dicek Tim Pajak, kirim hasil ke Tim AP; jika belum (baris lama), ke Tim Pajak dulu
+        $alreadyTaxChecked = $dp->tax_checked_at !== null || ! in_array(trim((string) $dp->cek_pajak_tarif), ['', '-'], true);
         $taxNotified = false;
-        $taxMessage = null;
-        if ($dp->tax_notified_at === null) {
+        $apNotified = false;
+
+        if ($alreadyTaxChecked) {
+            try {
+                $result = $this->waService->sendDataProgramApNotification($dp);
+                $apNotified = (bool) ($result['success'] ?? false);
+                $apMessage = $result['message'] ?? null;
+
+                if (! $apNotified) {
+                    Log::warning("Gagal kirim WA hasil cek pajak ke AP untuk DataProgram ID {$dp->id}: {$apMessage}");
+                }
+
+                ProgramApprovalLog::record(
+                    $dp,
+                    ProgramApprovalLog::AP_NOTIFIED,
+                    $apNotified,
+                    actor: ProgramApprovalLog::AUTOMATIC,
+                    recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::AP),
+                    note: $apMessage
+                );
+            } catch (\Throwable $e) {
+                Log::warning("Error kirim WA ke Tim AP untuk DataProgram ID {$dp->id}: {$e->getMessage()}");
+            }
+        } elseif ($dp->tax_notified_at === null) {
             try {
                 $result = $this->waService->sendDataProgramTaxCheckNotification($dp);
                 $taxNotified = (bool) ($result['success'] ?? false);
@@ -929,12 +952,17 @@ class DataProgramController extends Controller
             }
         }
 
+        $message = match (true) {
+            $apNotified => 'Klaim diselesaikan (Sudah Potong) & hasil cek pajak terkirim ke Tim AP.',
+            $taxNotified => 'Klaim diselesaikan (Sudah Potong) & notifikasi WA cek pajak terkirim ke Tim Pajak.',
+            default => 'Klaim diselesaikan (Sudah Potong).',
+        };
+
         return [
             'settled' => true,
             'tax_notified' => $taxNotified,
-            'message' => $taxNotified
-                ? 'Klaim diselesaikan (Sudah Potong) & notifikasi WA cek pajak terkirim ke Tim Pajak.'
-                : 'Klaim diselesaikan (Sudah Potong).',
+            'ap_notified' => $apNotified,
+            'message' => $message,
         ];
     }
 
@@ -1197,10 +1225,13 @@ class DataProgramController extends Controller
         $dp = DataProgram::findOrFail($id);
         $phone = $request->input('phone');
 
-        if (! in_array($flow->stage($dp), ['cut', 'tax_checked'], true)) {
+        $stage = $flow->stage($dp);
+        $readyForPreTax = $stage === 'waiting_tax' && strtoupper(trim((string) $dp->status_potong_purchase)) === 'BISA DI POTONG';
+
+        if (! $readyForPreTax && ! in_array($stage, ['cut', 'tax_checked'], true)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Baris ini belum dipotong AR atau ditransfer SCM, jadi belum perlu dicek Tim Pajak.',
+                'message' => 'Baris ini belum BISA DI POTONG atau belum berada di tahap cek Tim Pajak.',
             ], 422);
         }
 

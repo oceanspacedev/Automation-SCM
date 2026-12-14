@@ -181,7 +181,7 @@ class ProgramApprovalController extends Controller
     public function rollback(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
-            'target_stage' => ['required', Rule::in(['approved', 'postponed', 'waiting_telemarketing', 'awaiting_transfer'])],
+            'target_stage' => ['required', Rule::in(['approved', 'postponed', 'waiting_telemarketing', 'waiting_tax', 'awaiting_transfer'])],
             'reason' => ['required', 'string', 'max:500'],
             'notify_ar' => ['nullable', 'boolean'],
             'notify_scm' => ['nullable', 'boolean'],
@@ -198,54 +198,66 @@ class ProgramApprovalController extends Controller
         $reason = trim($validated['reason']);
         $actor = $request->user()?->name ?: ($request->user()?->email ?: 'User');
 
+        // Pertahankan hasil cek Tim Pajak bila cek dilakukan sebelum penyelesaian (alur baru), kecuali rollback ke waiting_tax
+        $latestLog = fn (string $event) => $row->approvalLogs->where('event', $event)->sortByDesc('id')->first();
+        $settlementLogId = $latestLog(ProgramApprovalLog::CUT)?->id ?? $latestLog(ProgramApprovalLog::TRANSFERRED)?->id;
+        $taxCheckLogId = $latestLog(ProgramApprovalLog::TAX_CHECKED)?->id;
+        $taxCheckedBeforeSettlement = ($taxCheckLogId !== null && ($settlementLogId === null || $taxCheckLogId < $settlementLogId))
+            || ($row->tax_checked_at !== null && $settlementLogId === null && $taxCheckLogId === null);
+
+        $clearTaxFields = $taxCheckedBeforeSettlement
+            ? []
+            : [
+                'tax_checked_at' => null,
+                'cek_pajak_tarif' => null,
+                'selisih' => 0,
+                'note_pph' => null,
+                'tax_notified_at' => null,
+            ];
+
         $stageLabels = [
             'approved' => 'Menunggu AR',
             'postponed' => 'Ditunda Dealer (Pending)',
-            'waiting_telemarketing' => 'Awal (Belum ke Telemarketing)',
+            'waiting_telemarketing' => 'Belum ke Telemarketing',
+            'waiting_tax' => 'Awal (Menunggu Tim Pajak)',
             'awaiting_transfer' => 'Menunggu Transfer SCM',
         ];
         $targetLabel = $stageLabels[$targetStage] ?? $targetStage;
 
         match ($targetStage) {
-            'approved' => $row->fill([
+            'approved' => $row->fill($clearTaxFields + [
                 'status_potong_purchase' => 'BISA DI POTONG',
                 'status_potong_ar' => 'DEALER SETUJU (PROSES AR)',
                 'tf_status' => 'POTONG',
                 'no_pembayaran' => null,
                 'tgl_potong_tf' => null,
-                'tax_checked_at' => null,
-                'cek_pajak_tarif' => null,
-                'selisih' => 0,
-                'note_pph' => null,
-                'tax_notified_at' => null,
                 'scm_notified_at' => null,
             ]),
-            'awaiting_transfer' => $row->fill([
+            'awaiting_transfer' => $row->fill($clearTaxFields + [
                 'status_potong_purchase' => 'BISA DI POTONG',
                 'status_potong_ar' => DataProgram::TRANSFER_APPROVED,
                 'tf_status' => 'TF',
                 'no_pembayaran' => null,
                 'tgl_potong_tf' => null,
-                'tax_checked_at' => null,
-                'cek_pajak_tarif' => null,
-                'selisih' => 0,
-                'note_pph' => null,
-                'tax_notified_at' => null,
                 'scm_notified_at' => null,
             ]),
-            'postponed' => $row->fill([
+            'postponed' => $row->fill($clearTaxFields + [
                 'status_potong_purchase' => 'BISA DI POTONG',
                 'status_potong_ar' => 'PENDING DEALER',
                 'no_pembayaran' => null,
                 'tgl_potong_tf' => null,
-                'tax_checked_at' => null,
-                'cek_pajak_tarif' => null,
-                'selisih' => 0,
-                'note_pph' => null,
-                'tax_notified_at' => null,
                 'scm_notified_at' => null,
             ]),
-            'waiting_telemarketing' => $row->fill([
+            'waiting_telemarketing' => $row->fill($clearTaxFields + [
+                'status_potong_purchase' => 'BISA DI POTONG',
+                'status_potong_ar' => 'BELUM POTONG',
+                'telemarketing_notified_at' => null,
+                'telemarketing_reminder_count' => 0,
+                'no_pembayaran' => null,
+                'tgl_potong_tf' => null,
+                'scm_notified_at' => null,
+            ]),
+            'waiting_tax' => $row->fill([
                 'status_potong_purchase' => 'BISA DI POTONG',
                 'status_potong_ar' => 'BELUM POTONG',
                 'telemarketing_notified_at' => null,

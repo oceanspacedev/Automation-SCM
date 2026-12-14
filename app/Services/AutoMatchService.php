@@ -6,6 +6,7 @@ use App\Models\DataProgram;
 use App\Models\ProgramApprovalLog;
 use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
+use App\Models\TeamContact;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -335,27 +336,69 @@ class AutoMatchService
     }
 
     /**
-     * WhatsApp the telemarketing of every row that can be cut and was not notified yet.
+     * WhatsApp Tim Pajak first for newly ready rows (BISA DI POTONG and not yet tax-checked), and WhatsApp
+     * Telemarketing once the tax check is complete.
      *
-     * @return array{notified: int, notify_failed: int}
+     * @return array{notified: int, notify_failed: int, tax_notified: int, tax_failed: int}
      */
     public function notifyTelemarketing(int $limit = 200, float $sleepSeconds = 0.0): array
     {
-        $summary = ['notified' => 0, 'notify_failed' => 0];
+        $summary = ['notified' => 0, 'notify_failed' => 0, 'tax_notified' => 0, 'tax_failed' => 0];
+        $taxCheckedScope = fn ($q) => $q->whereNotNull('tax_checked_at')
+            ->orWhere(fn ($q2) => $q2->whereNotNull('cek_pajak_tarif')->whereNotIn('cek_pajak_tarif', ['', '-']));
 
-        $rows = DataProgram::query()
+        $taxRows = DataProgram::query()
             ->where('status_potong_purchase', 'BISA DI POTONG')
+            ->whereNull('tax_notified_at')
             ->whereNull('telemarketing_notified_at')
+            ->whereNot($taxCheckedScope)
             ->where(fn ($q) => $q->whereNull('status_potong_ar')
                 ->orWhereIn('status_potong_ar', self::AR_STATUSES_BEFORE_TELEMARKETING))
             ->orderBy('id')
             ->limit($limit)
             ->get();
 
-        foreach ($rows as $index => $dataProgram) {
-            if ($index > 0 && $sleepSeconds > 0) {
+        $sentCount = 0;
+        foreach ($taxRows as $dataProgram) {
+            if ($sentCount > 0 && $sleepSeconds > 0) {
                 usleep((int) ($sleepSeconds * 1_000_000));
             }
+            $sentCount++;
+
+            $result = $this->whatsApp->sendDataProgramTaxCheckNotification($dataProgram);
+            ProgramApprovalLog::record(
+                $dataProgram,
+                ProgramApprovalLog::TAX_NOTIFIED,
+                $result['success'],
+                actor: ProgramApprovalLog::AUTOMATIC,
+                recipient: ProgramApprovalLog::teamRecipient($dataProgram, TeamContact::TAX),
+                note: $result['message']
+            );
+
+            if ($result['success']) {
+                $dataProgram->forceFill(['tax_notified_at' => now()])->saveQuietly();
+                $summary['tax_notified']++;
+            } else {
+                Log::warning("WA Tim Pajak Data Program #{$dataProgram->id} gagal: {$result['message']}");
+                $summary['tax_failed']++;
+            }
+        }
+
+        $telemarketingRows = DataProgram::query()
+            ->where('status_potong_purchase', 'BISA DI POTONG')
+            ->whereNull('telemarketing_notified_at')
+            ->where($taxCheckedScope)
+            ->where(fn ($q) => $q->whereNull('status_potong_ar')
+                ->orWhereIn('status_potong_ar', self::AR_STATUSES_BEFORE_TELEMARKETING))
+            ->orderBy('id')
+            ->limit($limit)
+            ->get();
+
+        foreach ($telemarketingRows as $dataProgram) {
+            if ($sentCount > 0 && $sleepSeconds > 0) {
+                usleep((int) ($sleepSeconds * 1_000_000));
+            }
+            $sentCount++;
 
             $result = $this->whatsApp->sendDataProgramClaimNotificationToTelemarketing($dataProgram, $dataProgram->telemarketing_phone);
             ProgramApprovalLog::record($dataProgram, ProgramApprovalLog::TELEMARKETING_NOTIFIED, $result['success'], actor: ProgramApprovalLog::AUTOMATIC,
