@@ -904,14 +904,14 @@
                     <span>Edit</span>
                   </button>
 
-                  <!-- 4. Kirim WA ke Telemarketing (jika BISA DI POTONG) -->
+                  <!-- 4. Kirim WA ke Tim Pajak (jika belum dicek pajak) atau Telemarketing (jika BISA DI POTONG & sudah dicek pajak) -->
                   <button
                     v-if="canEdit && canSendWaRow(row)"
                     type="button"
                     @click.stop="sendWaToTelemarketing(row)"
                     :disabled="sendingWaId === row.id"
                     class="h-6 px-1.5 inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:border-emerald-800/80 dark:text-emerald-300 dark:hover:bg-emerald-900/50 text-[11px] font-medium transition cursor-pointer shadow-2xs disabled:opacity-50"
-                    :title="row.telemarketing_notified_at ? `WA telemarketing terkirim ${formatDateTime(row.telemarketing_notified_at)}. Klik untuk kirim ulang.` : 'Kirim ke WhatsApp Telemarketing'"
+                    :title="isRowTaxChecked(row) ? (row.telemarketing_notified_at ? `WA telemarketing terkirim ${formatDateTime(row.telemarketing_notified_at)}. Klik untuk kirim ulang.` : 'Kirim ke WhatsApp Telemarketing') : (row.tax_notified_at ? `WA Tim Pajak terkirim ${formatDateTime(row.tax_notified_at)}. Klik untuk kirim ulang.` : 'Kirim ke WhatsApp Tim Pajak')"
                   >
                     <RefreshCwIcon v-if="sendingWaId === row.id" class="w-3 h-3 animate-spin text-emerald-600" />
                     <WhatsAppIcon v-else class="w-3 h-3 text-[#25D366]" />
@@ -1116,7 +1116,7 @@
                   <RefreshCwIcon v-if="sendingWaId === testRow?.id" class="w-3.5 h-3.5 animate-spin" />
                   <WhatsAppIcon v-else class="w-3.5 h-3.5 text-white" />
                   <span class="sm:hidden">{{ sendingWaId === testRow?.id ? 'Mengirim...' : 'Kirim WA' }}</span>
-                  <span class="hidden sm:inline">{{ sendingWaId === testRow?.id ? 'Mengirim...' : 'Kirim ke WA Telemarketing' }}</span>
+                  <span class="hidden sm:inline">{{ sendingWaId === testRow?.id ? 'Mengirim...' : (isRowTaxChecked(testRow) ? 'Kirim ke WA Telemarketing' : 'Kirim ke WA Tim Pajak') }}</span>
                 </button>
               </div>
             </div>
@@ -1877,6 +1877,7 @@ const canSendWaRow = (row) => {
   }
   return true;
 };
+const isRowTaxChecked = (row) => Boolean(row?.tax_checked_at) || !['', '-'].includes(String(row?.cek_pajak_tarif || '').trim());
 const testModalStatus = computed(() =>
   normalizePurchaseStatus(testRow.value?.status_potong_purchase || testResult.value?.details?.status_potong_purchase)
 );
@@ -1920,9 +1921,22 @@ const telemarketingModal = reactive({
 const isSendingTelemarketing = ref(false);
 const sendingWaId = ref(null);
 
-// Send WhatsApp notification to Telemarketing (opens contact selection modal)
-const sendWaToTelemarketing = (row) => {
+// Send WhatsApp notification: Tim Pajak first if not yet tax-checked, otherwise opens Telemarketing modal
+const sendWaToTelemarketing = async (row) => {
   if (!canEdit.value || !row) return;
+  if (!isRowTaxChecked(row)) {
+    sendingWaId.value = row.id;
+    try {
+      const res = await axios.post(`/api/data-program/${row.id}/send-wa-tax`);
+      notify.success(res.data.message || `Notifikasi cek pajak ${row.dealer_name || row.kode_bt} berhasil dikirim ke WhatsApp Tim Pajak.`, { title: 'WhatsApp terkirim ke Tim Pajak' });
+      row.tax_notified_at = new Date().toISOString();
+    } catch (err) {
+      notify.error(err.response?.data?.message || err.message, { title: 'WhatsApp ke Tim Pajak gagal terkirim' });
+    } finally {
+      sendingWaId.value = null;
+    }
+    return;
+  }
   telemarketingModal.target = row;
   telemarketingModal.isOpen = true;
 };
