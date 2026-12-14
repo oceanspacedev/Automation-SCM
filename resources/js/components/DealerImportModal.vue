@@ -18,6 +18,35 @@
       </div>
 
       <div class="p-5 space-y-4 text-xs overflow-y-auto">
+        <!-- Khusus PT MSI: pilih brand tujuan sebelum upload / import -->
+        <div v-if="isMsi" class="space-y-1.5">
+          <label class="block font-medium text-gray-900">
+            Pilih Brand Tujuan <span class="text-rose-500">*</span>
+          </label>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="b in brandOptions"
+              :key="b.slug"
+              type="button"
+              :disabled="uploading"
+              @click="selectedBrand = b.slug"
+              :class="[
+                'h-8 px-3 rounded-lg border text-xs font-medium transition cursor-pointer disabled:opacity-50',
+                selectedBrand === b.slug
+                  ? 'border-gray-900 bg-gray-900 text-white shadow-2xs'
+                  : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:border-gray-300',
+              ]"
+            >
+              {{ b.name }}
+            </button>
+          </div>
+          <p class="text-[11px] text-gray-500">
+            {{ isAgreement
+              ? `Agreement akan dicocokkan dan disimpan ke Master Dealer brand ${selectedBrandLabel}.`
+              : `Data dealer pada file ini akan dimasukkan ke Master Dealer brand ${selectedBrandLabel}.` }}
+          </p>
+        </div>
+
         <input type="file" ref="fileInput" accept=".xlsx,.xls,.csv" class="hidden" @change="pickFile($event.target.files)" />
 
         <div
@@ -70,7 +99,7 @@
               <span class="block font-medium text-gray-900">Ganti semua</span>
               <span class="block text-gray-500 mt-0.5">
                 {{ isMsi
-                  ? 'Semua dealer lama PT MEDIA SELULAR INDONESIA dihapus, lalu diganti isi file ini.'
+                  ? `Semua dealer lama brand ${selectedBrandLabel} (PT MEDIA SELULAR INDONESIA) dihapus, lalu diganti isi file ini. Brand lain tetap aman.`
                   : 'Semua dealer lama di Jawa Barat dan Jawa Tengah dihapus, lalu diganti isi file ini.' }}
               </span>
             </span>
@@ -93,7 +122,7 @@
         <button
           type="button"
           @click="upload"
-          :disabled="!selectedFile || uploading"
+          :disabled="!selectedFile || uploading || (isMsi && !selectedBrand)"
           class="h-8 px-4 inline-flex items-center gap-1.5 rounded-lg text-white text-xs font-medium cursor-pointer disabled:opacity-50"
           :class="replaceExisting && !isAgreement ? 'bg-rose-600 hover:bg-rose-700' : 'bg-gray-900 hover:bg-gray-800'"
         >
@@ -106,10 +135,12 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
+import { useRoute } from 'vue-router';
 import axios from 'axios';
 import { confirmAction } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
+import { useBrands } from '@/composables/useBrands';
 import { companySlug } from '@/composables/useCompany';
 import {
   X as XIcon,
@@ -125,10 +156,38 @@ const props = defineProps({
 
 const isAgreement = computed(() => props.type === 'agreements');
 const isMsi = companySlug === 'msi';
+const route = useRoute();
+const { activeBrands, brand: activeRouteBrand, loadBrands } = useBrands();
 
 const { canEdit, canCreate } = useAuth();
 
 const emit = defineEmits(['close', 'started']);
+
+const selectedBrand = ref(route.params.brand || 'tecno');
+const brandOptions = computed(() => {
+  const list = [...activeBrands.value];
+  if (selectedBrand.value && !list.some((b) => b.slug === selectedBrand.value)) {
+    list.push({ slug: selectedBrand.value, name: selectedBrand.value.toUpperCase() });
+  }
+  return list;
+});
+const selectedBrandLabel = computed(() => brandOptions.value.find((b) => b.slug === selectedBrand.value)?.name || String(selectedBrand.value || 'TECNO').toUpperCase());
+
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (open && isMsi) {
+      loadBrands();
+      selectedBrand.value = route.params.brand || activeRouteBrand.value?.slug || brandOptions.value[0]?.slug || 'tecno';
+    }
+  },
+);
+
+onMounted(() => {
+  if (isMsi) {
+    loadBrands();
+  }
+});
 
 const fileInput = ref(null);
 const selectedFile = ref(null);
@@ -158,9 +217,10 @@ const clearFile = () => {
 
 const upload = async () => {
   if ((!canEdit.value || !canCreate.value) || !selectedFile.value) return;
+  if (isMsi && !selectedBrand.value) return;
   const replace = replaceExisting.value && !isAgreement.value;
   const replaceMessage = isMsi
-    ? 'Semua dealer lama PT MEDIA SELULAR INDONESIA akan dihapus dan diganti isi file ini.'
+    ? `Semua dealer lama brand ${selectedBrandLabel.value} (PT MEDIA SELULAR INDONESIA) akan dihapus dan diganti isi file ini. Brand lain tetap aman.`
     : 'Semua dealer lama di Jawa Barat dan Jawa Tengah akan dihapus dan diganti isi file ini.';
   if (replace && !(await confirmAction({ title: 'Ganti semua dealer?', message: replaceMessage, confirmText: 'Ya, Ganti Semua' }))) return;
 
@@ -171,11 +231,16 @@ const upload = async () => {
   formData.append('file', selectedFile.value);
   formData.append('type', props.type);
   formData.append('replace_existing', replace ? '1' : '0');
+  if (isMsi && selectedBrand.value) {
+    formData.append('brand', selectedBrand.value);
+  }
 
   try {
-    const res = await axios.post('/api/dealers/import', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    const headers = { 'Content-Type': 'multipart/form-data' };
+    if (isMsi && selectedBrand.value) {
+      headers['X-Brand'] = selectedBrand.value;
+    }
+    const res = await axios.post('/api/dealers/import', formData, { headers });
     emit('started', res.data.status);
     replaceExisting.value = false;
     clearFile();

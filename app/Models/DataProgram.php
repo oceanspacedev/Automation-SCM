@@ -348,9 +348,13 @@ class DataProgram extends Model
         $phone = $clean($this->telemarketing_phone);
 
         if ($phone === null || $name === null) {
-            $dealerQuery = Dealer::withoutGlobalScope('area');
+            $companyId = $this->company_id ? (int) $this->company_id : app(CompanyContext::class)->id();
+            $dealerQuery = Dealer::withoutGlobalScopes(['area', 'brand']);
             if ($this->company_id) {
                 $dealerQuery->withoutGlobalScope('company')->where('company_id', (int) $this->company_id);
+            }
+            if ($companyId !== 1 && filled($this->brand)) {
+                $dealerQuery->where('brand', $this->brand);
             }
 
             $dealer = null;

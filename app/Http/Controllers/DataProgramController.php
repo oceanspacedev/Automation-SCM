@@ -411,9 +411,10 @@ class DataProgramController extends Controller
             return;
         }
 
-        $dealers = Dealer::whereIn('kode_bt', $rows->pluck('kode_bt')->filter())
-            ->get(['area', 'kode_bt', 'asm'])
-            ->keyBy(fn (Dealer $dealer): string => $dealer->area.'|'.$dealer->kode_bt);
+        $dealers = Dealer::withoutGlobalScope('brand')
+            ->whereIn('kode_bt', $rows->pluck('kode_bt')->filter())
+            ->get(['area', 'brand', 'kode_bt', 'asm'])
+            ->keyBy(fn (Dealer $dealer): string => $dealer->area.'|'.$dealer->brand.'|'.$dealer->kode_bt);
         $drafts = Draft::withoutGlobalScopes(['area', 'brand', 'company'])
             ->whereIn('id', $rows->pluck('draft_id')->filter())
             ->get(['id', 'cn_number', 'item_name', 'program_name', 'invoice_date'])
@@ -421,7 +422,9 @@ class DataProgramController extends Controller
 
         foreach ($rows as $row) {
             $draft = $drafts->get($row->draft_id);
-            $row->asm = $dealers->get($row->area.'|'.$row->kode_bt)?->asm;
+            $dealerKey = $row->area.'|'.(filled($row->brand) ? $row->brand : '').'|'.$row->kode_bt;
+            $row->asm = $dealers->get($dealerKey)?->asm
+                ?? $dealers->first(fn (Dealer $d): bool => $d->area === $row->area && $d->kode_bt === $row->kode_bt)?->asm;
             $row->invoice_number = $draft?->cn_number;
             $row->msi_remark = filled($draft?->item_name)
                 ? $draft->item_name

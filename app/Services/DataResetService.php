@@ -170,10 +170,13 @@ class DataResetService
      */
     private function query(string $dataset, ?Area $area, ?string $brand): Builder
     {
+        $brandScoped = in_array('brand', self::SCOPED_BY[$dataset], true)
+            || ($dataset === 'dealers' && ! app(CompanyContext::class)->isLegacy());
+
         return $this->scoped(
             (self::MODELS[$dataset])::query(),
             in_array('area', self::SCOPED_BY[$dataset], true) ? $area : null,
-            in_array('brand', self::SCOPED_BY[$dataset], true) ? $brand : null,
+            $brandScoped ? $brand : null,
         );
     }
 

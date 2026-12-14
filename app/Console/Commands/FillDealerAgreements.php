@@ -6,6 +6,7 @@ use App\Models\Brand;
 use App\Models\Dealer;
 use App\Models\ProgramSubmission;
 use App\Services\AreaContext;
+use App\Services\BrandContext;
 use App\Services\DealerAgreementImportService;
 use Exception;
 use Illuminate\Console\Attributes\Description;
@@ -43,7 +44,10 @@ class FillDealerAgreements extends Command
             ->where('agreement_url', 'like', 'http%')
             ->lazyByIdDesc(500)
             ->each(function (ProgramSubmission $submission) use ($areaContext, &$filled, &$storeNotFound) {
-                $dealer = $areaContext->run($submission->areaEnum(), fn () => Dealer::findByIdReal($submission->id_real, $submission->dealer_name));
+                $resolve = fn () => Dealer::findByIdReal($submission->id_real, $submission->dealer_name);
+                $dealer = $areaContext->run($submission->areaEnum(), fn () => filled($submission->brand)
+                    ? app(BrandContext::class)->run($submission->brand, $resolve)
+                    : $resolve());
 
                 if (! $dealer) {
                     $storeNotFound++;

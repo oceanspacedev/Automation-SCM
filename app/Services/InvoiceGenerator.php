@@ -98,8 +98,12 @@ class InvoiceGenerator
 
             $dsaName = $lockedDraft->dsa;
             if (empty($dsaName)) {
-                $dealer = Dealer::where('kode_bt', $lockedDraft->kode_bt)
-                    ->orWhere('id_realme', $lockedDraft->dealer_code)
+                $dealer = Dealer::withoutGlobalScope('brand')
+                    ->when(! app(CompanyContext::class)->isLegacy() && filled($lockedDraft->brand), fn ($q) => $q->where('brand', $lockedDraft->brand))
+                    ->where(function ($q) use ($lockedDraft): void {
+                        $q->where('kode_bt', $lockedDraft->kode_bt)
+                            ->orWhere('id_realme', $lockedDraft->dealer_code);
+                    })
                     ->first();
                 $dsaName = $dealer?->sales_person;
             }

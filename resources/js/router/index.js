@@ -104,7 +104,14 @@ const routes = [
   // Master Badan Usaha (Bill To invoice); link lama /customers diarahkan ke sini
   { path: '/badan-usaha', name: 'customers.index', component: CustomersIndex, meta: { requiresAuth: true, permission: 'master_customer' } },
   { path: '/customers', redirect: '/badan-usaha' },
-  ...areaRoutes('/dealers', 'dealers.index', DealersIndex, 'master_dealer'),
+  // Master Dealer: di PT MSI terpisah per brand (data lama masuk TECNO); di CV TOP dibagi per area Jabar/Jateng
+  ...(companySlug === 'msi'
+    ? [
+        { path: '/dealers', redirect: to => ({ path: `/dealers/tecno/${DEFAULT_AREA}`, query: to.query }) },
+        { path: `/dealers/:area(${AREA_ROUTE_PATTERN})`, redirect: to => ({ path: `/dealers/tecno/${to.params.area}`, query: to.query }) },
+        { path: `/dealers/:brand(${BRAND_ROUTE_PATTERN})/:area(${AREA_ROUTE_PATTERN})`, name: 'dealers.index', component: DealersIndex, meta: { requiresAuth: true, permission: 'master_dealer' } },
+      ]
+    : areaRoutes('/dealers', 'dealers.index', DealersIndex, 'master_dealer')),
   { path: '/role-permissions', name: 'role-permissions.index', component: RolePermissionsIndex, meta: { requiresAuth: true, adminOnly: true } },
   { path: '/users', name: 'users.index', component: UsersIndex, meta: { requiresAuth: true, permission: 'master_user' } },
   { path: '/jadwal-otomatis', name: 'schedules.index', component: SchedulesIndex, meta: { requiresAuth: true, permission: 'master_user' } },

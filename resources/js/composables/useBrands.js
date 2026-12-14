@@ -10,7 +10,9 @@ export const DEFAULT_BRAND = companySlug === 'msi' ? 'itel' : 'realme';
 export const BRAND_ROUTE_PATTERN = '[a-z0-9-]+';
 
 // Halaman yang datanya terpisah per brand: /<halaman>/<brand>[/<area>]
-export const BRAND_PAGES = ['drafts', 'invoices', 'form-program', 'data-program', 'riwayat-program', 'programs'];
+export const BRAND_PAGES = companySlug === 'msi'
+  ? ['drafts', 'invoices', 'form-program', 'data-program', 'riwayat-program', 'riwayat-approval', 'programs', 'dealers']
+  : ['drafts', 'invoices', 'form-program', 'data-program', 'riwayat-program', 'programs'];
 
 const brands = ref([]);
 let brandsRequest = null;

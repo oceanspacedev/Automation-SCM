@@ -30,7 +30,7 @@
         <p class="text-xs text-gray-500">{{ formatCount(pagination.total) }} baris</p>
 
         <!-- Filter region, tahap & pencarian -->
-        <div class="flex flex-col-reverse sm:flex-row sm:items-center gap-2">
+        <div class="flex flex-col-reverse sm:flex-row sm:flex-wrap lg:flex-nowrap sm:items-center gap-2">
           <div class="relative sm:w-44">
             <select
               v-model="region"
@@ -77,9 +77,9 @@
 
       <ul v-else class="divide-y divide-gray-100">
         <li v-for="row in rows" :key="row.id" class="px-4 sm:px-5 py-3.5">
-          <!-- Layar lebar: toko di kiri, alur dengan lebar terbatas, lalu Detail tepat di sebelahnya -->
-          <div class="flex flex-col lg:flex-row lg:items-center gap-3 lg:gap-6">
-            <div class="flex items-start justify-between gap-3 lg:w-60 xl:w-72 lg:shrink-0">
+          <!-- Layar lebar: toko di kiri, alur mengisi ruang penuh secara proporsional, Detail rapat di ujung kanan -->
+          <div class="flex flex-col lg:flex-row lg:items-center gap-3 lg:gap-5">
+            <div class="flex items-start justify-between gap-3 lg:w-56 xl:w-64 2xl:w-72 lg:shrink-0">
               <!-- Teks tampil utuh: program boleh turun baris, nominal di sebelah status -->
               <div class="min-w-0">
                 <p class="text-xs font-semibold text-gray-900 break-words">{{ row.dealer_name || '-' }}</p>
@@ -95,9 +95,9 @@
               <button type="button" @click="openDetail(row)" :class="[detailButtonClass, 'lg:hidden']">Detail</button>
             </div>
 
-            <!-- Alur langkah (layar sedang & lebar): satu baris sejajar, tinggi seragam -->
+            <!-- Alur langkah (layar sedang & lebar): satu baris sejajar, mengisi ruang penuh tanpa menyisakan ruang kosong -->
             <ol
-              class="hidden md:grid grid-rows-[auto_auto_auto] w-full max-w-5xl xl:max-w-6xl lg:flex-1"
+              class="hidden md:grid grid-rows-[auto_auto_auto] w-full lg:flex-1 min-w-0"
               :style="{ gridTemplateColumns: `repeat(${row.steps.length}, minmax(0, 1fr))` }"
             >
               <li v-for="(step, index) in row.steps" :key="step.key" :title="stepTooltip(step)" class="relative row-span-3 grid grid-rows-subgrid justify-items-center content-start text-center px-0.5 min-w-0 cursor-default">
@@ -134,8 +134,8 @@
               </li>
             </ol>
 
-            <!-- Tepat setelah alur, tidak didorong ke ujung kanan -->
-            <button type="button" @click="openDetail(row)" :class="[detailButtonClass, 'hidden lg:inline-flex']">Detail</button>
+            <!-- Rapat di kanan setelah alur penuh -->
+            <button type="button" @click="openDetail(row)" :class="[detailButtonClass, 'hidden lg:inline-flex lg:shrink-0']">Detail</button>
           </div>
         </li>
       </ul>

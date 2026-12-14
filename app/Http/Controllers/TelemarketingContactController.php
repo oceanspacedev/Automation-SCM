@@ -31,7 +31,7 @@ class TelemarketingContactController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $dealerCounts = Dealer::withoutGlobalScope('area')
+        $dealerCounts = Dealer::withoutGlobalScopes(['area', 'brand'])
             ->whereNotNull('region')
             ->where('region', '!=', '')
             ->selectRaw('UPPER(TRIM(region)) as region_key, COUNT(*) as total')
@@ -52,7 +52,7 @@ class TelemarketingContactController extends Controller
             ->orderBy('name')
             ->pluck('name')
             ->merge(
-                Dealer::withoutGlobalScope('area')
+                Dealer::withoutGlobalScopes(['area', 'brand'])
                     ->whereNotNull('region')
                     ->where('region', '!=', '')
                     ->where('region', '!=', '-')

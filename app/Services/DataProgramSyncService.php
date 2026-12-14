@@ -399,18 +399,24 @@ class DataProgramSyncService
      */
     protected function findDealerForDraft(Draft $draft): ?Dealer
     {
-        $kodeBt = Dealer::normalizeKodeBt($draft->kode_bt);
-        if ($kodeBt && ($dealer = Dealer::withoutGlobalScope('area')->where('kode_bt', $kodeBt)->first())) {
-            return $dealer;
-        }
+        $find = function () use ($draft): ?Dealer {
+            $kodeBt = Dealer::normalizeKodeBt($draft->kode_bt);
+            if ($kodeBt && ($dealer = Dealer::withoutGlobalScope('area')->where('kode_bt', $kodeBt)->first())) {
+                return $dealer;
+            }
 
-        $dealerCode = trim((string) $draft->dealer_code);
-        if ($dealerCode === '') {
-            return null;
-        }
+            $dealerCode = trim((string) $draft->dealer_code);
+            if ($dealerCode === '') {
+                return null;
+            }
 
-        return Dealer::withoutGlobalScope('area')->where('kode_bt', Dealer::normalizeKodeBt($dealerCode))->first()
-            ?? Dealer::withoutGlobalScope('area')->where('id_realme', $dealerCode)->first();
+            return Dealer::withoutGlobalScope('area')->where('kode_bt', Dealer::normalizeKodeBt($dealerCode))->first()
+                ?? Dealer::withoutGlobalScope('area')->where('id_realme', $dealerCode)->first();
+        };
+
+        return ! app(CompanyContext::class)->isLegacy() && filled($draft->brand)
+            ? app(BrandContext::class)->run($draft->brand, $find)
+            : $find();
     }
 
     /**

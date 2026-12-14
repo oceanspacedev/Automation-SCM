@@ -216,6 +216,7 @@ import axios from 'axios';
 import { ChevronRight as ChevronRightIcon } from 'lucide-vue-next';
 import { AREAS } from '@/composables/useArea';
 import { brandName, useBrands } from '@/composables/useBrands';
+import { companySlug } from '@/composables/useCompany';
 import { useAuth } from '@/composables/useAuth';
 
 const rowClass = 'px-5 sm:px-6 py-4 grid gap-2 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-6';
@@ -229,7 +230,9 @@ const DATASET_NOTES = {
   invoices: 'Beserta riwayat email & WA-nya. Draft-nya kembali bisa di-generate.',
   data_programs: 'Beserta riwayat pencocokan. Baris yang masih ada di Google Spreadsheet akan masuk lagi saat sinkron.',
   program_submissions: 'Beserta riwayat pencocokan. File dokumen yang sudah diunggah tidak dihapus.',
-  dealers: 'Toko di area yang dipilih (brand tidak berpengaruh), termasuk link agreement-nya. Isi lagi lewat Import Excel CV TOP.',
+  dealers: companySlug === 'msi'
+    ? 'Toko pada brand yang dipilih, termasuk link agreement-nya. Isi lagi lewat Import Excel Master Dealer.'
+    : 'Toko di area yang dipilih (brand tidak berpengaruh), termasuk link agreement-nya. Isi lagi lewat Import Excel CV TOP.',
   regions: 'Region di area yang dipilih (brand tidak berpengaruh).',
   ar_contacts: 'Nomor WA AR per region di area yang dipilih (brand tidak berpengaruh).',
   master_programs: 'Daftar program brand yang dipilih, untuk semua area.',
