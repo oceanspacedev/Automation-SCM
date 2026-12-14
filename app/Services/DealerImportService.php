@@ -136,6 +136,7 @@ class DealerImportService
      * Replace (or update) Master Dealer with the stores in the file.
      *
      * @return array{
+     *     brand: string,
      *     imported: int,
      *     per_area: array<string, int>,
      *     skipped: array<int, array{row: int, kode_bt: ?string, dealer_name: ?string, reason: string, values: array<int, mixed>}>,
@@ -146,10 +147,11 @@ class DealerImportService
      *     header: array<int, string>
      * }
      */
-    public function import(string $path, bool $replaceExisting = true): array
+    public function import(string $path, bool $replaceExisting = true, ?string $brand = null): array
     {
         // Baris header dicek dulu, supaya file lain (mis. Draft Program puluhan MB) ditolak tanpa memuat seluruh isinya
         $isLegacy = app(CompanyContext::class)->isLegacy();
+        $targetBrand = Dealer::resolveBrandForCurrentCompany($brand);
         $targetSheet = null;
 
         if (! $isLegacy) {
@@ -342,27 +344,32 @@ class DealerImportService
 
         $regionsCreated = [];
 
-        DB::transaction(function () use ($dealers, $replaceExisting, $isLegacy, &$regionsCreated) {
-            // Agreement & email toko tidak ada di file master: saat "Ganti semua", simpan dulu lalu pasang lagi ke kode BT yang sama
+        DB::transaction(function () use ($dealers, $replaceExisting, $isLegacy, $targetBrand, &$regionsCreated): void {
+            // Agreement & email toko tidak ada di file master: saat "Ganti semua", simpan dulu lalu pasang lagi ke kode BT pada brand yang sama
+            $brandScope = static fn ($query) => $isLegacy
+                ? $query->withoutGlobalScopes(['area', 'brand'])
+                : $query->withoutGlobalScope('area')->where('brand', $targetBrand);
+
             $kept = collect();
             if ($replaceExisting) {
-                $kept = Dealer::withoutGlobalScopes(['area', 'brand'])
+                $kept = $brandScope(Dealer::query())
                     ->where(fn ($q) => $q->whereNotNull('agreement_url')->orWhereNotNull('email'))
                     ->get(['kode_bt', 'agreement_url', 'agreement_updated_at', 'email']);
-                Dealer::withoutGlobalScopes(['area', 'brand'])->delete();
+                $brandScope(Dealer::query())->delete();
             }
 
             $now = now();
+            $companyId = app(CompanyContext::class)->id();
             foreach (array_chunk(array_values($dealers), 500) as $chunk) {
                 Dealer::withoutGlobalScopes(['area', 'brand'])->upsert(
-                    array_map(fn (array $dealer) => $dealer + ['company_id' => app(CompanyContext::class)->id(), 'created_at' => $now, 'updated_at' => $now], $chunk),
-                    ['company_id', 'kode_bt'],
-                    [...array_diff(array_keys($chunk[0]), ['kode_bt']), 'updated_at']
+                    array_map(fn (array $dealer) => $dealer + ['company_id' => $companyId, 'brand' => $targetBrand, 'created_at' => $now, 'updated_at' => $now], $chunk),
+                    ['company_id', 'brand', 'kode_bt'],
+                    [...array_diff(array_keys($chunk[0]), ['kode_bt', 'brand']), 'updated_at']
                 );
             }
 
             foreach ($kept as $dealer) {
-                Dealer::withoutGlobalScopes(['area', 'brand'])->where('kode_bt', $dealer->kode_bt)->update([
+                $brandScope(Dealer::query())->where('kode_bt', $dealer->kode_bt)->update([
                     'agreement_url' => $dealer->agreement_url,
                     'agreement_updated_at' => $dealer->agreement_updated_at,
                     'email' => $dealer->email,
@@ -394,6 +401,7 @@ class DealerImportService
         });
 
         return [
+            'brand' => $targetBrand,
             'imported' => count($dealers),
             'per_area' => collect($dealers)->countBy('area')->all(),
             'skipped' => $skipped,

@@ -627,8 +627,12 @@ class WhatsAppService
      */
     public function sendInvoiceUploadReminderToTelemarketing(Invoice $invoice, ?string $overridePhone = null): array
     {
-        $dealer = Dealer::findByIdReal($invoice->draft?->kode_bt, $invoice->dealer_name)
+        $lookupDealer = fn (): ?Dealer => Dealer::findByIdReal($invoice->draft?->kode_bt, $invoice->dealer_name)
             ?? Dealer::findByIdReal($invoice->dealer_code ?: $invoice->draft?->dealer_code, $invoice->dealer_name);
+
+        $dealer = ! app(CompanyContext::class)->isLegacy() && filled($invoice->brand)
+            ? app(BrandContext::class)->run($invoice->brand, $lookupDealer)
+            : $lookupDealer();
         $region = $invoice->draft?->region ?: $dealer?->region;
         $telemarketingPhone = $dealer?->telemarketing_phone ?: TelemarketingContact::forRegion($region)?->whatsapp;
 

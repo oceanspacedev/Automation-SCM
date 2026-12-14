@@ -95,7 +95,7 @@ class UserImportService
                 ! preg_match('/^628\d{7,12}$/', (string) $phone) => 'Nomor WhatsApp tidak valid.',
                 $role === null => 'Peran tidak dikenal (Admin, SCM, AR, atau Telemarketing).',
                 $role === 'admin' && ! $canCreateAdmin => 'Hanya Admin yang bisa membuat akun Admin.',
-                $companySlugs === null => 'Perusahaan tidak dikenal (CV TOP, PT MSI, atau Keduanya).',
+                $companySlugs === null => 'Perusahaan tidak dikenal (CV TOP, PT MSI, atau TOP & MSI).',
                 $allowedCompanySlugs !== null && array_diff($companySlugs, $allowedCompanySlugs) !== [] => 'Tidak memiliki akses ke perusahaan tersebut.',
                 default => null,
             };

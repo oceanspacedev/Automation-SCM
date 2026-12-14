@@ -28,7 +28,7 @@ class TelemarketingContactSyncService
         $dataProgramsUpdated = 0;
 
         if ($contact->is_active) {
-            $dealersUpdated = Dealer::withoutGlobalScope('area')
+            $dealersUpdated = Dealer::withoutGlobalScopes(['area', 'brand'])
                 ->whereRaw('UPPER(TRIM(region)) = ?', [$contact->region])
                 ->update([
                     'telemarketing' => $contact->name,

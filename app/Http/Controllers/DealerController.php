@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\ImportDealerFile;
+use App\Models\Brand;
 use App\Models\Dealer;
 use App\Services\AreaContext;
+use App\Services\BrandContext;
 use App\Services\CompanyContext;
 use App\Services\DealerEmailImportService;
 use App\Services\DealerImportService;
@@ -32,13 +34,16 @@ class DealerController extends Controller
             'file' => ['required', 'file', 'extensions:xlsx,xls,csv', 'max:51200'],
             'replace_existing' => ['nullable', 'boolean'],
             'type' => ['nullable', Rule::in(['dealers', 'agreements'])],
+            'brand' => ['nullable', 'string'],
         ], [
             'file.required' => 'Pilih file Excel terlebih dahulu.',
             'file.extensions' => 'File harus berformat .xlsx, .xls, atau .csv.',
             'file.max' => 'Ukuran file maksimal 50 MB.',
         ]);
 
-        if (! ImportDealerFile::start($request->file('file'), $request->boolean('replace_existing'), (string) $request->user()?->email, $request->input('type'))) {
+        $brand = Dealer::resolveBrandForCurrentCompany($request->input('brand'));
+
+        if (! ImportDealerFile::start($request->file('file'), $request->boolean('replace_existing'), (string) $request->user()?->email, $request->input('type'), $brand)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Masih ada import yang berjalan. Tunggu sampai selesai, lalu coba lagi.',
@@ -88,6 +93,7 @@ class DealerController extends Controller
         $request->validate([
             'file' => ['required', 'file', 'extensions:xlsx,xls,csv', 'max:51200'],
             'choices' => ['nullable', 'json'],
+            'brand' => ['nullable', 'string'],
         ], [
             'file.required' => 'Pilih file Excel terlebih dahulu.',
             'file.extensions' => 'File harus berformat .xlsx, .xls, atau .csv.',
@@ -99,8 +105,19 @@ class DealerController extends Controller
             ->mapWithKeys(fn ($dealerId, $row) => [(int) $row => (int) $dealerId])
             ->all();
 
+        $runImport = fn (): array => $importService->import(
+            $request->file('file')->getRealPath(),
+            previewOnly: $request->boolean('preview'),
+            choices: $choices
+        );
+
         try {
-            $result = $importService->import($request->file('file')->getRealPath(), previewOnly: $request->boolean('preview'), choices: $choices);
+            $result = ! app(CompanyContext::class)->isLegacy() && $request->filled('brand')
+                ? app(BrandContext::class)->run(
+                    Brand::slugFromInput($request->input('brand')) ?? app(BrandContext::class)->resolve(),
+                    $runImport
+                )
+                : $runImport();
         } catch (RuntimeException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (SpreadsheetException) {
@@ -143,9 +160,13 @@ class DealerController extends Controller
                 $dealer->agreement_url ? SpreadsheetExport::link($dealer->agreement_url, 'Link AGR') : null,
             ]);
 
+            $brandSlug = app(BrandContext::class)->current();
+            $fileSuffix = $brandSlug ? '_'.$brandSlug : '';
+            $sheetTitle = $brandSlug ? 'Master Dealer '.strtoupper($brandSlug) : 'Master Dealer MSI';
+
             return $export->download(
-                'master_dealer_msi_'.now()->format('Ymd_His').'.xlsx',
-                'Master Dealer MSI',
+                'master_dealer_msi'.$fileSuffix.'_'.now()->format('Ymd_His').'.xlsx',
+                $sheetTitle,
                 ['KODE CUST', 'ALIAS NAME', 'SALES AREA', 'ASM', 'REGION', 'STATUS', 'DEALER NAME', 'IDE DCR', 'DEALER NAME DCR', 'R NOTE', 'TELEMARKETING', 'DEALER TYPE', 'EMAIL', 'AGREEMENT'],
                 $rows
             );
@@ -479,9 +500,23 @@ class DealerController extends Controller
     protected function validateDealer(Request $request, ?Dealer $dealer = null): array
     {
         $request->merge(['kode_bt' => Dealer::normalizeKodeBt($request->input('kode_bt'))]);
+        $isLegacy = app(CompanyContext::class)->isLegacy();
+        $explicitBrand = $request->filled('brand') ? Brand::slugFromInput($request->input('brand')) : null;
+        $targetBrand = $isLegacy
+            ? ''
+            : ($explicitBrand ?? ($dealer?->brand ?: app(BrandContext::class)->resolve()));
 
         $validated = $request->validate([
-            'kode_bt' => ['required', 'string', 'max:100', Rule::unique('dealers', 'kode_bt')->where('company_id', app(CompanyContext::class)->id())->ignore($dealer?->id)],
+            'brand' => ['nullable', 'string', 'max:50'],
+            'kode_bt' => [
+                'required',
+                'string',
+                'max:100',
+                Rule::unique('dealers', 'kode_bt')
+                    ->where('company_id', app(CompanyContext::class)->id())
+                    ->where('brand', $targetBrand)
+                    ->ignore($dealer?->id),
+            ],
             'dealer_name' => ['required', 'string', 'max:255'],
             'alias' => ['nullable', 'string', 'max:255'],
             'id_realme' => ['nullable', 'string', 'max:100'],
@@ -536,6 +571,8 @@ class DealerController extends Controller
         if (array_key_exists('email', $validated)) {
             $validated['email'] = $validated['email'] ? strtolower(trim((string) $validated['email'])) : null;
         }
+
+        $validated['brand'] = $targetBrand;
 
         return $validated;
     }

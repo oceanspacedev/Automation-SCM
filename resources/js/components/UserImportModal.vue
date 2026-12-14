@@ -225,7 +225,7 @@ const companyModeOptions = computed(() => {
   }
   return [
     ...list.map((c) => ({ key: c.slug, label: c.name, slugs: [c.slug] })),
-    { key: 'both', label: 'Keduanya', slugs: list.map((c) => c.slug) },
+    { key: 'both', label: 'CV TOP & PT MSI', slugs: list.map((c) => c.slug) },
   ];
 });
 

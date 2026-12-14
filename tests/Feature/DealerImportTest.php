@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\ImportDealerFile;
+use App\Models\Brand;
 use App\Models\Company;
 use App\Models\DataProgram;
 use App\Models\Dealer;
@@ -12,6 +13,7 @@ use App\Models\Region;
 use App\Models\User;
 use App\Services\CompanyContext;
 use App\Services\DataProgramSyncService;
+use App\Services\DataResetService;
 use App\Services\DealerImportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -613,5 +615,124 @@ CSV;
             'telemarketing' => null,
         ])->assertCreated()
             ->assertJsonPath('data.telemarketing', null);
+    }
+
+    public function test_msi_dealers_are_separated_per_brand_while_cv_top_stays_shared(): void
+    {
+        $msi = Company::query()->firstOrCreate(['slug' => 'msi'], ['name' => 'PT MEDIA SELULAR INDONESIA']);
+
+        // CV TOP shares dealers across brands (Realme & Oppo see the same shared master list)
+        Brand::factory()->create(['slug' => 'oppo', 'name' => 'Oppo']);
+        Dealer::create(['area' => 'jabar', 'kode_bt' => 'BT111', 'dealer_name' => 'TOKO SHARED TOP', 'region' => 'BIG BANDUNG']);
+        $this->assertDatabaseHas('dealers', ['company_id' => 1, 'kode_bt' => 'BT111', 'brand' => '']);
+        $this->getJson('/api/dealers', ['X-Brand' => 'oppo'])
+            ->assertOk()
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.data.0.dealer_name', 'TOKO SHARED TOP');
+
+        // Existing TECNO dealer in MSI and an ITEL dealer can share the same kode_bt independently
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            Dealer::create(['brand' => 'tecno', 'area' => 'jabar', 'kode_bt' => '321.068', 'dealer_name' => 'TOKO TECNO SAJA', 'region' => 'RIAU']);
+            Dealer::create(['brand' => 'itel', 'area' => 'jabar', 'kode_bt' => '321.068', 'dealer_name' => 'TOKO ITEL LAMA', 'region' => 'JAMBI']);
+        });
+
+        // Adding another store with the same kode_bt in VILLAON succeeds, while duplicating inside TECNO fails
+        $this->postJson('/api/dealers', [
+            'brand' => 'villaon',
+            'kode_bt' => '321.068',
+            'dealer_name' => 'TOKO VILLAON',
+            'region' => 'LAMPUNG',
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertCreated()
+            ->assertJsonPath('data.brand', 'villaon');
+
+        $this->postJson('/api/dealers', [
+            'brand' => 'tecno',
+            'kode_bt' => '321.068',
+            'dealer_name' => 'DUPLIKAT TECNO',
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('kode_bt');
+
+        // Full replace import targeting ITEL must not erase TECNO or VILLAON dealers
+        $csv = "KODE CUST,DEALER NAME,REGION\n321.068,TOKO ITEL BARU,SUMATERA UTARA\n009.001,TOKO ITEL KEDUA,ACEH\n";
+        $path = tempnam(sys_get_temp_dir(), 'msi_itel').'.csv';
+        file_put_contents($path, $csv);
+
+        try {
+            $this->post('/api/dealers/import', [
+                'file' => new UploadedFile($path, 'Master ITEL.csv', 'text/csv', null, true),
+                'replace_existing' => '1',
+                'type' => 'dealers',
+                'brand' => 'itel',
+            ], ['Accept' => 'application/json', 'X-Company' => 'msi', 'X-Brand' => 'tecno'])
+                ->assertAccepted()
+                ->assertJsonPath('status.brand', 'itel')
+                ->assertJsonPath('status.result.brand', 'itel')
+                ->assertJsonPath('status.result.imported', 2);
+
+            $this->getJson('/api/dealers', ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+                ->assertOk()
+                ->assertJsonPath('data.total', 1)
+                ->assertJsonPath('data.data.0.dealer_name', 'TOKO TECNO SAJA')
+                ->assertJsonPath('regions.0', 'RIAU');
+
+            $this->getJson('/api/dealers', ['X-Company' => 'msi', 'X-Brand' => 'itel'])
+                ->assertOk()
+                ->assertJsonPath('data.total', 2)
+                ->assertJsonMissing(['dealer_name' => 'TOKO ITEL LAMA'])
+                ->assertJsonFragment(['dealer_name' => 'TOKO ITEL BARU'])
+                ->assertJsonFragment(['dealer_name' => 'TOKO ITEL KEDUA']);
+
+            $this->getJson('/api/dealers/suggestions?query=TOKO', ['X-Company' => 'msi', 'X-Brand' => 'villaon'])
+                ->assertOk()
+                ->assertJsonPath('total', 1)
+                ->assertJsonPath('data.0.dealer_name', 'TOKO VILLAON');
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function test_msi_email_import_and_reset_scope_to_chosen_brand(): void
+    {
+        $msi = Company::query()->firstOrCreate(['slug' => 'msi'], ['name' => 'PT MEDIA SELULAR INDONESIA']);
+
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            Dealer::create(['brand' => 'tecno', 'area' => 'jabar', 'kode_bt' => '010.001', 'dealer_name' => 'TOKO EMAIL SAMA']);
+            Dealer::create(['brand' => 'itel', 'area' => 'jabar', 'kode_bt' => '010.001', 'dealer_name' => 'TOKO EMAIL SAMA']);
+        });
+
+        $spreadsheet = new Spreadsheet;
+        $spreadsheet->getActiveSheet()->fromArray([
+            ['KODE CUST', 'DEALER NAME', 'EMAIL'],
+            ['010.001', 'TOKO EMAIL SAMA', 'tecno@example.com'],
+        ]);
+        $path = tempnam(sys_get_temp_dir(), 'msi_email_brand').'.xlsx';
+        (new Xlsx($spreadsheet))->save($path);
+
+        try {
+            $this->post('/api/dealers/import-emails', [
+                'file' => new UploadedFile($path, 'Email TECNO.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true),
+                'brand' => 'tecno',
+            ], ['Accept' => 'application/json', 'X-Company' => 'msi', 'X-Brand' => 'itel'])
+                ->assertOk()
+                ->assertJsonPath('data.filled', 1);
+
+            $this->assertDatabaseHas('dealers', ['company_id' => $msi->id, 'brand' => 'tecno', 'kode_bt' => '010.001', 'email' => 'tecno@example.com']);
+            $this->assertDatabaseHas('dealers', ['company_id' => $msi->id, 'brand' => 'itel', 'kode_bt' => '010.001', 'email' => null]);
+        } finally {
+            @unlink($path);
+        }
+
+        // Brand owning MSI dealers cannot be deleted via Master Brand, and DataReset isolates dealers per brand
+        $tecnoBrand = app(CompanyContext::class)->run($msi->id, fn () => Brand::where('slug', 'tecno')->firstOrFail());
+        $this->deleteJson("/api/brands/{$tecnoBrand->id}", [], ['X-Company' => 'msi'])->assertStatus(422);
+
+        app(CompanyContext::class)->run($msi->id, function () use ($msi): void {
+            $deleted = app(DataResetService::class)->reset(['dealers'], null, 'tecno');
+            $this->assertSame(1, $deleted['dealers']);
+            $this->assertDatabaseMissing('dealers', ['company_id' => $msi->id, 'brand' => 'tecno', 'kode_bt' => '010.001']);
+            $this->assertDatabaseHas('dealers', ['company_id' => $msi->id, 'brand' => 'itel', 'kode_bt' => '010.001']);
+        });
     }
 }

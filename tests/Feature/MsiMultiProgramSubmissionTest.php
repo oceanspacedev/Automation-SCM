@@ -434,6 +434,7 @@ class MsiMultiProgramSubmissionTest extends TestCase
 
         app(CompanyContext::class)->run(2, function (): void {
             Dealer::create([
+                'brand' => 'tecno',
                 'kode_bt' => '320.999',
                 'id_realme' => 'DLHJ001',
                 'dealer_name' => 'HJ PONSEL',
@@ -580,6 +581,7 @@ class MsiMultiProgramSubmissionTest extends TestCase
             ]);
 
             Dealer::create([
+                'brand' => 'tecno',
                 'kode_bt' => '028.028',
                 'id_realme' => 'ID403660',
                 'dealer_name' => 'CV ATHENS CELULLAR',
@@ -863,6 +865,7 @@ class MsiMultiProgramSubmissionTest extends TestCase
             ]);
 
             Dealer::create([
+                'brand' => 'tecno',
                 'kode_bt' => '028.028',
                 'id_realme' => 'ID403660',
                 'dealer_name' => 'CV ATHENS CELULLAR',

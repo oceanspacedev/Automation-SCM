@@ -14,7 +14,7 @@
       <div>
         <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Master Dealer</h1>
         <p class="text-xs text-gray-500 mt-0.5">
-          {{ isMsi ? 'Daftar data toko/dealer PT MEDIA SELULAR INDONESIA.' : 'Daftar data toko/outlet fisik Realme dan ID Realme resmi.' }}
+          {{ isMsi ? `Daftar data toko/dealer PT MEDIA SELULAR INDONESIA — brand ${brand.name}.` : 'Daftar data toko/outlet fisik Realme dan ID Realme resmi.' }}
         </p>
       </div>
 
@@ -45,7 +45,7 @@
         </div>
         <button
           type="button"
-          @click="downloadExport('/api/dealers/export', { search: searchQuery, region: filterRegion, agreement: filterAgreement, email: filterEmail })"
+          @click="downloadExport('/api/dealers/export', { search: searchQuery, region: filterRegion, agreement: filterAgreement, email: filterEmail, brand: isMsi ? brand.slug : undefined })"
           class="h-9 px-2 sm:px-3.5 inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-medium text-gray-700 shadow-2xs transition cursor-pointer whitespace-nowrap"
           :title="isMsi ? 'Export dealer MSI sesuai pencarian & filter (format MSI)' : 'Export dealer area ini sesuai pencarian & filter (format sama dengan file import CV TOP)'"
         >
@@ -66,7 +66,7 @@
       :is-open="isImportModalOpen"
       :type="importType"
       @close="isImportModalOpen = false"
-      @started="applyImportStatus"
+      @started="handleImportStarted"
     />
 
     <DealerEmailImportModal
@@ -89,10 +89,10 @@
         <template v-if="isImportActive">
           <p class="font-medium text-gray-900 flex items-center gap-2">
             <span class="w-3.5 h-3.5 border-2 border-gray-300 border-t-gray-900 rounded-full animate-spin shrink-0"></span>
-            <template v-if="importStatus.state === 'queued'">Import {{ importStatus.file_name }} menunggu diproses...</template>
-            <template v-else-if="importStatus.type === 'agreements'">Mengecek agreement {{ importStatus.file_name }} dengan AI...</template>
-            <template v-else-if="importStatus.type === 'dealers'">Mengimport data toko dari {{ importStatus.file_name }}...</template>
-            <template v-else>Membaca {{ importStatus.file_name }}...</template>
+            <template v-if="importStatus.state === 'queued'">Import {{ importStatus.file_name }}{{ importBrandBadge }} menunggu diproses...</template>
+            <template v-else-if="importStatus.type === 'agreements'">Mengecek agreement {{ importStatus.file_name }}{{ importBrandBadge }} dengan AI...</template>
+            <template v-else-if="importStatus.type === 'dealers'">Mengimport data toko {{ importStatus.file_name }}{{ importBrandBadge }}...</template>
+            <template v-else>Membaca {{ importStatus.file_name }}{{ importBrandBadge }}...</template>
           </p>
           <div v-if="importStatus.progress" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-gray-600">
             <div class="h-1.5 w-40 rounded-full bg-gray-200 overflow-hidden">
@@ -128,7 +128,7 @@
 
         <template v-else-if="importStatus.state === 'done'">
           <p class="font-medium text-emerald-800">
-            {{ importStatus.result.imported }} dealer dari {{ importStatus.file_name }} berhasil diimport<template v-if="importAreaSummary"> ({{ importAreaSummary }})</template>.
+            {{ importStatus.result.imported }} dealer dari {{ importStatus.file_name }}{{ importBrandBadge }} berhasil diimport<template v-if="importAreaSummary"> ({{ importAreaSummary }})</template>.
           </p>
           <p v-if="importStatus.result.regions_created?.length" class="text-gray-700">Region baru di Master Region: {{ importStatus.result.regions_created.join(', ') }}</p>
           <p v-if="importStatus.result.skipped?.length" class="text-amber-700">
@@ -166,56 +166,56 @@
     <!-- Table Card (Matching Form Program Plain Ordinary Table Style) -->
     <div class="rounded-xl border border-gray-200 bg-white shadow-xs overflow-hidden">
       <!-- Toolbar -->
-      <div class="p-3 sm:px-4 border-b border-gray-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div class="text-xs text-gray-600 font-medium">
+      <div class="p-3 sm:px-4 border-b border-gray-200 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5 lg:gap-3">
+        <div class="text-xs text-gray-600 font-medium shrink-0">
           <span>Total: {{ totalRows }} data</span>
         </div>
 
-        <!-- Filter & pencarian; di layar kecil cari di atas, region & agreement berdampingan di bawahnya -->
-        <div class="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:flex-nowrap">
+        <!-- Filter & pencarian; menyesuaikan ukuran layar tanpa meluap ke samping -->
+        <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap lg:flex-nowrap sm:items-center">
           <!-- Region Filter -->
-          <div class="relative min-w-[140px]">
+          <div class="relative min-w-0 sm:min-w-[125px] xl:min-w-[140px]">
             <select
               v-model="filterRegion"
               @change="fetchDealers(1)"
-              class="h-9 w-full rounded-lg border border-gray-300 bg-white px-3 pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
+              class="h-9 w-full rounded-lg border border-gray-300 bg-white px-2.5 xl:px-3 pr-7 xl:pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
             >
               <option value="all">Semua Region</option>
               <option v-for="r in availableRegions" :key="r" :value="r">{{ r }}</option>
             </select>
-            <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+            <ChevronDownIcon class="pointer-events-none absolute right-2 xl:right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
           </div>
 
           <!-- Agreement Filter -->
-          <div class="relative min-w-[140px]">
+          <div class="relative min-w-0 sm:min-w-[125px] xl:min-w-[140px]">
             <select
               v-model="filterAgreement"
               @change="fetchDealers(1)"
-              class="h-9 w-full rounded-lg border border-gray-300 bg-white px-3 pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
+              class="h-9 w-full rounded-lg border border-gray-300 bg-white px-2.5 xl:px-3 pr-7 xl:pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
             >
               <option value="all">Semua Agreement</option>
               <option value="yes">Ada agreement</option>
               <option value="no">Belum ada agreement</option>
             </select>
-            <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+            <ChevronDownIcon class="pointer-events-none absolute right-2 xl:right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
           </div>
 
           <!-- Email Filter -->
-          <div class="relative min-w-[140px]">
+          <div class="relative min-w-0 sm:min-w-[120px] xl:min-w-[135px]">
             <select
               v-model="filterEmail"
               @change="fetchDealers(1)"
-              class="h-9 w-full rounded-lg border border-gray-300 bg-white px-3 pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
+              class="h-9 w-full rounded-lg border border-gray-300 bg-white px-2.5 xl:px-3 pr-7 xl:pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
             >
               <option value="all">Semua Email</option>
               <option value="yes">Ada email</option>
               <option value="no">Belum ada email</option>
             </select>
-            <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+            <ChevronDownIcon class="pointer-events-none absolute right-2 xl:right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
           </div>
 
           <!-- Search Input -->
-          <div class="relative w-full sm:w-64 col-span-2 order-first sm:order-none">
+          <div class="relative w-full sm:w-52 xl:w-64 col-span-2 order-first sm:order-none">
             <SearchIcon class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
             <input
               type="text"
@@ -293,24 +293,24 @@
         </ul>
       </div>
 
-      <!-- Plain Ordinary Table (Uniform Font & Style) -->
+      <!-- Plain Ordinary Table (Responsive Fit across Zoom/Window Widths) -->
       <div class="hidden md:block overflow-x-auto">
-        <table class="w-full text-left text-xs text-gray-900 border-collapse">
+        <table class="w-full text-left text-[11px] xl:text-xs text-gray-900 border-collapse">
           <thead>
-            <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold whitespace-nowrap">
-              <th scope="col" class="py-2.5 px-3 text-center w-12 border-r border-gray-200">No</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsi ? 'Kode Cust' : 'Kode BT' }}</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama Dealer</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsi ? 'IDE DCR / Nama DCR' : 'ID Realme / Nama GS' }}</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsi ? 'Tipe Dealer' : 'Jenis NPWP' }}</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Region</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Email</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Telemarketing</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsi ? 'Sales Area' : 'Sales' }}</th>
-              <th v-if="isMsi" scope="col" class="py-2.5 px-3 border-r border-gray-200">ASM</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Agreement</th>
-              <th scope="col" class="py-2.5 px-3 text-center border-r border-gray-200">Status</th>
-              <th v-if="canEdit || canDelete" scope="col" class="py-2.5 px-3 text-right">Aksi</th>
+            <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold leading-tight">
+              <th scope="col" class="py-2 px-1.5 lg:px-2 text-center w-8 xl:w-10 border-r border-gray-200 whitespace-nowrap">No</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200 whitespace-nowrap">{{ isMsi ? 'Kode Cust' : 'Kode BT' }}</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Nama Dealer</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">{{ isMsi ? 'IDE DCR / Nama DCR' : 'ID Realme / Nama GS' }}</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">{{ isMsi ? 'Tipe Dealer' : 'Jenis NPWP' }}</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Region</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Email</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Telemarketing</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">{{ isMsi ? 'Sales Area' : 'Sales' }}</th>
+              <th v-if="isMsi" scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">ASM</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200 whitespace-nowrap">Agreement</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 text-center border-r border-gray-200 whitespace-nowrap">Status</th>
+              <th v-if="canEdit || canDelete" scope="col" class="py-2 px-1.5 lg:px-2 text-right whitespace-nowrap">Aksi</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-200 bg-white">
@@ -331,91 +331,91 @@
               class="hover:bg-gray-50/70 text-gray-700 font-normal"
             >
               <!-- 1. No -->
-              <td class="py-2.5 px-3 text-center border-r border-gray-100 whitespace-nowrap">
+              <td class="py-2 px-1.5 lg:px-2 text-center border-r border-gray-100 whitespace-nowrap tabular-nums">
                 {{ (currentPage - 1) * perPage + idx + 1 }}
               </td>
 
-              <!-- 2. Kode BT -->
-              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap text-gray-900">
+              <!-- 2. Kode BT / Kode Cust -->
+              <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-nowrap text-gray-900 tabular-nums">
                 {{ d.kode_bt || '-' }}
               </td>
 
               <!-- 3. Nama Dealer -->
-              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-normal min-w-[170px] max-w-[260px] break-words leading-snug" :title="d.dealer_name">
+              <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal min-w-[105px] xl:min-w-[140px] max-w-[230px] 2xl:max-w-none break-words leading-snug" :title="d.dealer_name">
                 <div class="text-gray-900">{{ d.dealer_name || '-' }}</div>
-                <div v-if="d.alias && d.alias !== d.dealer_name" class="text-[11px] text-gray-500">{{ d.alias }}</div>
+                <div v-if="d.alias && d.alias !== d.dealer_name" class="text-[10px] xl:text-[11px] text-gray-500">{{ d.alias }}</div>
               </td>
 
-              <!-- 4. ID Realme & Nama GS -->
-              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-normal min-w-[140px] max-w-[220px] break-words leading-snug">
+              <!-- 4. ID Realme / IDE DCR -->
+              <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal min-w-[90px] xl:min-w-[120px] max-w-[190px] 2xl:max-w-none break-words leading-snug">
                 <div>{{ d.id_realme || '-' }}</div>
-                <div v-if="d.gs_name" class="text-[11px] text-gray-500">{{ d.gs_name }}</div>
+                <div v-if="d.gs_name" class="text-[10px] xl:text-[11px] text-gray-500">{{ d.gs_name }}</div>
               </td>
 
-              <!-- Jenis NPWP -->
-              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
+              <!-- Jenis NPWP / Tipe Dealer -->
+              <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal lg:whitespace-nowrap leading-snug">
                 {{ d.npwp_type || '-' }}
               </td>
 
               <!-- 5. Region -->
-              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
+              <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal break-words leading-snug max-w-[130px] xl:max-w-[165px] 2xl:max-w-none">
                 {{ d.region || '-' }}
               </td>
 
-              <!-- Email toko (bisa terisi dari Form Program): selalu utuh satu baris; kolom lain yang turun baris -->
-              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
+              <!-- Email toko -->
+              <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal [overflow-wrap:anywhere] leading-snug max-w-[140px] xl:max-w-[180px] 2xl:max-w-[260px]" :title="d.email || ''">
                 <span v-if="d.email" class="text-gray-900">{{ d.email }}</span>
                 <span v-else class="text-gray-400">-</span>
               </td>
 
-              <!-- 6. Telemarketing: nama panjang boleh turun baris supaya tabel muat di layar -->
-              <td class="py-2.5 px-3 border-r border-gray-100 min-w-[130px] leading-snug">
+              <!-- 6. Telemarketing -->
+              <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal break-words leading-snug max-w-[125px] xl:max-w-[155px] 2xl:max-w-none">
                 <div>{{ d.telemarketing || '-' }}</div>
-                <div v-if="d.telemarketing_phone" class="text-[11px] text-gray-500 whitespace-nowrap">{{ d.telemarketing_phone }}</div>
+                <div v-if="d.telemarketing_phone" class="text-[10px] xl:text-[11px] text-gray-500 whitespace-nowrap tabular-nums">{{ d.telemarketing_phone }}</div>
               </td>
 
-              <!-- 7. Sales -->
-              <td class="py-2.5 px-3 border-r border-gray-100 min-w-[110px] leading-snug">
+              <!-- 7. Sales / Sales Area -->
+              <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal break-words leading-snug max-w-[115px] xl:max-w-[145px] 2xl:max-w-none">
                 {{ d.sales_person || '-' }}
               </td>
 
               <!-- ASM (khusus MSI) -->
-              <td v-if="isMsi" class="py-2.5 px-3 border-r border-gray-100 min-w-[110px] leading-snug">
+              <td v-if="isMsi" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal break-words leading-snug max-w-[115px] xl:max-w-[145px] 2xl:max-w-none">
                 {{ d.asm || '-' }}
               </td>
 
-              <!-- Agreement toko (dipakai otomatis di Form Program Realme) -->
-              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
+              <!-- Agreement toko -->
+              <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-nowrap leading-snug">
                 <template v-if="d.agreement_url">
                   <a :href="d.agreement_url" target="_blank" rel="noopener" class="text-gray-900 underline">Lihat</a>
-                  <div v-if="d.agreement_updated_at" class="text-[11px] text-gray-500">{{ formatDate(d.agreement_updated_at) }}</div>
+                  <div v-if="d.agreement_updated_at" class="text-[10px] xl:text-[11px] text-gray-500">{{ formatDate(d.agreement_updated_at) }}</div>
                 </template>
                 <span v-else class="text-gray-400">-</span>
               </td>
 
               <!-- 8. Status -->
-              <td class="py-2.5 px-3 text-center border-r border-gray-100 whitespace-nowrap">
+              <td class="py-2 px-1.5 lg:px-2 text-center border-r border-gray-100 whitespace-nowrap">
                 <button
                   v-if="canEdit"
                   type="button"
                   @click="toggleDealerStatus(d)"
-                  class="text-xs hover:underline cursor-pointer"
+                  class="text-[11px] xl:text-xs hover:underline cursor-pointer"
                   :class="d.is_active ? 'text-gray-700' : 'text-gray-400'"
                 >
                   {{ d.is_active ? 'Aktif' : 'Nonaktif' }}
                 </button>
-                <span v-else class="text-xs" :class="d.is_active ? 'text-gray-700' : 'text-gray-400'">
+                <span v-else class="text-[11px] xl:text-xs" :class="d.is_active ? 'text-gray-700' : 'text-gray-400'">
                   {{ d.is_active ? 'Aktif' : 'Nonaktif' }}
                 </span>
               </td>
 
               <!-- 9. Aksi -->
-              <td v-if="canEdit || canDelete" class="py-2.5 px-3 text-right whitespace-nowrap">
-                <div class="flex items-center justify-end gap-1">
+              <td v-if="canEdit || canDelete" class="py-2 px-1.5 lg:px-2 text-right whitespace-nowrap">
+                <div class="flex items-center justify-end gap-0.5 xl:gap-1">
                   <button v-if="canEdit"
                     type="button"
                     @click="openEditModal(d)"
-                    class="h-7 w-7 inline-flex items-center justify-center rounded-md text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition cursor-pointer"
+                    class="h-6 w-6 xl:h-7 xl:w-7 inline-flex items-center justify-center rounded-md text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition cursor-pointer"
                     title="Edit Dealer"
                   >
                     <PencilIcon class="w-3.5 h-3.5" />
@@ -423,7 +423,7 @@
                   <button v-if="canDelete"
                     type="button"
                     @click="confirmDelete(d)"
-                    class="h-7 w-7 inline-flex items-center justify-center rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                    class="h-6 w-6 xl:h-7 xl:w-7 inline-flex items-center justify-center rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
                     title="Hapus Dealer"
                   >
                     <Trash2Icon class="w-3.5 h-3.5" />
@@ -486,7 +486,7 @@
       <div class="bg-white rounded-xl max-w-2xl w-full p-5 shadow-xl border border-gray-200 space-y-4 max-h-[90vh] overflow-y-auto">
         <div class="flex items-center justify-between border-b border-gray-200 pb-2.5">
           <h3 class="text-sm font-bold text-gray-950">
-            {{ isEditMode ? 'Edit Master Dealer' : 'Tambah Master Dealer' }}
+            {{ isEditMode ? 'Edit Master Dealer' : 'Tambah Master Dealer' }}{{ isMsi ? ` · ${brand.name}` : '' }}
           </h3>
           <button
             type="button"
@@ -501,13 +501,13 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block font-medium text-gray-900 mb-1">
-                Kode BT (ID Customer) <span class="text-rose-500">*</span>
+                {{ isMsi ? 'Kode Cust' : 'Kode BT (ID Customer)' }} <span class="text-rose-500">*</span>
               </label>
               <input
                 type="text"
                 v-model="formData.kode_bt"
                 required
-                placeholder="cth: BT02657"
+                :placeholder="isMsi ? 'cth: 321.068' : 'cth: BT02657'"
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900 uppercase"
               />
             </div>
@@ -524,7 +524,7 @@
               />
             </div>
             <div>
-              <label class="block font-medium text-gray-900 mb-1">Alias</label>
+              <label class="block font-medium text-gray-900 mb-1">{{ isMsi ? 'Alias Name' : 'Alias' }}</label>
               <input
                 type="text"
                 v-model="formData.alias"
@@ -533,20 +533,20 @@
               />
             </div>
             <div>
-              <label class="block font-medium text-gray-900 mb-1">ID Realme (ID GS)</label>
+              <label class="block font-medium text-gray-900 mb-1">{{ isMsi ? 'IDE DCR' : 'ID Realme (ID GS)' }}</label>
               <input
                 type="text"
                 v-model="formData.id_realme"
-                placeholder="cth: DLDF6507"
+                :placeholder="isMsi ? 'cth: ID427802' : 'cth: DLDF6507'"
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900 uppercase"
               />
             </div>
             <div>
-              <label class="block font-medium text-gray-900 mb-1">Nama GS</label>
+              <label class="block font-medium text-gray-900 mb-1">{{ isMsi ? 'Nama DCR' : 'Nama GS' }}</label>
               <input
                 type="text"
                 v-model="formData.gs_name"
-                placeholder="Nama toko sesuai ID Realme"
+                :placeholder="isMsi ? 'Nama toko sesuai IDE DCR' : 'Nama toko sesuai ID Realme'"
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
               />
             </div>
@@ -556,7 +556,7 @@
                 type="text"
                 v-model="formData.region"
                 list="region-datalist"
-                placeholder="cth: BIG BANDUNG"
+                :placeholder="isMsi ? 'cth: SUMATERA SELATAN' : 'cth: BIG BANDUNG'"
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
               />
               <datalist id="region-datalist">
@@ -564,11 +564,11 @@
               </datalist>
             </div>
             <div>
-              <label class="block font-medium text-gray-900 mb-1">Reffnote (DP)</label>
+              <label class="block font-medium text-gray-900 mb-1">{{ isMsi ? 'R Note' : 'Reffnote (DP)' }}</label>
               <input
                 type="text"
                 v-model="formData.reffnote"
-                placeholder="cth: REALME - DP BANDUNG"
+                :placeholder="isMsi ? 'cth: T-PALEMBANG' : 'cth: REALME - DP BANDUNG'"
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
               />
             </div>
@@ -581,7 +581,11 @@
                 placeholder="https://drive.google.com/..."
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
               />
-              <p class="mt-1 text-[11px] text-gray-500">Satu agreement bertanda tangan per toko, dipakai otomatis di Form Program Realme.</p>
+              <p class="mt-1 text-[11px] text-gray-500">
+                {{ isMsi
+                  ? `Agreement toko untuk brand ${brand.name}.`
+                  : 'Satu agreement bertanda tangan per toko, dipakai otomatis di Form Program Realme.' }}
+              </p>
             </div>
           </div>
 
@@ -603,16 +607,16 @@
               />
             </div>
             <div>
-              <label class="block font-medium text-gray-900 mb-1">Jenis NPWP</label>
+              <label class="block font-medium text-gray-900 mb-1">{{ isMsi ? 'Tipe Dealer' : 'Jenis NPWP' }}</label>
               <input
                 type="text"
                 v-model="formData.npwp_type"
                 list="npwp-type-datalist"
-                placeholder="PRIBADI / BADAN"
+                :placeholder="isMsi ? 'PKP / NON PKP' : 'PRIBADI / BADAN'"
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900 uppercase"
               />
               <datalist id="npwp-type-datalist">
-                <option v-for="t in ['PRIBADI', 'PRIBADI PKP', 'BADAN', 'BADAN NON', 'NON']" :key="t" :value="t" />
+                <option v-for="t in (isMsi ? ['PKP', 'NON PKP'] : ['PRIBADI', 'PRIBADI PKP', 'BADAN', 'BADAN NON', 'NON'])" :key="t" :value="t" />
               </datalist>
             </div>
           </div>
@@ -760,9 +764,11 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
+import { useBrands, brandName } from '@/composables/useBrands';
 import { companySlug, companyUrl } from '@/composables/useCompany';
 import AreaTabs from '@/components/AreaTabs.vue';
 import DealerImportModal from '@/components/DealerImportModal.vue';
@@ -779,8 +785,11 @@ import {
   Trash2Icon,
 } from 'lucide-vue-next';
 
+const route = useRoute();
+const router = useRouter();
 const { canEdit , canCreate, canDelete } = useAuth();
 const isMsi = companySlug === 'msi';
+const { brand } = useBrands();
 const skippedRowsUrl = companyUrl('/api/dealers/import/skipped');
 
 const isImportModalOpen = ref(false);
@@ -905,9 +914,7 @@ async function fetchDealers(page = 1, { silent = false } = {}) {
       totalRows.value = res.data.data.total || 0;
       totalPages.value = res.data.data.last_page || 1;
       perPage.value = res.data.data.per_page || 25;
-      if (res.data.regions?.length) {
-        availableRegions.value = res.data.regions;
-      }
+      availableRegions.value = res.data.regions || [];
     }
   } catch (e) {
     if (!silent) notify.error(e.response?.data?.message || e.message, { title: 'Gagal memuat data dealer' });
@@ -989,10 +996,14 @@ async function submitForm() {
   if (!(isEditMode.value ? canEdit.value : canCreate.value)) return;
   isSaving.value = true;
   try {
+    const payload = {
+      ...formData,
+      ...(isMsi ? { brand: brand.value.slug } : {}),
+    };
     if (isEditMode.value) {
-      await axios.put(`/api/dealers/${formData.id}`, formData);
+      await axios.put(`/api/dealers/${formData.id}`, payload);
     } else {
-      await axios.post('/api/dealers', formData);
+      await axios.post('/api/dealers', payload);
     }
     isModalOpen.value = false;
     await fetchDealers(currentPage.value);
@@ -1057,6 +1068,18 @@ const formatCount = (value) => Number(value || 0).toLocaleString('id-ID');
 const importAreaSummary = computed(() =>
   Object.entries(importStatus.value?.result?.per_area || {}).map(([area, count]) => `${area}: ${count}`).join(' · ')
 );
+const importBrandBadge = computed(() => {
+  const slug = importStatus.value?.brand || importStatus.value?.result?.brand;
+  if (!isMsi || !slug) return '';
+  return ` [${brandName(slug)}]`;
+});
+
+function handleImportStarted(status) {
+  applyImportStatus(status);
+  if (isMsi && status?.brand && status.brand !== brand.value.slug) {
+    router.push({ name: route.name, params: { ...route.params, brand: status.brand }, query: route.query });
+  }
+}
 
 function readDismissedImport() {
   try {

@@ -4,7 +4,9 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToArea;
 use App\Models\Concerns\BelongsToCompany;
+use App\Services\BrandContext;
 use App\Services\CompanyContext;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -24,6 +26,43 @@ class Dealer extends Model
         'is_active' => 'boolean',
         'agreement_updated_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        static::addGlobalScope('brand', function (Builder $query): void {
+            if (app(CompanyContext::class)->isLegacy()) {
+                return;
+            }
+
+            if ($brand = app(BrandContext::class)->current()) {
+                $query->where($query->getModel()->qualifyColumn('brand'), $brand);
+            }
+        });
+
+        static::creating(function (self $dealer): void {
+            if (app(CompanyContext::class)->isLegacy()) {
+                $dealer->brand = '';
+
+                return;
+            }
+
+            if (blank($dealer->brand)) {
+                $dealer->brand = app(BrandContext::class)->resolve();
+            }
+        });
+    }
+
+    /**
+     * Resolve the brand slug stored on dealers for the active company (empty string for CV TOP shared master).
+     */
+    public static function resolveBrandForCurrentCompany(?string $explicitBrand = null): string
+    {
+        if (app(CompanyContext::class)->isLegacy()) {
+            return '';
+        }
+
+        return filled($explicitBrand) ? trim((string) $explicitBrand) : app(BrandContext::class)->resolve();
+    }
 
     /**
      * Keep the store's agreement from a document link (e.g. a newly uploaded one in the Form Program).
@@ -152,7 +191,7 @@ class Dealer extends Model
             ];
         }
 
-        $rows = static::withoutGlobalScope('area')
+        $rows = static::withoutGlobalScopes(['area', 'brand'])
             ->where('region', $region)
             ->whereNotNull('telemarketing')
             ->where('telemarketing', '!=', '')
@@ -197,7 +236,7 @@ class Dealer extends Model
             return 0;
         }
 
-        $regionQuery = static::withoutGlobalScope('area')
+        $regionQuery = static::withoutGlobalScopes(['area', 'brand'])
             ->whereNotNull('region')
             ->where('region', '!=', '')
             ->where('region', '!=', '-')
@@ -223,7 +262,7 @@ class Dealer extends Model
                 continue;
             }
 
-            $updated += static::withoutGlobalScope('area')
+            $updated += static::withoutGlobalScopes(['area', 'brand'])
                 ->where('region', $region)
                 ->where(function ($q): void {
                     $q->whereNull('telemarketing')
@@ -235,7 +274,7 @@ class Dealer extends Model
                 ]);
 
             if ($resolved['telemarketing_phone'] !== null) {
-                static::withoutGlobalScope('area')
+                static::withoutGlobalScopes(['area', 'brand'])
                     ->where('region', $region)
                     ->where('telemarketing', $resolved['telemarketing'])
                     ->where(function ($q): void {

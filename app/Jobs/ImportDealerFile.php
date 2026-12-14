@@ -3,6 +3,8 @@
 namespace App\Jobs;
 
 use App\Area;
+use App\Models\Dealer;
+use App\Services\BrandContext;
 use App\Services\CompanyCache as Cache;
 use App\Services\CompanyContext;
 use App\Services\DealerAgreementImportService;
@@ -69,26 +71,31 @@ class ImportDealerFile implements ShouldQueue
      * @param  int|null  $offset  a continued agreement import: $storedPath is then its links file and this many stores are done
      * @param  string|null  $token  the import's current job; a job replaced by a newer one (e.g. after a resume) does nothing
      */
-    public function __construct(public string $storedPath, public bool $replaceExisting, public ?string $type = null, public ?int $offset = null, public ?string $token = null)
+    public function __construct(public string $storedPath, public bool $replaceExisting, public ?string $type = null, public ?int $offset = null, public ?string $token = null, public string $brand = '')
     {
         $this->companyId = app(CompanyContext::class)->id();
+        if ($this->brand === '') {
+            $this->brand = Dealer::resolveBrandForCurrentCompany();
+        }
     }
 
     /**
      * Store the upload and queue its import; false while another import is still waiting or running.
      */
-    public static function start(UploadedFile $file, bool $replaceExisting, string $startedBy, ?string $type = null): bool
+    public static function start(UploadedFile $file, bool $replaceExisting, string $startedBy, ?string $type = null, ?string $brand = null): bool
     {
         if (self::isBusy()) {
             return false;
         }
 
         self::forgetUnfinishedCheck();
+        $targetBrand = Dealer::resolveBrandForCurrentCompany($brand);
         $token = (string) Str::uuid();
         $storedPath = $file->storeAs('dealer-import', Str::uuid().'.'.strtolower($file->getClientOriginalExtension()), 'local');
         Cache::forever(self::STATUS_KEY, [
             'state' => 'queued',
             'type' => $type,
+            'brand' => $targetBrand,
             'file_name' => $file->getClientOriginalName(),
             'started_by' => $startedBy,
             'progress' => null,
@@ -99,7 +106,7 @@ class ImportDealerFile implements ShouldQueue
             'updated_at' => now()->toIso8601String(),
         ]);
 
-        self::dispatch($storedPath, $replaceExisting, $type, null, $token);
+        self::dispatch($storedPath, $replaceExisting, $type, null, $token, $targetBrand);
 
         return true;
     }
@@ -116,9 +123,10 @@ class ImportDealerFile implements ShouldQueue
 
         $status = self::status();
         $token = (string) Str::uuid();
+        $targetBrand = (string) ($status['brand'] ?? Dealer::resolveBrandForCurrentCompany());
         Cache::forever(self::STATUS_KEY, [...$status, 'state' => 'queued', 'message' => null, 'job' => $token, 'updated_at' => now()->toIso8601String()]);
 
-        self::dispatch($status['resume']['links'], false, 'agreements', $status['resume']['from'], $token);
+        self::dispatch($status['resume']['links'], false, 'agreements', $status['resume']['from'], $token, $targetBrand);
 
         return true;
     }
@@ -155,7 +163,15 @@ class ImportDealerFile implements ShouldQueue
 
     public function handle(DealerImportService $dealers, DealerAgreementImportService $agreements): void
     {
-        app(CompanyContext::class)->run($this->companyId, fn () => $this->importForCompany($dealers, $agreements));
+        app(CompanyContext::class)->run($this->companyId, function () use ($dealers, $agreements): void {
+            if (! app(CompanyContext::class)->isLegacy() && $this->brand !== '') {
+                app(BrandContext::class)->run($this->brand, fn () => $this->importForCompany($dealers, $agreements));
+
+                return;
+            }
+
+            $this->importForCompany($dealers, $agreements);
+        });
     }
 
     private function importForCompany(DealerImportService $dealers, DealerAgreementImportService $agreements): void
@@ -198,12 +214,13 @@ class ImportDealerFile implements ShouldQueue
             }
 
             $this->report(['type' => 'dealers']);
-            $result = $dealers->import($path, $this->replaceExisting);
+            $result = $dealers->import($path, $this->replaceExisting, $this->brand !== '' ? $this->brand : null);
             if ($result['skipped']) {
                 $dealers->writeSkippedRows($result['skipped'], $result['header'], $dealers->skippedRowsPath());
             }
 
             $this->report(['state' => 'done', 'result' => [
+                'brand' => $result['brand'] ?? $this->brand,
                 'imported' => $result['imported'],
                 'per_area' => app(CompanyContext::class)->isLegacy()
                     ? collect($result['per_area'])->mapWithKeys(fn (int $count, string $area) => [Area::from($area)->label() => $count])->all()
@@ -257,7 +274,7 @@ class ImportDealerFile implements ShouldQueue
                 if ($offset < $total && ($startedAt->diffInSeconds(now()) >= self::SECONDS_PER_JOB || memory_get_usage(true) >= self::MAX_MEMORY_BYTES)) {
                     $next = (string) Str::uuid();
                     $this->report(['job' => $next]);
-                    self::dispatch($linksPath, false, 'agreements', $offset, $next);
+                    self::dispatch($linksPath, false, 'agreements', $offset, $next, $this->brand);
 
                     return;
                 }

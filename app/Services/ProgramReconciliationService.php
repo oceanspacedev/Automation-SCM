@@ -1063,8 +1063,12 @@ class ProgramReconciliationService
      */
     public function masterDealer(ProgramSubmission $submission): ?Dealer
     {
-        return app(AreaContext::class)
+        $resolve = fn (): ?Dealer => app(AreaContext::class)
             ->run($submission->areaEnum(), fn () => Dealer::findByIdReal($submission->id_real, $submission->dealer_name));
+
+        return filled($submission->brand)
+            ? app(BrandContext::class)->run($submission->brand, $resolve)
+            : $resolve();
     }
 
     /**

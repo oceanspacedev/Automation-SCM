@@ -92,8 +92,10 @@ class Invoice extends Model
      */
     public function dealer(): ?Dealer
     {
-        $baseQuery = fn () => Dealer::withoutGlobalScopes(['area', 'company'])
-            ->when($this->company_id, fn ($q) => $q->where('company_id', $this->company_id));
+        $companyId = $this->company_id ? (int) $this->company_id : app(CompanyContext::class)->id();
+        $baseQuery = fn () => Dealer::withoutGlobalScopes(['area', 'company', 'brand'])
+            ->when($this->company_id, fn ($q) => $q->where('company_id', $this->company_id))
+            ->when($companyId !== 1 && filled($this->brand), fn ($q) => $q->where('brand', $this->brand));
 
         foreach (array_filter([$this->draft?->kode_bt, $this->dealer_code ?: $this->draft?->dealer_code]) as $code) {
             $normalized = Dealer::normalizeKodeBt($code);

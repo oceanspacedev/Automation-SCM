@@ -304,4 +304,114 @@ class UserManagementTest extends TestCase
             ], ['X-Company' => 'msi'])
             ->assertForbidden();
     }
+
+    public function test_admin_can_quick_update_user_companies_and_cannot_remove_last_active_admin_from_company(): void
+    {
+        $user = User::factory()->create(['role' => 'ar', 'company_slugs' => ['top']]);
+
+        $this->patchJson("/api/users/{$user->id}/companies", [
+            'company_slugs' => ['top', 'msi'],
+        ])->assertOk();
+
+        $this->assertSame(['top', 'msi'], $user->fresh()->companyAccessSlugs());
+
+        $this->patchJson("/api/users/{$user->id}/companies", [
+            'company_slugs' => ['msi'],
+        ])->assertOk();
+
+        $this->assertSame(['msi'], $user->fresh()->companyAccessSlugs());
+
+        $this->patchJson("/api/users/{$user->id}/companies", [
+            'company_slugs' => [],
+        ])->assertUnprocessable();
+
+        $this->patchJson('/api/users/'.auth()->id().'/companies', [
+            'company_slugs' => ['top'],
+        ])->assertUnprocessable();
+    }
+
+    public function test_admin_can_bulk_update_user_companies_and_protects_last_active_admin(): void
+    {
+        $userOne = User::factory()->create(['role' => 'ar', 'company_slugs' => ['top']]);
+        $userTwo = User::factory()->create(['role' => 'scm', 'company_slugs' => ['top']]);
+
+        $this->postJson('/api/users/bulk-company', [
+            'ids' => [$userOne->id, $userTwo->id],
+            'company_slugs' => ['top', 'msi'],
+        ])
+            ->assertOk()
+            ->assertJsonPath('updated_count', 2);
+
+        $this->assertSame(['top', 'msi'], $userOne->fresh()->companyAccessSlugs());
+        $this->assertSame(['top', 'msi'], $userTwo->fresh()->companyAccessSlugs());
+
+        $this->postJson('/api/users/bulk-company', [
+            'ids' => [auth()->id()],
+            'company_slugs' => ['top'],
+        ])->assertUnprocessable();
+    }
+
+    public function test_admin_can_bulk_update_user_status_and_blocks_self_deactivation(): void
+    {
+        $pendingOne = User::factory()->create(['role' => 'ar', 'company_slugs' => ['top'], 'is_active' => false]);
+        $pendingTwo = User::factory()->create(['role' => 'scm', 'company_slugs' => ['msi'], 'is_active' => false]);
+
+        $this->postJson('/api/users/bulk-status', [
+            'ids' => [$pendingOne->id, $pendingTwo->id],
+            'is_active' => true,
+        ])
+            ->assertOk()
+            ->assertJsonPath('updated_count', 2);
+
+        $this->assertTrue($pendingOne->fresh()->is_active);
+        $this->assertTrue($pendingTwo->fresh()->is_active);
+
+        $this->postJson('/api/users/bulk-status', [
+            'ids' => [$pendingOne->id],
+            'is_active' => false,
+        ])->assertOk();
+
+        $this->assertFalse($pendingOne->fresh()->is_active);
+
+        $this->postJson('/api/users/bulk-status', [
+            'ids' => [auth()->id(), $pendingTwo->id],
+            'is_active' => false,
+        ])->assertUnprocessable();
+
+        $this->assertTrue($pendingTwo->fresh()->is_active);
+    }
+
+    public function test_non_admin_user_manager_cannot_bulk_manage_cross_company_or_admin_users(): void
+    {
+        $msiScm = User::factory()->create([
+            'role' => 'scm',
+            'company_slugs' => ['msi'],
+            'permissions' => User::getDefaultPermissionsForRole('scm'),
+            'is_active' => true,
+        ]);
+        $msiStaff = User::factory()->create(['role' => 'ar', 'company_slugs' => ['msi'], 'is_active' => true]);
+        $topStaff = User::factory()->create(['role' => 'ar', 'company_slugs' => ['top'], 'is_active' => true]);
+
+        $this->actingAs($msiScm)
+            ->patchJson("/api/users/{$topStaff->id}/companies", [
+                'company_slugs' => ['msi'],
+            ], ['X-Company' => 'msi'])
+            ->assertForbidden();
+
+        $this->actingAs($msiScm)
+            ->postJson('/api/users/bulk-company', [
+                'ids' => [$msiStaff->id],
+                'company_slugs' => ['top', 'msi'],
+            ], ['X-Company' => 'msi'])
+            ->assertForbidden();
+
+        $this->actingAs($msiScm)
+            ->postJson('/api/users/bulk-status', [
+                'ids' => [$msiStaff->id, $topStaff->id],
+                'is_active' => false,
+            ], ['X-Company' => 'msi'])
+            ->assertForbidden();
+
+        $this->assertTrue($msiStaff->fresh()->is_active);
+    }
 }

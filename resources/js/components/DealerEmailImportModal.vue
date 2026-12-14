@@ -4,7 +4,11 @@
       <div class="px-5 py-4 border-b border-gray-200 flex items-start justify-between gap-3">
         <div>
           <h3 class="text-sm font-bold text-gray-950">Import Email Dealer</h3>
-          <p class="text-xs text-gray-500 mt-0.5">Dicocokkan dari Kode BT atau nama toko, di semua area.</p>
+          <p class="text-xs text-gray-500 mt-0.5">
+            {{ isMsi
+              ? `Dicocokkan dari Kode Cust, IDE DCR, atau nama toko pada brand ${selectedBrandLabel}.`
+              : 'Dicocokkan dari Kode BT atau nama toko, di semua area.' }}
+          </p>
         </div>
         <button type="button" @click="close" :disabled="uploading" class="text-gray-400 hover:text-gray-600 cursor-pointer disabled:opacity-50">
           <XIcon class="w-4 h-4" />
@@ -13,6 +17,30 @@
 
       <!-- 1. Pilih file -->
       <div v-if="step === 'pick'" class="p-5 space-y-4 text-xs overflow-y-auto">
+        <!-- Khusus PT MSI: pilih brand tujuan dulu -->
+        <div v-if="isMsi" class="space-y-1.5">
+          <label class="block font-medium text-gray-900">
+            Pilih Brand Tujuan <span class="text-rose-500">*</span>
+          </label>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="b in brandOptions"
+              :key="b.slug"
+              type="button"
+              :disabled="uploading"
+              @click="selectTargetBrand(b.slug)"
+              :class="[
+                'h-8 px-3 rounded-lg border text-xs font-medium transition cursor-pointer disabled:opacity-50',
+                selectedBrand === b.slug
+                  ? 'border-gray-900 bg-gray-900 text-white shadow-2xs'
+                  : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:border-gray-300',
+              ]"
+            >
+              {{ b.name }}
+            </button>
+          </div>
+        </div>
+
         <input type="file" ref="fileInput" accept=".xlsx,.xls,.csv" class="hidden" @change="pickFile($event.target.files)" />
 
         <div
@@ -149,7 +177,7 @@
       <div class="px-5 py-3.5 border-t border-gray-100 flex items-center justify-end gap-2">
         <template v-if="step === 'pick'">
           <button type="button" @click="close" :disabled="uploading" :class="secondaryButtonClass">Batal</button>
-          <button type="button" @click="send(true)" :disabled="!selectedFile || uploading" :class="primaryButtonClass">
+          <button type="button" @click="send(true)" :disabled="!selectedFile || uploading || (isMsi && !selectedBrand)" :class="primaryButtonClass">
             <span v-if="uploading" :class="spinnerClass"></span>
             <span>{{ uploading ? 'Membaca file...' : 'Lihat Preview' }}</span>
           </button>
@@ -171,10 +199,13 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
+import { useRoute } from 'vue-router';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
+import { useBrands } from '@/composables/useBrands';
+import { companySlug } from '@/composables/useCompany';
 import {
   X as XIcon,
   UploadCloud as UploadCloudIcon,
@@ -182,13 +213,49 @@ import {
   CheckCircle as CheckCircleIcon,
 } from 'lucide-vue-next';
 
-defineProps({
+const props = defineProps({
   isOpen: Boolean,
 });
 
 const emit = defineEmits(['close', 'imported']);
 
 const { canEdit } = useAuth();
+const isMsi = companySlug === 'msi';
+const route = useRoute();
+const { activeBrands, brand: activeRouteBrand, loadBrands } = useBrands();
+
+const selectedBrand = ref(route.params.brand || 'tecno');
+const brandOptions = computed(() => {
+  const list = [...activeBrands.value];
+  if (selectedBrand.value && !list.some((b) => b.slug === selectedBrand.value)) {
+    list.push({ slug: selectedBrand.value, name: selectedBrand.value.toUpperCase() });
+  }
+  return list;
+});
+const selectedBrandLabel = computed(() => brandOptions.value.find((b) => b.slug === selectedBrand.value)?.name || String(selectedBrand.value || 'TECNO').toUpperCase());
+
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (open && isMsi) {
+      loadBrands();
+      selectedBrand.value = route.params.brand || activeRouteBrand.value?.slug || brandOptions.value[0]?.slug || 'tecno';
+    }
+  },
+);
+
+onMounted(() => {
+  if (isMsi) {
+    loadBrands();
+  }
+});
+
+const selectTargetBrand = (slug) => {
+  if (selectedBrand.value === slug) return;
+  selectedBrand.value = slug;
+  choices.value = {};
+  result.value = null;
+};
 
 const secondaryButtonClass = 'h-8 px-3 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-medium cursor-pointer disabled:opacity-50';
 const primaryButtonClass = 'h-8 px-4 inline-flex items-center gap-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 text-white text-xs font-medium cursor-pointer disabled:opacity-50';
@@ -272,11 +339,16 @@ const send = async (previewOnly) => {
   formData.append('file', selectedFile.value);
   formData.append('choices', JSON.stringify(choices.value));
   if (previewOnly) formData.append('preview', '1');
+  if (isMsi && selectedBrand.value) {
+    formData.append('brand', selectedBrand.value);
+  }
 
   try {
-    const res = await axios.post('/api/dealers/import-emails', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    const headers = { 'Content-Type': 'multipart/form-data' };
+    if (isMsi && selectedBrand.value) {
+      headers['X-Brand'] = selectedBrand.value;
+    }
+    const res = await axios.post('/api/dealers/import-emails', formData, { headers });
     result.value = res.data.data;
     step.value = previewOnly ? 'preview' : 'done';
     if (!previewOnly) {

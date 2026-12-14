@@ -33,7 +33,7 @@ class Brand extends Model
      *
      * @var list<string>
      */
-    public const DATA_TABLES = ['drafts', 'invoices', 'data_programs', 'program_submissions', 'program_reconciliation_logs', 'master_programs'];
+    public const DATA_TABLES = ['drafts', 'invoices', 'data_programs', 'program_submissions', 'program_reconciliation_logs', 'master_programs', 'dealers'];
 
     protected $guarded = ['id'];
 

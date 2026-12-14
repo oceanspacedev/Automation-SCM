@@ -9,7 +9,9 @@ use App\Services\CompanyContext;
 use App\Services\UserImportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use PhpOffice\PhpSpreadsheet\Exception as SpreadsheetException;
@@ -344,6 +346,133 @@ class UserController extends Controller
     }
 
     /**
+     * Quick-update company access for a single user from the Master User table.
+     */
+    public function updateCompanies(Request $request, int $id): JsonResponse
+    {
+        $user = User::findOrFail($id);
+
+        $validated = $request->validate([
+            'company_slugs' => ['required', 'array', 'min:1'],
+            'company_slugs.*' => ['string', 'distinct', Rule::exists('companies', 'slug')],
+        ], [
+            'company_slugs.required' => 'Pilih minimal satu perusahaan.',
+            'company_slugs.min' => 'Pilih minimal satu perusahaan.',
+        ]);
+
+        $targetCompanySlugs = $this->resolveCompanySlugs($validated['company_slugs'], (string) $user->role);
+        $this->authorizeUserManagement($request, $user, (string) $user->role, $targetCompanySlugs);
+
+        if ($message = $this->leavesCompanyWithoutActiveAdmin($user, $user->role === 'admin' && $user->is_active ? $targetCompanySlugs : [])) {
+            return response()->json([
+                'success' => false,
+                'message' => $message,
+            ], 422);
+        }
+
+        $user->company_slugs = $targetCompanySlugs;
+        $user->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => "Akses perusahaan {$user->name} berhasil diperbarui.",
+            'data' => $user->fresh(),
+        ]);
+    }
+
+    /**
+     * Assign company access to multiple selected users at once.
+     */
+    public function bulkUpdateCompany(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => ['integer', 'distinct', 'exists:users,id'],
+            'company_slugs' => ['required', 'array', 'min:1'],
+            'company_slugs.*' => ['string', 'distinct', Rule::exists('companies', 'slug')],
+        ], [
+            'ids.required' => 'Pilih minimal satu pengguna.',
+            'ids.min' => 'Pilih minimal satu pengguna.',
+            'company_slugs.required' => 'Pilih minimal satu perusahaan.',
+            'company_slugs.min' => 'Pilih minimal satu perusahaan.',
+        ]);
+
+        $targets = User::query()->whereIn('id', $validated['ids'])->get();
+        $orderedSlugs = $this->resolveCompanySlugs($validated['company_slugs'], 'scm');
+
+        foreach ($targets as $target) {
+            $this->authorizeUserManagement($request, $target, (string) $target->role, $orderedSlugs);
+        }
+
+        if ($message = $this->bulkLeavesCompanyWithoutActiveAdmin($targets, fn (User $admin): array => $orderedSlugs)) {
+            return response()->json(['success' => false, 'message' => $message], 422);
+        }
+
+        DB::transaction(function () use ($targets, $orderedSlugs): void {
+            foreach ($targets as $target) {
+                $target->company_slugs = $orderedSlugs;
+                $target->save();
+            }
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => $targets->count().' pengguna diperbarui akses perusahaannya.',
+            'updated_count' => $targets->count(),
+        ]);
+    }
+
+    /**
+     * Activate/approve or deactivate multiple selected users at once.
+     */
+    public function bulkUpdateStatus(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => ['integer', 'distinct', 'exists:users,id'],
+            'is_active' => ['required', 'boolean'],
+        ], [
+            'ids.required' => 'Pilih minimal satu pengguna.',
+            'ids.min' => 'Pilih minimal satu pengguna.',
+        ]);
+
+        $targets = User::query()->whereIn('id', $validated['ids'])->get();
+        $targetActive = (bool) $validated['is_active'];
+
+        foreach ($targets as $target) {
+            $this->authorizeUserManagement($request, $target);
+        }
+
+        if (! $targetActive) {
+            if ($targets->contains(fn (User $u): bool => Auth::id() === $u->id && $u->is_active)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Anda tidak dapat menonaktifkan akun Anda sendiri.',
+                ], 422);
+            }
+
+            if ($message = $this->bulkLeavesCompanyWithoutActiveAdmin($targets, fn (User $admin): array => [])) {
+                return response()->json(['success' => false, 'message' => $message], 422);
+            }
+        }
+
+        DB::transaction(function () use ($targets, $targetActive): void {
+            foreach ($targets as $target) {
+                $target->is_active = $targetActive;
+                $target->save();
+            }
+        });
+
+        $verb = $targetActive ? 'diaktifkan' : 'dinonaktifkan';
+
+        return response()->json([
+            'success' => true,
+            'message' => $targets->count()." pengguna berhasil {$verb}.",
+            'updated_count' => $targets->count(),
+        ]);
+    }
+
+    /**
      * Setujui (ACC) akun user yang mendaftar.
      */
     public function approve(Request $request, int $id): JsonResponse
@@ -387,6 +516,42 @@ class UserController extends Controller
         ]);
 
         if (array_diff($user->companyAccessSlugs(), $covered) !== []) {
+            return 'Harus ada minimal satu akun Admin aktif yang dapat mengakses setiap perusahaan.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Ensure a bulk change on $targets does not leave any company without an active Admin account.
+     *
+     * @param  Collection<int, User>  $targets
+     * @param  \Closure(User): list<string>  $nextSlugsForActiveAdmin
+     */
+    private function bulkLeavesCompanyWithoutActiveAdmin($targets, \Closure $nextSlugsForActiveAdmin): ?string
+    {
+        $selectedAdmins = $targets->filter(fn (User $u): bool => $u->role === 'admin' && $u->is_active);
+        if ($selectedAdmins->isEmpty()) {
+            return null;
+        }
+
+        $otherActiveAdmins = User::where('role', 'admin')
+            ->where('is_active', true)
+            ->whereNotIn('id', $targets->pluck('id')->all())
+            ->get();
+
+        $covered = array_unique([
+            ...$otherActiveAdmins->flatMap(fn (User $admin): array => $admin->companyAccessSlugs())->all(),
+            ...$selectedAdmins->flatMap($nextSlugsForActiveAdmin)->all(),
+        ]);
+
+        $requiredSlugs = $otherActiveAdmins->flatMap(fn (User $admin): array => $admin->companyAccessSlugs())
+            ->merge($selectedAdmins->flatMap(fn (User $admin): array => $admin->companyAccessSlugs()))
+            ->merge(Company::query()->pluck('slug'))
+            ->unique()
+            ->all();
+
+        if (array_diff($requiredSlugs, $covered) !== []) {
             return 'Harus ada minimal satu akun Admin aktif yang dapat mengakses setiap perusahaan.';
         }
 
