@@ -20,9 +20,11 @@
 
     $stage ??= app(\App\Services\ProgramApprovalFlow::class)->stage($dp);
     $settled = in_array($stage, ['cut', 'tax_checked'], true);
-    $isPreSettlementMsi = (int) $dp->company_id !== 1 && ! $settled;
+    $isMsi = (int) $dp->company_id !== 1;
+    $isPreSettlementMsi = $isMsi && ! $settled;
+    $taxCanAct = in_array($stage, ['waiting_tax', 'waiting_telemarketing', 'cut', 'tax_checked'], true);
     $canAct = match ($role) {
-        'pajak' => $settled || $stage === 'waiting_tax',
+        'pajak' => $taxCanAct,
         'ar' => $stage === 'approved',
         'scm' => $stage === 'awaiting_transfer' && filled($dp->bank) && filled($dp->norek) && filled($dp->namrek),
         default => ! $settled,
@@ -45,12 +47,12 @@
             ['label' => 'Program', 'value' => $program, 'sub' => $periode],
             ['label' => 'Net Pay', 'value' => $rupiah($dp->net_pay), 'strong' => true],
             ['label' => 'Wajib Pajak', 'value' => $dp->wajib_pajak, 'sub' => $pphDisplay['rate'] ?: $tarif],
-            ...($dp->no_faktur_pajak ? [['label' => 'No. Faktur Pajak', 'value' => $dp->no_faktur_pajak]] : []),
+            ...(! $isMsi || filled($dp->no_faktur_pajak) ? [['label' => 'No. Faktur Pajak', 'value' => $dp->no_faktur_pajak ?: '-']] : []),
             ...($isPreSettlementMsi
                 ? [['label' => 'Metode Pencairan', 'value' => $transfer ? 'Transfer Tim SCM' : 'Potong Tagihan AR']]
-                : [
-                    ['label' => $transfer ? 'Tgl / No. Ref' : ((int) $dp->company_id !== 1 ? 'Tgl / Ref CN' : 'Tgl / No. Bayar'), 'value' => trim(($dp->tgl_potong_tf ?: '-').' / '.($transfer ? ($dp->no_pembayaran ?: '-') : ((int) $dp->company_id !== 1 ? ($dp->msi_no_referensi_cn ?: ($dp->no_pembayaran ?: '-')) : ($dp->no_pembayaran ?: '-'))))],
-                ]),
+                : ($settled
+                    ? [['label' => $transfer ? 'Tgl / No. Ref' : ($isMsi ? 'Tgl / Ref CN' : 'Tgl / No. Bayar'), 'value' => trim(($dp->tgl_potong_tf ?: '-').' / '.($transfer ? ($dp->no_pembayaran ?: '-') : ($isMsi ? ($dp->msi_no_referensi_cn ?: ($dp->no_pembayaran ?: '-')) : ($dp->no_pembayaran ?: '-'))))]]
+                    : [])),
             ...($npwpDisplay !== '' ? [['label' => 'NPWP', 'value' => $npwpDisplay]] : []),
         ],
         'scm' => [
@@ -79,7 +81,7 @@
         $role === 'scm' && $stage === 'awaiting_transfer' => 'Rekening dealer belum lengkap. Minta telemarketing mengisinya lewat tautan WA klaim ini.',
         $role === 'scm' && $stage === 'waiting_tax' => 'Klaim ini sedang menunggu pengecekan PPN & PPh oleh Tim Pajak sebelum diteruskan ke Tim SCM.',
         $role === 'scm' && $stage === 'approved' => 'Klaim ini dipotong lewat AR, jadi tidak perlu ditransfer.',
-        $role === 'pajak' => 'Klaim ini belum siap dicek pajak.',
+        $role === 'pajak' => 'Klaim ini sedang ditawarkan ke dealer / diproses AR atau SCM, cek pajak lanjutan tersedia setelah klaim selesai.',
         default => 'Klaim ini belum menunggu konfirmasi dari tautan ini.',
     };
 
@@ -95,7 +97,7 @@
                 @if($isPreSettlementMsi)
                     Cek pajak (PPN &amp; PPh) sebelum diteruskan ke Tim {{ $transfer ? 'SCM' : 'AR' }}
                 @else
-                    Cek pajak klaim yang sudah {{ $transfer ? 'ditransfer' : 'dipotong' }}
+                    {{ $settled ? 'Cek pajak klaim yang sudah '.($transfer ? 'ditransfer' : 'dipotong') : 'Cek pajak klaim program (PPN & PPh)' }}
                 @endif
             @elseif($role === 'ar')
                 Konfirmasi pemotongan piutang (AR)
@@ -219,7 +221,7 @@
                 </button>
 
                 @if($settled)
-                <!-- Pilihan kembalikan ke AR bila dokumen/nominal bermasalah -->
+                <!-- Pilihan kembalikan ke AR bila dokumen/nominal bermasalah (khusus klaim yang sudah dipotong AR) -->
                 <div class="pt-3 border-t border-gray-100">
                     <button type="button" id="btn-toggle-kembalikan" onclick="toggleKembalikanForm()"
                             class="w-full text-center text-xs text-amber-700 hover:text-amber-800 font-medium py-1.5 transition-colors cursor-pointer">

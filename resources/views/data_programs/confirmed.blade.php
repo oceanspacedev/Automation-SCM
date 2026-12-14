@@ -7,9 +7,13 @@
 
 @php
     $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
+    $alreadyTaxChecked = $dp->tax_checked_at !== null || ! in_array(trim((string) $dp->cek_pajak_tarif), ['', '-'], true);
+    $apSuccessTitle = (int) $dp->company_id !== 1 ? 'Hasil terkirim ke WhatsApp Tim AP' : 'Hasil cek pajak terkirim ke WhatsApp Tim AP';
+    $wasSettled = $wasSettledBeforeTaxCheck ?? ($wasSettledBeforeCheck ?? false);
 
     $isTransfer = in_array($action, ['setuju_transfer', 'transfer'], true) || $dp->isTransfer();
-    $forwardedToTeamFromTax = $action === 'cek_pajak' && ($wasSettledBeforeCheck === false);
+    $forwardedToMsiTeamFromTax = $action === 'cek_pajak' && (int) $dp->company_id !== 1 && ! $wasSettled;
+    $forwardedToTelemarketingFromTax = $action === 'cek_pajak' && (int) $dp->company_id === 1 && ! $wasSettled;
 
     [$title, $description, $status] = match ($action) {
         'setuju' => ['Dealer setuju dipotong', 'Pengajuan dicatat dan otomatis diteruskan ke WhatsApp Tim AR untuk proses pemotongan piutang.', ['label' => 'DEALER SETUJU (PROSES AR)', 'tone' => 'blue']],
@@ -20,8 +24,8 @@
                 ? 'Status klaim menjadi SUDAH POTONG, otomatis diinfokan ke Tim SCM'.(($scmManagerCutNotification ?? null) ? ', Manager SCM,' : '').' dan diteruskan ke Tim Pajak untuk cek PPh.'
                 : (($apNotification ?? null)
                     ? (($scmCutNotification ?? null)
-                        ? 'Status klaim menjadi SUDAH POTONG, otomatis diinfokan ke Tim SCM'.(($scmManagerCutNotification ?? null) ? ', Manager SCM' : '').', Telemarketing, dan Tim AP.'
-                        : 'Status klaim menjadi SUDAH POTONG, otomatis diinfokan ke '.(($scmManagerCutNotification ?? null) ? 'Manager SCM, ' : '').'Telemarketing, dan hasilnya diteruskan ke Tim AP.')
+                        ? 'Status klaim menjadi SUDAH POTONG, otomatis diinfokan ke Tim SCM'.(($scmManagerCutNotification ?? null) ? ', Manager SCM,' : '').(($telemarketingCutNotification ?? null) ? ', Telemarketing,' : '').' dan hasil cek pajak diteruskan ke Tim AP.'
+                        : 'Status klaim menjadi SUDAH POTONG, otomatis diinfokan ke '.(($scmManagerCutNotification ?? null) ? 'Manager SCM, ' : '').(($telemarketingCutNotification ?? null) ? 'Telemarketing, ' : '').'dan hasil cek pajak diteruskan ke Tim AP.')
                     : (($telemarketingCutNotification ?? null)
                         ? (($scmCutNotification ?? null)
                             ? 'Status klaim menjadi SUDAH POTONG, otomatis diinfokan ke Tim SCM'.(($scmManagerCutNotification ?? null) ? ', Manager SCM,' : '').' dan Telemarketing.'
@@ -36,17 +40,19 @@
                 : (($apNotification ?? null)
                     ? (($telemarketingCutNotification ?? null)
                         ? 'Status klaim menjadi DONE TRANSFER, info hasil diteruskan ke Tim AP dan Telemarketing.'
-                        : 'Status klaim menjadi DONE TRANSFER, lalu info hasil diteruskan ke Tim AP.')
+                        : 'Status klaim menjadi DONE TRANSFER, lalu hasil cek pajak diteruskan ke Tim AP.')
                     : 'Status klaim menjadi DONE TRANSFER.'),
             ['label' => \App\Models\DataProgram::DONE_TRANSFER, 'tone' => 'emerald'],
         ],
         'cek_pajak' => [
             'Cek pajak tersimpan',
-            $forwardedToTeamFromTax
+            $forwardedToMsiTeamFromTax
                 ? ($isTransfer
                     ? 'Verifikasi PPN & PPh tersimpan, lalu klaim otomatis diteruskan ke Tim SCM.'
                     : 'Verifikasi PPN & PPh tersimpan, diinfokan ke Tim SCM, dan klaim otomatis diteruskan ke Tim AR.')
-                : 'Cek Pajak, Selisih, dan Note PPh tersimpan, lalu hasilnya diteruskan ke Tim AP.',
+                : ($forwardedToTelemarketingFromTax
+                    ? 'Cek Pajak, Selisih, dan Note PPh tersimpan, lalu penawaran klaim diteruskan otomatis ke WhatsApp Telemarketing.'
+                    : 'Cek Pajak, Selisih, dan Note PPh tersimpan, lalu hasilnya diteruskan ke Tim AP.'),
             ['label' => 'SUDAH DICEK PAJAK', 'tone' => 'emerald'],
         ],
         'kembalikan_ke_ar' => ['Klaim dikembalikan ke Tim AR', 'Status pemotongan telah dibatalkan dan pengajuan dikembalikan ke antrean Tim AR untuk ditinjau ulang.', ['label' => 'DIKEMBALIKAN KE AR', 'tone' => 'amber']],
@@ -61,27 +67,33 @@
         'setuju_transfer' => [
             [$scmTransferNotification ?? null, 'WhatsApp terkirim ke Tim SCM', 'WhatsApp ke Tim SCM gagal terkirim', 'Status di sistem tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
         ],
-        'potong' => [
+        'potong' => array_values(array_filter([
             [$scmCutNotification ?? null, 'Info potong terkirim ke WhatsApp Tim SCM', 'Info potong ke Tim SCM gagal terkirim', 'Status potong tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
             [$scmManagerCutNotification ?? null, 'Info potong terkirim ke WhatsApp Manager SCM', 'Info potong ke Manager SCM gagal terkirim', 'Status potong tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
             [$telemarketingCutNotification ?? null, 'Info potong terkirim ke WhatsApp Telemarketing', 'Info potong ke Telemarketing gagal terkirim', 'Status potong tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
-            [$apNotification ?? null, 'Hasil terkirim ke WhatsApp Tim AP', 'WhatsApp ke Tim AP gagal terkirim', 'Status potong tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
-            [$taxNotification ?? null, 'WhatsApp terkirim ke Tim Pajak', 'WhatsApp ke Tim Pajak gagal terkirim', 'Status potong tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
-        ],
+            $alreadyTaxChecked
+                ? [$apNotification ?? null, $apSuccessTitle, 'WhatsApp ke Tim AP gagal terkirim', 'Status potong tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.']
+                : [$taxNotification ?? null, 'WhatsApp terkirim ke Tim Pajak', 'WhatsApp ke Tim Pajak gagal terkirim', 'Status potong tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
+        ])),
         'transfer' => [
-            [$apNotification ?? null, 'Hasil terkirim ke WhatsApp Tim AP', 'WhatsApp ke Tim AP gagal terkirim', 'Status transfer tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
+            [$apNotification ?? null, $apSuccessTitle, 'WhatsApp ke Tim AP gagal terkirim', 'Status transfer tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
             [$telemarketingCutNotification ?? null, 'Info transfer terkirim ke WhatsApp Telemarketing', 'Info transfer ke Telemarketing gagal terkirim', 'Status transfer tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
             [$taxNotification ?? null, 'WhatsApp terkirim ke Tim Pajak', 'WhatsApp ke Tim Pajak gagal terkirim', 'Status transfer tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
         ],
-        'cek_pajak' => $forwardedToTeamFromTax
+        'cek_pajak' => $forwardedToMsiTeamFromTax
             ? [
                 [$scmNotification ?? null, 'Info hasil cek pajak terkirim ke WhatsApp Tim SCM', 'Info hasil cek pajak ke Tim SCM gagal terkirim', 'Cek pajak tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
                 [$arNotification ?? null, 'WhatsApp diteruskan ke Tim AR', 'WhatsApp ke Tim AR gagal terkirim', 'Cek pajak tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
                 [$scmTransferNotification ?? null, 'WhatsApp diteruskan ke Tim SCM', 'WhatsApp ke Tim SCM gagal terkirim', 'Cek pajak tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
             ]
-            : [
-                [$apNotification ?? null, 'Hasil terkirim ke WhatsApp Tim AP', 'WhatsApp ke Tim AP gagal terkirim', 'Cek pajak tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
-            ],
+            : ($forwardedToTelemarketingFromTax
+                ? [
+                    [$telemarketingNotification ?? null, 'WhatsApp penawaran terkirim ke Telemarketing', 'WhatsApp ke Telemarketing gagal terkirim', 'Cek pajak tetap tersimpan. Bisa dikirim ulang dari menu Data Program atau Riwayat Approval.'],
+                ]
+                : [
+                    [$apNotification ?? null, 'Hasil terkirim ke WhatsApp Tim AP', 'WhatsApp ke Tim AP gagal terkirim', 'Cek pajak tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
+                    [$telemarketingCutNotification ?? null, 'Info transfer terkirim ke WhatsApp Telemarketing', 'Info transfer ke Telemarketing gagal terkirim', 'Cek pajak tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
+                ]),
         default => [],
     };
     $rows = [['label' => 'Program', 'value' => $dp->program_name ?: $dp->program, 'sub' => preg_replace('/^periode\s+/i', '', (string) $dp->periode), 'wide' => true]];

@@ -1093,10 +1093,36 @@ class DataProgramController extends Controller
             );
         }
 
-        // Estafet otomatis ke Tim Pajak (jika belum dinotifikasi / belum dicek di MSI)
+        // Estafet otomatis: jika sudah dicek Tim Pajak, kirim hasil ke Tim AP; jika belum (baris lama), ke Tim Pajak dulu
+        $isMsi = (int) $dp->company_id !== 1;
+        $alreadyTaxChecked = $dp->tax_checked_at !== null || ! in_array(trim((string) $dp->cek_pajak_tarif), ['', '-'], true);
         $taxNotified = false;
-        $taxMessage = null;
-        if ($dp->tax_notified_at === null && ((int) $dp->company_id === 1 || $dp->tax_checked_at === null)) {
+        $apNotified = false;
+
+        if ($alreadyTaxChecked) {
+            if (! $isMsi || ! $dp->approvalLogs()->where('event', ProgramApprovalLog::AP_NOTIFIED)->where('success', true)->exists()) {
+                try {
+                    $result = $this->waService->sendDataProgramApNotification($dp);
+                    $apNotified = (bool) ($result['success'] ?? false);
+                    $apMessage = $result['message'] ?? null;
+
+                    if (! $apNotified) {
+                        Log::warning("Gagal kirim WA hasil cek pajak ke AP untuk DataProgram ID {$dp->id}: {$apMessage}");
+                    }
+
+                    ProgramApprovalLog::record(
+                        $dp,
+                        ProgramApprovalLog::AP_NOTIFIED,
+                        $apNotified,
+                        actor: ProgramApprovalLog::AUTOMATIC,
+                        recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::AP),
+                        note: $apMessage
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning("Error kirim WA ke Tim AP untuk DataProgram ID {$dp->id}: {$e->getMessage()}");
+                }
+            }
+        } elseif ($dp->tax_notified_at === null) {
             try {
                 $result = $this->waService->sendDataProgramTaxCheckNotification($dp);
                 $taxNotified = (bool) ($result['success'] ?? false);
@@ -1123,7 +1149,7 @@ class DataProgramController extends Controller
 
         // Khusus MSI: setelah AR selesai potong, kirim info sudah potong ke Telemarketing
         $tmCutNotified = false;
-        if ((int) $dp->company_id !== 1 && ! $dp->isTransfer() && ! $dp->approvalLogs()->where('event', ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED)->where('success', true)->exists()) {
+        if ($isMsi && ! $dp->isTransfer() && ! $dp->approvalLogs()->where('event', ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED)->where('success', true)->exists()) {
             try {
                 $tmResult = $this->waService->sendDataProgramCutInfoToTelemarketing($dp);
                 $tmCutNotified = (bool) ($tmResult['success'] ?? false);
@@ -1143,36 +1169,18 @@ class DataProgramController extends Controller
             }
         }
 
-        // Khusus MSI: setelah settled dan pajak sudah dicek sebelumnya, kirim info akhir ke Tim AP
-        $apNotified = false;
-        if ((int) $dp->company_id !== 1 && $dp->tax_checked_at !== null && ! $dp->approvalLogs()->where('event', ProgramApprovalLog::AP_NOTIFIED)->where('success', true)->exists()) {
-            try {
-                $apResult = $this->waService->sendDataProgramApNotification($dp);
-                $apNotified = (bool) ($apResult['success'] ?? false);
-                if (! $apNotified) {
-                    Log::warning("Gagal kirim WA hasil ke Tim AP untuk DataProgram ID {$dp->id}: ".($apResult['message'] ?? ''));
-                }
-                ProgramApprovalLog::record(
-                    $dp,
-                    ProgramApprovalLog::AP_NOTIFIED,
-                    $apNotified,
-                    actor: ProgramApprovalLog::AUTOMATIC,
-                    recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::AP),
-                    note: $apResult['message'] ?? null
-                );
-            } catch (\Throwable $e) {
-                Log::warning("Error kirim WA hasil ke Tim AP untuk DataProgram ID {$dp->id}: {$e->getMessage()}");
-            }
-        }
+        $message = match (true) {
+            $apNotified => 'Klaim diselesaikan (Sudah Potong) & hasil cek pajak terkirim ke Tim AP.',
+            $taxNotified => 'Klaim diselesaikan (Sudah Potong) & notifikasi WA cek pajak terkirim ke Tim Pajak.',
+            $tmCutNotified => 'Klaim diselesaikan (Sudah Potong) & info WA terkirim ke Telemarketing.',
+            default => 'Klaim diselesaikan (Sudah Potong).',
+        };
 
         return [
             'settled' => true,
             'tax_notified' => $taxNotified,
-            'message' => $taxNotified
-                ? 'Klaim diselesaikan (Sudah Potong) & notifikasi WA cek pajak terkirim ke Tim Pajak.'
-                : ($apNotified
-                    ? 'Klaim diselesaikan & info hasil terkirim ke Tim AP.'
-                    : ($tmCutNotified ? 'Klaim diselesaikan (Sudah Potong) & info WA terkirim ke Telemarketing.' : 'Klaim diselesaikan (Sudah Potong).')),
+            'ap_notified' => $apNotified,
+            'message' => $message,
         ];
     }
 
@@ -1470,10 +1478,13 @@ class DataProgramController extends Controller
         $dp = DataProgram::findOrFail($id);
         $phone = $request->input('phone');
 
-        if (! in_array($flow->stage($dp), ['waiting_tax', 'cut', 'tax_checked'], true)) {
+        $stage = $flow->stage($dp);
+        $readyForPreTax = $stage === 'waiting_tax' && strtoupper(trim((string) $dp->status_potong_purchase)) === 'BISA DI POTONG';
+
+        if (! $readyForPreTax && ! in_array($stage, ['cut', 'tax_checked'], true)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Baris ini belum siap dicek Tim Pajak.',
+                'message' => 'Baris ini belum BISA DI POTONG atau belum berada di tahap cek Tim Pajak.',
             ], 422);
         }
 

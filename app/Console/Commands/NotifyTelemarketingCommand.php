@@ -41,6 +41,9 @@ class NotifyTelemarketingCommand extends Command
         );
 
         $parts = [];
+        if (($summary['tax_notified'] ?? 0) + ($summary['tax_failed'] ?? 0) > 0) {
+            $parts[] = sprintf('WhatsApp Tim Pajak: %d terkirim, %d gagal (dicoba lagi berikutnya).', $summary['tax_notified'], $summary['tax_failed']);
+        }
         if ($summary['notified'] + $summary['notify_failed'] > 0) {
             $parts[] = sprintf('WhatsApp telemarketing: %d terkirim, %d gagal (dicoba lagi berikutnya).', $summary['notified'], $summary['notify_failed']);
         }

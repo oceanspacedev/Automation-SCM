@@ -496,7 +496,8 @@ const availableRollbackTargets = computed(() => {
       { value: 'approved', label: 'Menunggu AR (Potong piutang - batalkan status selesai)' },
       { value: 'awaiting_transfer', label: 'Menunggu Transfer SCM (Transfer bank - batalkan status selesai)' },
       { value: 'postponed', label: 'Ditunda Dealer (Pending Dealer)' },
-      { value: 'waiting_telemarketing', label: 'Reset ke Awal (Belum ke Telemarketing)' },
+      { value: 'waiting_telemarketing', label: 'Belum ke Telemarketing (Tetap sudah cek pajak)' },
+      { value: 'waiting_tax', label: 'Reset ke Awal (Menunggu Tim Pajak)' },
     ];
   }
 
@@ -513,7 +514,8 @@ const availableRollbackTargets = computed(() => {
       { value: 'waiting_tax', label: 'Kembalikan ke Tim Pajak (Cek ulang PPN & PPh)' },
       { value: 'awaiting_transfer', label: 'Alihkan ke Transfer SCM (Dealer minta transfer bank)' },
       { value: 'postponed', label: 'Ditunda Dealer (Pending Dealer)' },
-      { value: 'waiting_telemarketing', label: 'Reset ke Awal (Belum ke Telemarketing)' },
+      { value: 'waiting_telemarketing', label: 'Belum ke Telemarketing (Tetap sudah cek pajak)' },
+      { value: 'waiting_tax', label: 'Reset ke Awal (Menunggu Tim Pajak)' },
     ];
   }
 
@@ -522,7 +524,8 @@ const availableRollbackTargets = computed(() => {
       { value: 'waiting_tax', label: 'Kembalikan ke Tim Pajak (Cek ulang PPN & PPh)' },
       { value: 'approved', label: 'Alihkan ke Potong AR (Dealer minta potong piutang)' },
       { value: 'postponed', label: 'Ditunda Dealer (Pending Dealer)' },
-      { value: 'waiting_telemarketing', label: 'Reset ke Awal (Belum ke Telemarketing)' },
+      { value: 'waiting_telemarketing', label: 'Belum ke Telemarketing (Tetap sudah cek pajak)' },
+      { value: 'waiting_tax', label: 'Reset ke Awal (Menunggu Tim Pajak)' },
     ];
   }
 
@@ -530,13 +533,21 @@ const availableRollbackTargets = computed(() => {
     return [
       { value: 'approved', label: 'Menunggu AR (Dealer Setuju Potong)' },
       { value: 'awaiting_transfer', label: 'Menunggu Transfer SCM (Dealer Setuju Ditransfer)' },
-      { value: 'waiting_telemarketing', label: 'Reset ke Awal (Belum ke Telemarketing)' },
+      { value: 'waiting_telemarketing', label: 'Belum ke Telemarketing (Tetap sudah cek pajak)' },
+      { value: 'waiting_tax', label: 'Reset ke Awal (Menunggu Tim Pajak)' },
     ];
   }
 
   if (currentStage === 'waiting_approval') {
     return [
-      { value: 'waiting_telemarketing', label: 'Reset ke Awal (Belum ke Telemarketing)' },
+      { value: 'waiting_telemarketing', label: 'Belum ke Telemarketing (Tetap sudah cek pajak)' },
+      { value: 'waiting_tax', label: 'Reset ke Awal (Menunggu Tim Pajak)' },
+    ];
+  }
+
+  if (currentStage === 'waiting_telemarketing') {
+    return [
+      { value: 'waiting_tax', label: 'Reset ke Awal (Menunggu Tim Pajak)' },
     ];
   }
 
@@ -545,12 +556,16 @@ const availableRollbackTargets = computed(() => {
 
 const canRollback = computed(() => availableRollbackTargets.value.length > 0);
 
-// WA yang bisa dikirim (ulang) dari Detail: permintaan transfer ke Tim SCM, info potong ke Tim SCM, cek PPh ke Tim Pajak,
-// dan hasil cek PPh ke Tim AP bila belum terkirim
+// WA yang bisa dikirim (ulang) dari Detail: cek pajak ke Tim Pajak, penawaran ke Telemarketing, permintaan transfer ke
+// Tim SCM, info potong ke Tim SCM, dan hasil cek PPh ke Tim AP bila belum terkirim
 const resendActions = computed(() => {
   const actions = [];
-  if (detail.value?.stage === 'waiting_tax') {
-    actions.push({ endpoint: 'send-wa-tax', label: 'Kirim WA cek pajak ke Tim Pajak' });
+  if (detail.value?.stage === 'waiting_tax' || detail.value?.stage === 'cut') {
+    actions.push({ endpoint: 'send-wa-tax', label: 'Kirim WA ke Tim Pajak' });
+  }
+  const telemarketingStep = detail.value?.steps?.find((step) => step.key === 'telemarketing');
+  if (detail.value?.stage === 'waiting_telemarketing' && (!telemarketingStep || telemarketingStep.state !== 'done')) {
+    actions.push({ endpoint: 'send-wa-telemarketing', label: 'Kirim WA ke Telemarketing' });
   }
   if (detail.value?.stage === 'approved') {
     actions.push({ endpoint: 'send-wa-ar', label: 'Kirim WA ke Tim AR' });
@@ -572,9 +587,6 @@ const resendActions = computed(() => {
       endpoint: 'send-wa-telemarketing-cut',
       label: detail.value?.settlement === 'Done transfer' ? 'Kirim info transfer ke Telemarketing' : 'Kirim info potong ke Telemarketing',
     });
-  }
-  if (detail.value?.stage === 'cut') {
-    actions.push({ endpoint: 'send-wa-tax', label: 'Kirim WA ke Tim Pajak' });
   }
   const apStep = detail.value?.steps?.find((step) => step.key === 'ap');
   if (detail.value?.stage === 'tax_checked' && apStep && apStep.state !== 'done') {
@@ -666,6 +678,7 @@ const stepLabelClass = (state) => ({
 
 // Mode gelap: latar transparan berwarna, teks lebih terang, cincin redup (amber & emerald diatur di app.css)
 const stageBadgeClass = (value) => ({
+  waiting_tax: 'bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/30',
   waiting_telemarketing: 'bg-gray-50 text-gray-600 ring-gray-200 dark:ring-slate-700',
   waiting_tax: 'bg-teal-50 text-teal-700 ring-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:ring-teal-500/30',
   waiting_approval: 'bg-amber-50 text-amber-700 ring-amber-200 dark:ring-amber-500/30',

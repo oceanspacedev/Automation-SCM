@@ -1490,7 +1490,7 @@ class WhatsAppService
     }
 
     /**
-     * Build the WhatsApp asking the tax team to check PPN & PPh (before AR/SCM in MSI, or after AR cut in CV TOP).
+     * Build the WhatsApp asking the tax team to check PPN & PPh (before AR/SCM in MSI, or before telemarketing / post-cut in CV TOP).
      */
     public function buildDataProgramTaxCheckMessage(DataProgram $dp, string $confirmUrl, ?string $taxTeamName = null): string
     {
@@ -1499,17 +1499,22 @@ class WhatsAppService
         $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
         $isMsi = (int) $dp->company_id !== 1;
-        $isPreSettlementMsi = $isMsi
-            && ! in_array(strtoupper(trim((string) $dp->status_potong_purchase)), ['SUDAH POTONG', DataProgram::DONE_TRANSFER], true);
+        $settled = in_array(strtoupper(trim((string) $dp->status_potong_purchase)), ['SUDAH POTONG', DataProgram::DONE_TRANSFER], true)
+            || in_array(strtoupper(trim((string) $dp->status_potong_ar)), ['DONE', 'SUDAH POTONG', DataProgram::DONE_TRANSFER], true);
         $cutRef = $isMsi ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
 
-        $header = $isPreSettlementMsi
-            ? '*CEK PAJAK KLAIM PROGRAM (PPN & PPh)*'
-            : ($transfer ? '*CEK PAJAK KLAIM SUDAH DITRANSFER (DATA PROGRAM)*' : '*CEK PAJAK KLAIM SUDAH DIPOTONG (DATA PROGRAM)*');
+        $header = match (true) {
+            ! $settled && $isMsi => '*CEK PAJAK KLAIM PROGRAM (PPN & PPh)*',
+            ! $settled => '*CEK PAJAK KLAIM BISA DIPOTONG (DATA PROGRAM)*',
+            $transfer => '*CEK PAJAK KLAIM SUDAH DITRANSFER (DATA PROGRAM)*',
+            default => '*CEK PAJAK KLAIM SUDAH DIPOTONG (DATA PROGRAM)*',
+        };
 
-        $intro = $isPreSettlementMsi
-            ? 'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah *BISA DI POTONG* (Metode: '.($transfer ? 'Transfer Tim SCM' : 'Potong Tagihan AR').'). Mohon cek *PPN dan PPh*-nya terlebih dahulu lewat tautan di bawah sebelum diteruskan ke Tim '.($transfer ? 'SCM' : 'AR').':'
-            : 'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah '.($transfer ? 'DITRANSFER oleh Tim SCM' : 'DIPOTONG oleh AR').'. Mohon cek PPh-nya, lalu isi Cek Pajak, Selisih, dan Note PPh lewat tautan di bawah:';
+        $intro = match (true) {
+            ! $settled && $isMsi => 'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah *BISA DI POTONG* (Metode: '.($transfer ? 'Transfer Tim SCM' : 'Potong Tagihan AR').'). Mohon cek *PPN dan PPh*-nya terlebih dahulu lewat tautan di bawah sebelum diteruskan ke Tim '.($transfer ? 'SCM' : 'AR').':',
+            ! $settled => 'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah *BISA DI POTONG*. Mohon cek PPh-nya terlebih dahulu lewat tautan di bawah sebelum dikirim ke Telemarketing / dealer:',
+            default => 'Halo '.($taxTeamName ?: 'Tim Pajak').', klaim program berikut sudah '.($transfer ? 'DITRANSFER oleh Tim SCM' : 'DIPOTONG oleh AR').'. Mohon cek PPh-nya, lalu isi Cek Pajak, Selisih, dan Note PPh lewat tautan di bawah:',
+        };
 
         $lines = [
             $header,
@@ -1522,22 +1527,27 @@ class WhatsAppService
             '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
             '*Wajib Pajak / Tarif PPh:* '.($dp->wajib_pajak ?: '-').' / '.($pph['rate'] ?: ($dp->trf_pph ?: '-')),
             '*NPWP:* '.($npwp ?: '-'),
+            ...(! $isMsi || filled($dp->no_faktur_pajak) ? ['*No. Faktur Pajak:* '.($dp->no_faktur_pajak ?: '-')] : []),
             '*DPP:* '.$rupiah($dp->dpp),
             ...((float) $dp->dpp_lain > 0 ? ['*DPP Lainnya:* '.$rupiah($dp->dpp_lain)] : []),
             '*PPN:* '.$rupiah($dp->ppn),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '*Net Pay:* '.$rupiah($dp->net_pay),
-            ...($dp->no_faktur_pajak ? ['*No. Faktur Pajak:* '.$dp->no_faktur_pajak] : []),
-            ...($isPreSettlementMsi
-                ? []
-                : [($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsi ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ')).($dp->tgl_potong_tf ?: '-').' / '.(($transfer ? $dp->no_pembayaran : $cutRef) ?: '-')]),
+        ];
+
+        if ($settled) {
+            $lines[] = ($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsi ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* '))
+                .($dp->tgl_potong_tf ?: '-').' / '.(($transfer ? $dp->no_pembayaran : $cutRef) ?: '-');
+        }
+
+        $lines = array_merge($lines, [
             '',
             '👉 *[ KLIK: ISI CEK PAJAK ]*',
             $confirmUrl,
             '',
             '_(Tautan ini aktif selama '.self::CONFIRM_LINK_DAYS.' hari)_',
             '_Pesan otomatis dari Sistem SCM_',
-        ];
+        ]);
 
         return implode("\n", $lines);
     }
@@ -1551,11 +1561,14 @@ class WhatsAppService
         $pph = $this->formatDataProgramPph($dp);
         $isMsi = (int) $dp->company_id !== 1;
         $refNumber = $isMsi ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
+        $alreadyTaxChecked = $dp->tax_checked_at !== null || ! in_array(trim((string) $dp->cek_pajak_tarif), ['', '-'], true);
 
         $lines = [
             '*INFO KLAIM SUDAH DIPOTONG AR (DATA PROGRAM)*',
             '',
-            'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR*'.($isMsi ? ':' : ' dan saat ini diteruskan ke Tim Pajak untuk cek PPh:'),
+            ($isMsi || $alreadyTaxChecked)
+                ? 'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR*:'
+                : 'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR* dan saat ini diteruskan ke Tim Pajak untuk cek PPh:',
             '',
             '*Kode BT / ID Real:* '.($dp->kode_bt ?: '-'),
             '*Dealer:* '.($dp->dealer_name ?: '-'),
