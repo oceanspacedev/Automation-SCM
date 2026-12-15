@@ -68,29 +68,31 @@
         <!-- CARD 1: ID toko (diisi pertama: toko yang dipilih mengisi nama dealer, region, WA & agreement) -->
         <div
           class="bg-white rounded-xl shadow-xs border p-6 space-y-3 transition relative"
-          :class="validationErrors.id_real ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200'"
+          :class="[validationErrors.id_real ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200', isDealerDropdownOpen && 'z-40']"
         >
           <label class="block text-sm sm:text-base font-medium text-gray-900">
-            {{ companySlug === 'msi' ? 'ID DEALER' : 'ID REALME' }} <span class="text-rose-500">*</span>
+            {{ isMsiCompany ? 'ID DEALER' : 'ID REALME' }} <span class="text-rose-500">*</span>
           </label>
 
           <p class="text-xs text-gray-500">
-            Pilih toko dari Master Dealer, cari pakai kode BT, ID dealer, atau nama toko. Nama dealer dan region terisi otomatis.
+            {{ isMsiCompany
+              ? 'Pilih toko dari Master Dealer, cari pakai Kode Cust, IDE DCR, atau nama toko. Nama dealer dan region terisi otomatis.'
+              : 'Pilih toko dari Master Dealer, cari pakai kode BT, ID dealer, atau nama toko. Nama dealer dan region terisi otomatis.' }}
           </p>
 
           <!-- Toko hanya bisa dipilih dari Master Dealer (tidak bisa diketik manual) -->
-          <div class="pt-1 relative w-full sm:max-w-md" ref="dealerDropdownRef">
+          <div class="pt-1 relative w-full" ref="dealerDropdownRef">
             <button
               type="button"
               @click="toggleDealerDropdown"
-              :class="[pickerTriggerClass, validationErrors.id_real ? 'border-rose-500' : isDealerDropdownOpen ? 'border-[#1a73e8]' : 'border-gray-300 hover:border-gray-400']"
+              :class="[pickerTriggerClass, validationErrors.id_real ? 'border-rose-500' : isDealerDropdownOpen ? 'border-[#1a73e8] ring-1 ring-[#1a73e8]' : 'border-gray-300 hover:border-gray-400']"
             >
-              <span v-if="form.id_real" class="flex items-baseline gap-2 min-w-0 flex-1">
-                <span class="text-gray-900 truncate">{{ form.dealer_name || form.id_real }}</span>
+              <span v-if="form.id_real" class="flex items-center gap-2 min-w-0 flex-1">
+                <span class="text-gray-900 font-medium truncate">{{ form.dealer_name || form.id_real }}</span>
                 <span
-                  v-if="form.dealer_name && form.dealer_name.toLowerCase() !== form.id_real.toLowerCase()"
-                  class="text-[11px] sm:text-xs text-gray-500 shrink-0"
-                >{{ form.id_real }}</span>
+                  v-if="form.kode_bt || (form.dealer_name && form.dealer_name.toLowerCase() !== form.id_real.toLowerCase())"
+                  class="px-1.5 py-0.5 rounded bg-gray-100 text-[11px] font-medium text-gray-600 tabular-nums shrink-0"
+                >{{ form.kode_bt || form.id_real }}</span>
               </span>
               <span v-else class="text-gray-400 flex-1">Pilih toko</span>
 
@@ -119,10 +121,11 @@
               <div class="relative border-b border-gray-100">
                 <SearchIcon class="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  ref="dealerSearchInputRef"
                   type="text"
                   v-model="dealerSearchQuery"
                   @input="handleDealerSearchQueryInput"
-                  placeholder="Cari kode BT, ID dealer, atau nama toko"
+                  :placeholder="isMsiCompany ? 'Cari Kode Cust, IDE DCR, atau nama toko' : 'Cari kode BT, ID dealer, atau nama toko'"
                   :class="pickerSearchClass"
                 />
                 <button
@@ -136,7 +139,7 @@
               </div>
 
               <!-- Region filter -->
-              <div class="flex items-center justify-between gap-2 px-3.5 py-2 text-xs text-gray-500">
+              <div class="flex items-center justify-between gap-2 px-3.5 py-2 bg-gray-50/80 border-b border-gray-100 text-[11px] sm:text-xs font-medium text-gray-500">
                 <span class="truncate">
                   {{ filterDealersByRegion && form.region ? form.region : 'Semua wilayah' }}
                   · {{ dealerTotal.toLocaleString('id-ID') }} toko
@@ -145,7 +148,7 @@
                   v-if="form.region"
                   type="button"
                   @click="toggleRegionFilter"
-                  class="shrink-0 text-gray-600 hover:text-gray-900 underline cursor-pointer"
+                  class="shrink-0 text-[#1a73e8] hover:underline cursor-pointer"
                 >
                   {{ filterDealersByRegion ? 'Semua wilayah' : `Hanya ${form.region}` }}
                 </button>
@@ -160,13 +163,20 @@
                   @click="selectDealerSuggestion(item)"
                   :class="[pickerOptionClass, form.id_real === item.id_realme && 'bg-[#e8f0fe]']"
                 >
-                  <span class="min-w-0 flex-1">
-                    <span class="block text-gray-900 truncate">
+                  <span class="min-w-0 flex-1 space-y-1">
+                    <span class="block text-gray-900 font-medium truncate leading-snug">
                       {{ (item.dealer_name && item.dealer_name !== '.' && item.dealer_name !== '-') ? item.dealer_name : item.id_realme }}
                     </span>
-                    <!-- Kode BT · ID Realme (· region bila menampilkan semua wilayah) -->
-                    <span class="block mt-0.5 text-[11px] sm:text-xs text-gray-500 truncate">
-                      {{ [item.kode_bt, item.id_realme !== item.kode_bt ? item.id_realme : null, !(filterDealersByRegion && form.region) ? item.region : null].filter(Boolean).join(' · ') }}
+                    <span class="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500">
+                      <span v-if="item.kode_bt" class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-medium tabular-nums">
+                        {{ item.kode_bt }}
+                      </span>
+                      <span v-if="item.id_realme && item.id_realme !== item.kode_bt" class="tabular-nums">
+                        {{ item.id_realme }}
+                      </span>
+                      <span v-if="!(filterDealersByRegion && form.region) && item.region" class="truncate">
+                        <template v-if="item.id_realme && item.id_realme !== item.kode_bt">· </template>{{ item.region }}
+                      </span>
                     </span>
                   </span>
                   <CheckIcon v-if="form.id_real === item.id_realme" class="w-4 h-4 text-[#1a73e8] shrink-0" />
@@ -178,7 +188,7 @@
                 </p>
               </div>
 
-              <p class="px-3.5 py-2.5 border-t border-gray-100 text-xs sm:text-sm text-gray-500">
+              <p class="px-3.5 py-2.5 bg-gray-50/80 border-t border-gray-200/80 text-[11px] sm:text-xs text-gray-500">
                 Toko tidak ada di daftar? Minta admin menambahkannya ke Master Dealer.
               </p>
             </div>
@@ -251,22 +261,23 @@
             <p class="text-xs text-gray-500">Pilih wilayah cabang operasional toko.</p>
           </div>
 
-          <div class="space-y-2.5 pt-1">
+          <!-- Dua kolom di layar lebar (urut dari atas ke bawah), satu kolom di HP -->
+          <div class="sm:columns-2 sm:gap-x-4 pt-1">
             <label
               v-for="reg in regionOptions"
               :key="reg"
-              class="flex items-center gap-3 p-2 rounded-lg hover:bg-gray-50 cursor-pointer transition group"
+              class="flex items-start gap-3 p-2 mb-1 rounded-lg hover:bg-gray-50 cursor-pointer transition group break-inside-avoid"
             >
               <input
                 type="radio"
                 name="region_radio"
                 :value="reg"
                 v-model="form.region"
-                class="w-4 h-4 accent-[#1a73e8] border-gray-300 cursor-pointer"
+                class="w-4 h-4 mt-0.5 shrink-0 accent-[#1a73e8] border-gray-300 cursor-pointer"
                 @change="validationErrors.region = ''; isAutoFilledRegion = false"
               />
               <span
-                class="text-xs sm:text-sm text-gray-800 transition"
+                class="text-xs sm:text-sm text-gray-800 leading-snug transition"
                 :class="form.region === reg ? 'font-semibold text-gray-950' : 'font-normal'"
               >
                 {{ reg }}
@@ -388,7 +399,7 @@
         <!-- CARD 5: NAMA SALES (DM) -->
         <div
           class="bg-white rounded-xl shadow-xs border p-6 space-y-3 transition relative"
-          :class="validationErrors.sales_name ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200'"
+          :class="[validationErrors.sales_name ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200', isSalesDropdownOpen && 'z-40']"
         >
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <label class="block text-sm sm:text-base font-medium text-gray-900">
@@ -400,11 +411,11 @@
           </div>
 
           <!-- Pemilih sales: gaya sama dengan pemilih toko -->
-          <div class="pt-1 relative w-full sm:max-w-md" ref="salesDropdownRef">
+          <div class="pt-1 relative w-full" ref="salesDropdownRef">
             <button
               type="button"
               @click="isSalesDropdownOpen = !isSalesDropdownOpen"
-              :class="[pickerTriggerClass, validationErrors.sales_name ? 'border-rose-500' : isSalesDropdownOpen ? 'border-[#1a73e8]' : 'border-gray-300 hover:border-gray-400']"
+              :class="[pickerTriggerClass, validationErrors.sales_name ? 'border-rose-500' : isSalesDropdownOpen ? 'border-[#1a73e8] ring-1 ring-[#1a73e8]' : 'border-gray-300 hover:border-gray-400']"
             >
               <span class="truncate flex-1" :class="form.sales_name ? 'text-gray-900' : 'text-gray-400'">
                 {{ form.sales_name || 'Pilih sales' }}
@@ -540,8 +551,8 @@
         <!-- CARD 6C: METODE PENCAIRAN KLAIM (KHUSUS MSI: langsung ke AR atau Tim SCM tanpa lewat Telemarketing) -->
         <div
           v-if="isMsiCompany"
-          class="bg-white rounded-xl shadow-xs border p-6 space-y-4 transition"
-          :class="validationErrors.settlement_method ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200'"
+          class="bg-white rounded-xl shadow-xs border p-6 space-y-4 transition relative"
+          :class="[validationErrors.settlement_method ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200', isBankDropdownOpen && 'z-40']"
         >
           <div class="space-y-1">
             <label class="block text-sm sm:text-base font-medium text-gray-900">
@@ -596,26 +607,115 @@
           </div>
 
           <!-- Detail Rekening & KTP/NPWP saat memilih Transfer -->
-          <div v-if="form.settlement_method === 'transfer'" class="pt-4 border-t border-dashed border-gray-200 space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label for="settlement-bank" class="block text-xs font-medium text-gray-900 mb-1">
-                  Nama Bank <span class="text-rose-500">*</span>
-                </label>
+          <div v-if="form.settlement_method === 'transfer'" class="rounded-xl border border-gray-200 bg-gray-50/70 p-4 space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+              <div class="relative" ref="bankDropdownRef">
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <label for="settlement-bank" class="block text-xs font-medium text-gray-900">
+                    Nama Bank <span class="text-rose-500">*</span>
+                  </label>
+                  <button
+                    v-if="isCustomBank"
+                    type="button"
+                    @click="backToBankList"
+                    class="text-[11px] font-medium text-[#1a73e8] hover:underline cursor-pointer shrink-0"
+                  >
+                    Pilih dari daftar
+                  </button>
+                </div>
+
+                <!-- Dropdown Pilihan Bank -->
+                <template v-if="!isCustomBank">
+                  <button
+                    id="settlement-bank"
+                    type="button"
+                    @click="toggleBankDropdown"
+                    :class="[pickerTriggerClass, validationErrors.bank ? 'border-rose-500' : isBankDropdownOpen ? 'border-[#1a73e8] ring-1 ring-[#1a73e8]' : 'border-gray-300 hover:border-gray-400']"
+                  >
+                    <span class="truncate flex-1" :class="form.bank ? 'text-gray-900 font-medium' : 'text-gray-400'">
+                      {{ form.bank || 'Pilih Nama Bank' }}
+                    </span>
+                    <ChevronDownIcon class="w-4 h-4 text-gray-400 shrink-0 transition-transform duration-200" :class="isBankDropdownOpen && 'rotate-180'" />
+                  </button>
+
+                  <div v-if="isBankDropdownOpen" :class="pickerPanelClass">
+                    <div class="relative border-b border-gray-100">
+                      <SearchIcon class="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        ref="bankSearchInputRef"
+                        type="text"
+                        v-model="bankSearchQuery"
+                        placeholder="Cari bank (mis. BCA, Mandiri, Sumsel)"
+                        :class="pickerSearchClass"
+                      />
+                      <button
+                        v-if="bankSearchQuery"
+                        type="button"
+                        @click="bankSearchQuery = ''"
+                        class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                      >
+                        <XIcon class="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div :class="pickerListClass">
+                      <button
+                        v-for="item in filteredBankOptions"
+                        :key="item.name"
+                        type="button"
+                        @click="selectBank(item.name)"
+                        :class="[pickerOptionClass, form.bank === item.name && 'bg-[#e8f0fe]']"
+                      >
+                        <span class="min-w-0 flex-1">
+                          <span class="block text-gray-900 font-medium truncate">{{ item.name }}</span>
+                          <span v-if="item.subtitle" class="block text-[11px] text-gray-500 truncate">{{ item.subtitle }}</span>
+                        </span>
+                        <CheckIcon v-if="form.bank === item.name" class="w-4 h-4 text-[#1a73e8] shrink-0" />
+                      </button>
+
+                      <div v-if="filteredBankOptions.length === 0" class="px-3.5 py-4 text-center space-y-2">
+                        <p class="text-xs text-gray-500">Bank "{{ bankSearchQuery.trim() }}" tidak ada di daftar.</p>
+                        <button
+                          v-if="bankSearchQuery.trim()"
+                          type="button"
+                          @click="applyCustomBank(bankSearchQuery)"
+                          class="inline-flex items-center px-3 py-1.5 rounded-md bg-gray-900 text-white text-xs font-medium hover:bg-gray-800 transition cursor-pointer"
+                        >
+                          Gunakan "{{ bankSearchQuery.trim().toUpperCase() }}"
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="border-t border-gray-100 p-1.5 bg-gray-50/70">
+                      <button
+                        type="button"
+                        @click="enableCustomBank"
+                        class="w-full px-3 py-2 rounded-md flex items-center justify-between text-left text-xs font-medium text-[#1a73e8] hover:bg-blue-50/80 transition cursor-pointer"
+                      >
+                        <span>Bank Lainnya (Tulis Manual)</span>
+                      </button>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- Input Manual Sejajar saat memilih Bank Lainnya -->
                 <input
+                  v-else
                   id="settlement-bank"
+                  ref="customBankInputRef"
                   type="text"
-                  v-model="form.bank"
-                  @input="validationErrors.bank = ''"
-                  placeholder="Contoh: BCA"
-                  class="w-full text-xs sm:text-sm border-b pb-1.5 focus:outline-none transition bg-transparent placeholder:text-gray-400"
-                  :class="validationErrors.bank ? 'border-rose-400 focus:border-rose-500' : 'border-gray-300 focus:border-[#1a73e8]'"
+                  v-model="bankCustomInput"
+                  @input="onCustomBankInput"
+                  placeholder="Contoh: Bank BPR Danamas"
+                  class="w-full h-10 px-3.5 rounded-lg border bg-white text-xs sm:text-sm text-gray-900 placeholder:text-gray-400 placeholder:normal-case uppercase focus:outline-none transition"
+                  :class="validationErrors.bank ? 'border-rose-500 focus:ring-1 focus:ring-rose-200' : 'border-gray-300 focus:border-[#1a73e8] focus:ring-1 focus:ring-[#1a73e8]'"
                 />
+
                 <p v-if="validationErrors.bank" class="text-[11px] text-rose-600 mt-1">{{ validationErrors.bank }}</p>
               </div>
 
               <div>
-                <label for="settlement-norek" class="block text-xs font-medium text-gray-900 mb-1">
+                <label for="settlement-norek" class="block text-xs font-medium text-gray-900 mb-1.5">
                   No. Rekening <span class="text-rose-500">*</span>
                 </label>
                 <input
@@ -625,15 +725,15 @@
                   v-model="form.norek"
                   @input="validationErrors.norek = ''"
                   placeholder="Contoh: 0213245888"
-                  class="w-full text-xs sm:text-sm border-b pb-1.5 focus:outline-none transition bg-transparent placeholder:text-gray-400 tabular-nums"
-                  :class="validationErrors.norek ? 'border-rose-400 focus:border-rose-500' : 'border-gray-300 focus:border-[#1a73e8]'"
+                  class="w-full h-10 px-3.5 rounded-lg border bg-white text-xs sm:text-sm text-gray-900 placeholder:text-gray-400 tabular-nums focus:outline-none transition"
+                  :class="validationErrors.norek ? 'border-rose-500 focus:ring-1 focus:ring-rose-200' : 'border-gray-300 focus:border-[#1a73e8] focus:ring-1 focus:ring-[#1a73e8]'"
                 />
                 <p v-if="validationErrors.norek" class="text-[11px] text-rose-600 mt-1">{{ validationErrors.norek }}</p>
               </div>
             </div>
 
             <div>
-              <label for="settlement-namrek" class="block text-xs font-medium text-gray-900 mb-1">
+              <label for="settlement-namrek" class="block text-xs font-medium text-gray-900 mb-1.5">
                 Nama Pemilik Rekening <span class="text-rose-500">*</span>
               </label>
               <input
@@ -642,8 +742,8 @@
                 v-model="form.namrek"
                 @input="validationErrors.namrek = ''"
                 placeholder="Contoh: CV ATHENS CELULLAR"
-                class="w-full text-xs sm:text-sm border-b pb-1.5 focus:outline-none transition bg-transparent placeholder:text-gray-400"
-                :class="validationErrors.namrek ? 'border-rose-400 focus:border-rose-500' : 'border-gray-300 focus:border-[#1a73e8]'"
+                class="w-full h-10 px-3.5 rounded-lg border bg-white text-xs sm:text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none transition"
+                :class="validationErrors.namrek ? 'border-rose-500 focus:ring-1 focus:ring-rose-200' : 'border-gray-300 focus:border-[#1a73e8] focus:ring-1 focus:ring-[#1a73e8]'"
               />
               <p v-if="validationErrors.namrek" class="text-[11px] text-rose-600 mt-1">{{ validationErrors.namrek }}</p>
             </div>
@@ -1209,10 +1309,10 @@ const defaultProgramsList = ref([
 
 // Pemilih toko & sales memakai gaya yang sama (ukuran teks mengikuti isian lain: xs di HP, sm di layar lebar)
 const pickerTriggerClass = 'w-full h-10 px-3.5 border rounded-lg flex items-center justify-between gap-2 bg-white text-left text-xs sm:text-sm transition cursor-pointer';
-const pickerPanelClass = 'absolute left-0 top-full mt-1.5 w-full bg-white rounded-lg shadow-lg border border-gray-200 z-50 overflow-hidden';
+const pickerPanelClass = 'absolute left-0 top-full mt-1.5 w-full bg-white rounded-xl shadow-xl border border-gray-200 ring-1 ring-black/5 z-50 overflow-hidden';
 const pickerSearchClass = 'w-full h-10 pl-10 pr-9 text-xs sm:text-sm bg-transparent focus:outline-none text-gray-900 placeholder:text-gray-400';
-const pickerListClass = 'overflow-y-auto max-h-64 py-1 [scrollbar-width:thin]';
-const pickerOptionClass = 'w-full px-3.5 py-2 flex items-center gap-3 text-left text-xs sm:text-sm hover:bg-gray-50 transition cursor-pointer';
+const pickerListClass = 'overflow-y-auto max-h-64 divide-y divide-gray-100 [scrollbar-width:thin]';
+const pickerOptionClass = 'w-full px-3.5 py-2.5 flex items-center gap-3 text-left text-xs sm:text-sm hover:bg-gray-50/90 transition cursor-pointer';
 
 // Area form diambil dari URL (/form/realme/jabar, /form/realme/jateng)
 const { area, hasMultiArea } = useArea();
@@ -1234,6 +1334,79 @@ const isAutoFilledSales = ref(false);
 const salesSearchQuery = ref('');
 const isSalesDropdownOpen = ref(false);
 const salesDropdownRef = ref(null);
+
+const BANK_OPTIONS = [
+  { name: 'BCA', subtitle: 'Bank Central Asia' },
+  { name: 'MANDIRI', subtitle: 'Bank Mandiri' },
+  { name: 'BRI', subtitle: 'Bank Rakyat Indonesia' },
+  { name: 'BNI', subtitle: 'Bank Negara Indonesia' },
+  { name: 'BSI', subtitle: 'Bank Syariah Indonesia' },
+  { name: 'CIMB NIAGA', subtitle: 'Bank CIMB Niaga' },
+  { name: 'PERMATA', subtitle: 'Bank Permata' },
+  { name: 'DANAMON', subtitle: 'Bank Danamon' },
+  { name: 'BTN', subtitle: 'Bank Tabungan Negara' },
+  { name: 'PANIN BANK', subtitle: 'Bank Panin' },
+  { name: 'OCBC', subtitle: 'Bank OCBC NISP' },
+  { name: 'MAYBANK', subtitle: 'Bank Maybank Indonesia' },
+  { name: 'BANK MEGA', subtitle: 'Bank Mega' },
+  { name: 'MEGA SYARIAH', subtitle: 'Bank Mega Syariah' },
+  { name: 'SINARMAS', subtitle: 'Bank Sinarmas' },
+  { name: 'UOB', subtitle: 'Bank UOB Indonesia' },
+  { name: 'HSBC', subtitle: 'HSBC Indonesia' },
+  { name: 'SMBC / BTPN', subtitle: 'Bank SMBC Indonesia / BTPN / Jenius' },
+  { name: 'MUAMALAT', subtitle: 'Bank Muamalat Indonesia' },
+  { name: 'BCA SYARIAH', subtitle: 'Bank BCA Syariah' },
+  { name: 'MANDIRI TASPEN', subtitle: 'Bank Mandiri Taspen' },
+  { name: 'KB BANK', subtitle: 'KB Bank / Bukopin' },
+  { name: 'MAYAPADA', subtitle: 'Bank Mayapada' },
+  { name: 'HANA BANK', subtitle: 'KEB Hana / LINE Bank' },
+  { name: 'WOORI SAUDARA', subtitle: 'Bank Woori Saudara' },
+  { name: 'NOBU BANK', subtitle: 'Bank Nationalnobu' },
+  { name: 'ARTHA GRAHA', subtitle: 'Bank Artha Graha' },
+  { name: 'MESTIKA', subtitle: 'Bank Mestika Dharma' },
+  { name: 'GANESHA', subtitle: 'Bank Ganesha' },
+  { name: 'SEABANK', subtitle: 'SeaBank Indonesia' },
+  { name: 'BANK JAGO', subtitle: 'Bank Jago' },
+  { name: 'BANK NEO COMMERCE', subtitle: 'BNC / Neo' },
+  { name: 'ALLO BANK', subtitle: 'Allo Bank Indonesia' },
+  { name: 'SUPERBANK', subtitle: 'Superbank Indonesia' },
+  { name: 'BANK SUMSEL BABEL', subtitle: 'Sumsel / Bangka Belitung / Palembang' },
+  { name: 'BANK RIAU KEPRI SYARIAH', subtitle: 'BRK Syariah / Pekanbaru / Kepri' },
+  { name: 'BANK JAMBI', subtitle: 'Bank Pembangunan Daerah Jambi' },
+  { name: 'BANK LAMPUNG', subtitle: 'Bank Pembangunan Daerah Lampung' },
+  { name: 'BANK BENGKULU', subtitle: 'Bank Pembangunan Daerah Bengkulu' },
+  { name: 'BANK NAGARI', subtitle: 'BPD Sumatera Barat / Padang' },
+  { name: 'BANK SUMUT', subtitle: 'BPD Sumatera Utara / Medan' },
+  { name: 'BANK ACEH SYARIAH', subtitle: 'Bank Aceh Syariah' },
+  { name: 'BANK DKI', subtitle: 'Bank DKI Jakarta' },
+  { name: 'BANK BJB', subtitle: 'BPD Jawa Barat & Banten / Bandung' },
+  { name: 'BANK BJB SYARIAH', subtitle: 'BJB Syariah' },
+  { name: 'BANK BANTEN', subtitle: 'BPD Banten' },
+  { name: 'BANK JATENG', subtitle: 'BPD Jawa Tengah / Semarang' },
+  { name: 'BANK JATIM', subtitle: 'BPD Jawa Timur / Surabaya' },
+  { name: 'BANK BPD DIY', subtitle: 'BPD Yogyakarta' },
+  { name: 'BANK BPD BALI', subtitle: 'BPD Bali' },
+  { name: 'BANK NTB SYARIAH', subtitle: 'BPD Nusa Tenggara Barat / Lombok' },
+  { name: 'BANK NTT', subtitle: 'BPD Nusa Tenggara Timur / Kupang' },
+  { name: 'BANK KALBAR', subtitle: 'BPD Kalimantan Barat / Pontianak' },
+  { name: 'BANK KALSEL', subtitle: 'BPD Kalimantan Selatan / Banjarmasin' },
+  { name: 'BANK KALTENG', subtitle: 'BPD Kalimantan Tengah / Palangkaraya' },
+  { name: 'BANK KALTIMTARA', subtitle: 'BPD Kalimantan Timur & Utara' },
+  { name: 'BANK SULSELBAR', subtitle: 'BPD Sulawesi Selatan & Barat / Makassar' },
+  { name: 'BANK SULUTGO', subtitle: 'BPD Sulawesi Utara & Gorontalo / Manado' },
+  { name: 'BANK SULTENG', subtitle: 'BPD Sulawesi Tengah / Palu' },
+  { name: 'BANK SULTRA', subtitle: 'BPD Sulawesi Tenggara / Kendari' },
+  { name: 'BANK MALUKU MALUT', subtitle: 'BPD Maluku & Maluku Utara' },
+  { name: 'BANK PAPUA', subtitle: 'BPD Papua' },
+];
+
+const bankDropdownRef = ref(null);
+const bankSearchInputRef = ref(null);
+const customBankInputRef = ref(null);
+const isBankDropdownOpen = ref(false);
+const bankSearchQuery = ref('');
+const isCustomBank = ref(false);
+const bankCustomInput = ref('');
 
 const form = reactive({
   program_name: '',
@@ -1351,6 +1524,7 @@ const validationErrors = reactive({
 
 // Master Dealer Lookup State
 const dealerDropdownRef = ref(null);
+const dealerSearchInputRef = ref(null);
 const isDealerDropdownOpen = ref(false);
 const dealerSearchQuery = ref('');
 const isAutoFilledFromMaster = ref(false);
@@ -1579,6 +1753,16 @@ const filteredSalesList = computed(() => {
   return salesList.value.filter(s => s.toLowerCase().includes(q));
 });
 
+const filteredBankOptions = computed(() => {
+  const q = bankSearchQuery.value.trim().toLowerCase();
+  if (!q) {
+    return BANK_OPTIONS;
+  }
+  return BANK_OPTIONS.filter(
+    (item) => item.name.toLowerCase().includes(q) || (item.subtitle && item.subtitle.toLowerCase().includes(q))
+  );
+});
+
 // ================= LIFECYCLE & INITIALIZATION =================
 onMounted(async () => {
   document.addEventListener('click', handleClickOutside);
@@ -1595,6 +1779,9 @@ function handleClickOutside(event) {
   }
   if (dealerDropdownRef.value && !dealerDropdownRef.value.contains(event.target)) {
     isDealerDropdownOpen.value = false;
+  }
+  if (bankDropdownRef.value && !bankDropdownRef.value.contains(event.target)) {
+    isBankDropdownOpen.value = false;
   }
 }
 
@@ -1685,6 +1872,7 @@ async function toggleDealerDropdown() {
   isDealerDropdownOpen.value = !isDealerDropdownOpen.value;
   if (isDealerDropdownOpen.value) {
     dealerSearchQuery.value = '';
+    nextTick(() => dealerSearchInputRef.value?.focus());
     await fetchDealerOptions();
   }
 }
@@ -1787,8 +1975,66 @@ function selectDealerSuggestion(dealer) {
   aiAnalysis.dealerMismatch = false;
 }
 
+function backToBankList() {
+  isCustomBank.value = false;
+  bankCustomInput.value = '';
+  form.bank = '';
+  validationErrors.bank = '';
+  bankSearchQuery.value = '';
+  isBankDropdownOpen.value = true;
+  nextTick(() => bankSearchInputRef.value?.focus());
+}
+
+function toggleBankDropdown() {
+  isBankDropdownOpen.value = !isBankDropdownOpen.value;
+  if (isBankDropdownOpen.value) {
+    bankSearchQuery.value = '';
+    nextTick(() => bankSearchInputRef.value?.focus());
+  }
+}
+
+function selectBank(bankName) {
+  isCustomBank.value = false;
+  bankCustomInput.value = '';
+  form.bank = bankName;
+  validationErrors.bank = '';
+  isBankDropdownOpen.value = false;
+  bankSearchQuery.value = '';
+}
+
+function enableCustomBank() {
+  isCustomBank.value = true;
+  if (BANK_OPTIONS.some((item) => item.name === form.bank)) {
+    bankCustomInput.value = '';
+    form.bank = '';
+  } else {
+    bankCustomInput.value = form.bank;
+  }
+  validationErrors.bank = '';
+  isBankDropdownOpen.value = false;
+  bankSearchQuery.value = '';
+  nextTick(() => customBankInputRef.value?.focus());
+}
+
+function applyCustomBank(rawValue) {
+  const clean = String(rawValue || '').trim().toUpperCase();
+  if (!clean) return;
+  isCustomBank.value = true;
+  bankCustomInput.value = clean;
+  form.bank = clean;
+  validationErrors.bank = '';
+  isBankDropdownOpen.value = false;
+  bankSearchQuery.value = '';
+}
+
+function onCustomBankInput() {
+  form.bank = bankCustomInput.value.trim().toUpperCase();
+  validationErrors.bank = '';
+}
+
 function onSettlementMethodChange() {
   validationErrors.settlement_method = '';
+  isBankDropdownOpen.value = false;
   if (form.settlement_method !== 'transfer') {
     validationErrors.bank = '';
     validationErrors.norek = '';
@@ -2277,6 +2523,10 @@ async function handleClearForm() {
     form.email = '';
     form.settlement_method = '';
     form.bank = '';
+    bankCustomInput.value = '';
+    bankSearchQuery.value = '';
+    isCustomBank.value = false;
+    isBankDropdownOpen.value = false;
     form.norek = '';
     form.namrek = '';
 
