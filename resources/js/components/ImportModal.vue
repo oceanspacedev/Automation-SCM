@@ -149,7 +149,7 @@
               <div class="text-xs leading-relaxed">
                 <div class="font-semibold text-gray-900 dark:text-slate-100">Format Upload MSI (INV TECNO)</div>
                 <div class="text-[11px] text-gray-600 dark:text-slate-300 mt-0.5">
-                  Kolom: Shop Code, Shop Name, Sales, ASM, UFP, Region Code, DPP, Remark, Remark I, Remark II, No. CN, Tanggal Invoice, Alamat.
+                  Kolom: Shop Code, Shop Name, Sales, ASM, UFP, Region Code, DPP, Remark, Remark I, Remark II, No. CN, No. ref, Tanggal Invoice, Alamat.
                 </div>
               </div>
               <button
@@ -246,6 +246,7 @@
                     <TableHead class="w-14">Baris</TableHead>
                     <TableHead>Dealer</TableHead>
                     <TableHead>No CN</TableHead>
+                    <TableHead v-if="isMsi">No. ref</TableHead>
                     <TableHead>Program</TableHead>
                     <TableHead>Tipe</TableHead>
                     <TableHead class="text-right">Net Pay</TableHead>
@@ -260,6 +261,7 @@
                       <span v-if="row.dealer_code" class="block text-gray-500">{{ row.dealer_code }}</span>
                     </TableCell>
                     <TableCell class="text-xs tabular-nums text-gray-800">{{ row.cn_number || '-' }}</TableCell>
+                    <TableCell v-if="isMsi" class="text-xs tabular-nums text-gray-800">{{ row.no_ref || '-' }}</TableCell>
                     <TableCell class="text-xs text-gray-800">{{ row.program_name || '-' }}</TableCell>
                     <TableCell class="text-xs text-gray-800 whitespace-nowrap">{{ row.invoice_type || '-' }}</TableCell>
                     <TableCell class="text-xs text-right tabular-nums text-gray-900 whitespace-nowrap">{{ rupiah(row.netpay) }}</TableCell>
@@ -280,7 +282,7 @@
                     </TableCell>
                   </TableRow>
                   <TableRow v-if="visiblePreviewRows.length === 0">
-                    <TableCell colspan="7" class="text-xs text-center text-gray-500 py-6">Tidak ada baris.</TableCell>
+                    <TableCell :colspan="isMsi ? 8 : 7" class="text-xs text-center text-gray-500 py-6">Tidak ada baris.</TableCell>
                   </TableRow>
                 </TableBody>
               </Table>

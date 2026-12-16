@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\Company;
 use App\Models\DataProgram;
 use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
 use App\Models\User;
+use App\Services\CompanyContext;
 use App\Services\DataProgramSyncService;
 use App\Services\ProgramReconciliationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -1922,5 +1924,52 @@ class DataProgramTest extends TestCase
 
         $this->assertSame('BISA DI POTONG', $dp->status_potong_purchase);
         $this->assertSame('FP SESUAI', $dp->ket_faktur_pajak);
+    }
+
+    public function test_msi_export_contains_single_cek_column_next_to_r_note(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            DataProgram::create([
+                'row_hash' => 'msi_export_single_cek',
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'kode_bt' => '001.185',
+                'dealer_name' => 'CV ATHENS CELLULAR',
+                'namrek' => 'CV ATHENS',
+                'no_uid' => 'UID-2026-001',
+                'msi_cek_1' => 'OK',
+                'msi_cek_2' => 'UNUSED',
+                'noted' => 'T-PALEMBANG',
+            ]);
+        });
+
+        $response = $this->get('/api/data-program/export?format=csv', ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'])
+            ->assertOk();
+
+        $csv = $response->streamedContent();
+        $lines = preg_split("/\r\n|\n|\r/", trim($csv));
+        $headers = str_getcsv($lines[0] ?? '');
+        $row = str_getcsv($lines[1] ?? '');
+
+        $uidIndex = array_search('NO UID', $headers, true);
+        $this->assertNotFalse($uidIndex);
+        $this->assertSame('NAMA PEMILIK BANK', $headers[$uidIndex - 1] ?? null);
+        $this->assertSame('CEK PAJAK', $headers[$uidIndex + 1] ?? null);
+        $this->assertSame('UID-2026-001', $row[$uidIndex] ?? null);
+
+        $cekCount = count(array_filter($headers, static fn (string $h): bool => $h === 'CEK'));
+        $this->assertSame(1, $cekCount);
+
+        $cekIndex = array_search('CEK', $headers, true);
+        $this->assertNotFalse($cekIndex);
+        $this->assertSame('CEK PAJAK', $headers[$cekIndex - 1] ?? null);
+        $this->assertSame('R-NOTE', $headers[$cekIndex + 1] ?? null);
+        $this->assertSame('OK', $row[$cekIndex] ?? null);
+        $this->assertSame('T-PALEMBANG', $row[$cekIndex + 1] ?? null);
     }
 }

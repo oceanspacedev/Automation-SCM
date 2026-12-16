@@ -12,12 +12,10 @@ use App\Models\ProgramSubmission;
 use App\Models\TeamContact;
 use App\Models\TelemarketingContact;
 use App\Models\WhatsAppLog;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Exception;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 
@@ -335,13 +333,7 @@ class WhatsAppService
     protected function uploadToTemporaryPublicMirror(Invoice $invoice): ?string
     {
         try {
-            $pdfContent = null;
-            if ($invoice->pdf_path && Storage::disk('public')->exists($invoice->pdf_path)) {
-                $pdfContent = Storage::disk('public')->get($invoice->pdf_path);
-            } else {
-                $pdf = Pdf::loadView($invoice->templateView(), ['invoice' => $invoice])->setPaper('a4', 'portrait');
-                $pdfContent = $pdf->output();
-            }
+            $pdfContent = app(InvoiceGenerator::class)->storedOrRenderedPdf($invoice);
 
             if (empty($pdfContent)) {
                 return null;

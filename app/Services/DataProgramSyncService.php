@@ -8,10 +8,12 @@ use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\Draft;
 use App\Models\MasterProgram;
+use App\Models\ProgramSubmission;
 use App\Services\CompanyCache as Cache;
 use Carbon\Carbon;
 use Closure;
 use Exception;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -370,10 +372,19 @@ class DataProgramSyncService
 
     /**
      * Fill the draft's program code (e.g. "PROGRAM 342") and empty period from Master Program by program name.
+     *
+     * @param  Collection<string, MasterProgram>|null  $preloadedPrograms  Keyed by "{brand}|{name}"
      */
-    protected function resolveProgramFromMaster(Draft $draft): ?MasterProgram
+    protected function resolveProgramFromMaster(Draft $draft, ?Collection $preloadedPrograms = null): ?MasterProgram
     {
-        $master = MasterProgram::where('name', trim((string) $draft->program_name))->first();
+        $programName = trim((string) $draft->program_name);
+        if ($preloadedPrograms !== null) {
+            $keyPrefix = app(CompanyContext::class)->isLegacy() ? '' : (string) $draft->brand;
+            $master = $preloadedPrograms->get($keyPrefix.'|'.$programName)
+                ?? $preloadedPrograms->first(fn (MasterProgram $program): bool => trim((string) $program->name) === $programName);
+        } else {
+            $master = MasterProgram::where('name', $programName)->first();
+        }
 
         if (! $master) {
             return null;
@@ -396,9 +407,31 @@ class DataProgramSyncService
 
     /**
      * The Master Dealer of a draft: by kode BT first (unique), then by ID Realme.
+     *
+     * @param  array{by_kode_bt: Collection<string, Dealer>, by_id_realme: Collection<string, Dealer>}|null  $preloadedDealers
      */
-    protected function findDealerForDraft(Draft $draft): ?Dealer
+    public function findDealerForDraft(Draft $draft, ?array $preloadedDealers = null): ?Dealer
     {
+        $isLegacy = app(CompanyContext::class)->isLegacy();
+        $brandKey = ! $isLegacy && filled($draft->brand) ? (string) $draft->brand : '';
+
+        if ($preloadedDealers !== null) {
+            $kodeBt = Dealer::normalizeKodeBt($draft->kode_bt);
+            if ($kodeBt && ($dealer = $preloadedDealers['by_kode_bt']->get($brandKey.'|'.$kodeBt))) {
+                return $dealer;
+            }
+
+            $dealerCode = trim((string) $draft->dealer_code);
+            if ($dealerCode === '') {
+                return null;
+            }
+
+            $normalizedDealerCode = Dealer::normalizeKodeBt($dealerCode);
+
+            return ($normalizedDealerCode ? $preloadedDealers['by_kode_bt']->get($brandKey.'|'.$normalizedDealerCode) : null)
+                ?? $preloadedDealers['by_id_realme']->get($brandKey.'|'.strtoupper($dealerCode));
+        }
+
         $find = function () use ($draft): ?Dealer {
             $kodeBt = Dealer::normalizeKodeBt($draft->kode_bt);
             if ($kodeBt && ($dealer = Dealer::withoutGlobalScope('area')->where('kode_bt', $kodeBt)->first())) {
@@ -414,30 +447,156 @@ class DataProgramSyncService
                 ?? Dealer::withoutGlobalScope('area')->where('id_realme', $dealerCode)->first();
         };
 
-        return ! app(CompanyContext::class)->isLegacy() && filled($draft->brand)
+        return $brandKey !== ''
             ? app(BrandContext::class)->run($draft->brand, $find)
             : $find();
     }
 
     /**
+     * Synchronize many Draft records into DataProgram using batch-preloaded lookups and one spreadsheet push.
+     *
+     * @param  iterable<int, Draft>  $drafts
+     * @return list<DataProgram>
+     */
+    public function syncDraftsToDataProgram(iterable $drafts, bool $pushToSpreadsheet = true): array
+    {
+        $draftList = collect($drafts)->filter(fn ($draft): bool => $draft instanceof Draft)->values();
+        if ($draftList->isEmpty()) {
+            return [];
+        }
+
+        $isLegacy = app(CompanyContext::class)->isLegacy();
+        $programs = MasterProgram::withoutGlobalScope('brand')
+            ->get(['id', 'brand', 'code', 'name', 'period'])
+            ->keyBy(fn (MasterProgram $program): string => ($isLegacy ? '' : (string) $program->brand).'|'.trim((string) $program->name));
+
+        $synced = [];
+        foreach ($draftList->chunk(200) as $batch) {
+            $draftIds = $batch->pluck('id')->all();
+            $rowHashes = $batch->map(fn (Draft $draft): string => sprintf('draft_%d', $draft->id))->all();
+
+            $existingDps = DataProgram::withoutGlobalScopes(['area', 'brand'])
+                ->where(function ($query) use ($draftIds, $rowHashes): void {
+                    $query->whereIn('draft_id', $draftIds)
+                        ->orWhereIn('row_hash', $rowHashes);
+                })
+                ->get();
+
+            $dpByKey = [];
+            foreach ($existingDps as $dp) {
+                if ($dp->draft_id) {
+                    $dpByKey['draft_'.$dp->draft_id] = $dp;
+                }
+                if ($dp->row_hash) {
+                    $dpByKey[$dp->row_hash] = $dp;
+                }
+            }
+
+            $kodeBtCandidates = $batch->flatMap(fn (Draft $d): array => array_filter([
+                Dealer::normalizeKodeBt($d->kode_bt),
+                Dealer::normalizeKodeBt($d->dealer_code),
+            ]))->unique()->values()->all();
+            $idRealmeCandidates = $batch->pluck('dealer_code')->filter()->map(fn ($v) => trim((string) $v))->unique()->values()->all();
+
+            $dealers = ($kodeBtCandidates !== [] || $idRealmeCandidates !== [])
+                ? Dealer::withoutGlobalScopes(['area', 'brand'])
+                    ->where(function ($query) use ($kodeBtCandidates, $idRealmeCandidates): void {
+                        if ($kodeBtCandidates !== []) {
+                            $query->whereIn('kode_bt', $kodeBtCandidates);
+                        }
+                        if ($idRealmeCandidates !== []) {
+                            $kodeBtCandidates !== []
+                                ? $query->orWhereIn('id_realme', $idRealmeCandidates)
+                                : $query->whereIn('id_realme', $idRealmeCandidates);
+                        }
+                    })
+                    ->get(['id', 'brand', 'kode_bt', 'id_realme', 'sales_person', 'telemarketing', 'telemarketing_phone', 'reffnote'])
+                : collect();
+
+            $dealersByKodeBt = collect();
+            $dealersByIdRealme = collect();
+            foreach ($dealers as $dealer) {
+                $brandKey = $isLegacy ? '' : (string) $dealer->brand;
+                if (filled($dealer->kode_bt)) {
+                    $dealersByKodeBt->put($brandKey.'|'.Dealer::normalizeKodeBt($dealer->kode_bt), $dealer);
+                }
+                if (filled($dealer->id_realme)) {
+                    $dealersByIdRealme->put($brandKey.'|'.strtoupper(trim((string) $dealer->id_realme)), $dealer);
+                }
+            }
+            $preloadedDealers = [
+                'by_kode_bt' => $dealersByKodeBt,
+                'by_id_realme' => $dealersByIdRealme,
+            ];
+
+            $scopes = $batch->map(fn (Draft $d): array => ['area' => $d->areaEnum()->value, 'brand' => (string) $d->brand])
+                ->unique(fn (array $s): string => $s['area'].'|'.$s['brand'])
+                ->values();
+
+            $submissionsByScope = ProgramSubmission::withoutGlobalScopes(['area', 'brand'])
+                ->where(function ($query) use ($scopes): void {
+                    foreach ($scopes as $scope) {
+                        $query->orWhere(function ($sub) use ($scope): void {
+                            $sub->where('area', $scope['area'])->where('brand', $scope['brand']);
+                        });
+                    }
+                })
+                ->orderByDesc('id')
+                ->get()
+                ->groupBy(fn (ProgramSubmission $sub): string => $sub->areaEnum()->value.'|'.(string) $sub->brand);
+
+            foreach ($batch as $draft) {
+                $scopeKey = $draft->areaEnum()->value.'|'.(string) $draft->brand;
+                $dpKey = sprintf('draft_%d', $draft->id);
+
+                try {
+                    $result = $this->syncDraftToDataProgram($draft, false, [
+                        'programs' => $programs,
+                        'existing_dp' => $dpByKey[$dpKey] ?? null,
+                        'has_existing_dp' => true,
+                        'dealers' => $preloadedDealers,
+                        'submissions' => $submissionsByScope->get($scopeKey, collect()),
+                    ]);
+                    $synced[] = $result['data_program'];
+                } catch (\Throwable $e) {
+                    Log::warning("Auto sync invoiced draft #{$draft->id} to data program failed: ".$e->getMessage());
+                }
+            }
+        }
+
+        if ($pushToSpreadsheet && $synced !== []) {
+            try {
+                $this->pushDraftsToSpreadsheet($synced);
+            } catch (\Throwable $e) {
+                Log::warning('Batch push invoiced drafts to spreadsheet failed: '.$e->getMessage());
+            }
+        }
+
+        return $synced;
+    }
+
+    /**
      * Synchronize a Draft invoice record into DataProgram (local DB and Google Spreadsheet).
      *
+     * @param  array{programs?: Collection<string, MasterProgram>, existing_dp?: ?DataProgram, has_existing_dp?: bool, dealers?: array{by_kode_bt: Collection<string, Dealer>, by_id_realme: Collection<string, Dealer>}, submissions?: Collection<int, ProgramSubmission>}  $preloaded
      * @return array{success: bool, data_program: DataProgram, sheet_push: ?array, message: string}
      */
-    public function syncDraftToDataProgram(Draft $draft, bool $pushToSpreadsheet = true): array
+    public function syncDraftToDataProgram(Draft $draft, bool $pushToSpreadsheet = true, array $preloaded = []): array
     {
         // Data Program draft disimpan & dikirim ke spreadsheet milik area & brand draft tersebut
         if (app(AreaContext::class)->current() !== $draft->areaEnum() || app(BrandContext::class)->current() !== $draft->brand) {
-            return $this->inScope(fn () => $this->syncDraftToDataProgram($draft, $pushToSpreadsheet), $draft->areaEnum(), $draft->brand);
+            return $this->inScope(fn () => $this->syncDraftToDataProgram($draft, $pushToSpreadsheet, $preloaded), $draft->areaEnum(), $draft->brand);
         }
 
         $rowHash = sprintf('draft_%d', $draft->id);
 
-        $this->resolveProgramFromMaster($draft);
+        $this->resolveProgramFromMaster($draft, $preloaded['programs'] ?? null);
 
-        $dp = DataProgram::where('draft_id', $draft->id)
-            ->orWhere('row_hash', $rowHash)
-            ->first();
+        $dp = ! empty($preloaded['has_existing_dp'])
+            ? ($preloaded['existing_dp'] ?? null)
+            : DataProgram::where('draft_id', $draft->id)
+                ->orWhere('row_hash', $rowHash)
+                ->first();
 
         // Tanggal draft masuk = Tgl Share CN (Lama Pending dihitung dari sini); Tgl Input diisi saat import No PO/SJ.
         // Tgl Share CN yang sudah ada (mis. diubah manual) tidak ditimpa saat draft dikirim ulang.
@@ -473,15 +632,16 @@ class DataProgramSyncService
         ];
 
         // Sales & Telemarketing mengikuti Master Dealer (per toko); kosong di dealer tidak menimpa isian manual di Data Program
-        $dealer = $this->findDealerForDraft($draft);
+        $dealer = $this->findDealerForDraft($draft, $preloaded['dealers'] ?? null);
         foreach (['sales_person', 'telemarketing', 'telemarketing_phone'] as $column) {
             if (! empty($dealer?->{$column})) {
                 $attributes[$column] = $dealer->{$column};
             }
         }
 
-        // Khusus MSI: isi default TANGGAL PROGRAM & REMARK II bila belum diisi manual di grid
-        if (! app(CompanyContext::class)->isLegacy()) {
+        // Khusus MSI: isi default TANGGAL PROGRAM, REMARK II, R-NOTE, PO/SJ (dari No. CN), & No. Transaksi (dari No. ref) bila masih kosong
+        $isMsi = (int) ($draft->company_id ?: app(CompanyContext::class)->id()) !== 1;
+        if ($isMsi) {
             if (blank($dp?->msi_tanggal_program) && filled($shareCnDateStr)) {
                 try {
                     $attributes['msi_tanggal_program'] = Carbon::parse($shareCnDateStr)->format('n/j/Y');
@@ -492,6 +652,12 @@ class DataProgramSyncService
             if (blank($dp?->msi_remark_ii) && filled($draft->program_name)) {
                 $attributes['msi_remark_ii'] = $draft->program_name;
             }
+            if (! DataProgram::isBlankReference($dp?->noted)) {
+                unset($attributes['noted']);
+            } elseif (DataProgram::isBlankReference($attributes['noted']) && filled($dealer?->reffnote)) {
+                $attributes['noted'] = trim((string) $dealer->reffnote);
+            }
+            $attributes = array_merge($attributes, DataProgram::msiDraftReferenceUpdates($dp, $draft->cn_number, $draft->no_ref));
         }
 
         if ($dp) {
@@ -510,7 +676,7 @@ class DataProgramSyncService
         if (! in_array($currentStatus, ['BISA DI POTONG', 'SUDAH POTONG', 'DONE TRANSFER'], true) && ! str_contains($currentStatus, 'DONE')) {
             try {
                 $reconciler = app(ProgramReconciliationService::class);
-                $matchedSub = $reconciler->findMatchingSubmission($dp);
+                $matchedSub = $reconciler->findMatchingSubmission($dp, $preloaded['submissions'] ?? null);
                 if ($matchedSub) {
                     $reconciler->reconcileSingle($dp, $matchedSub, false, null, 'auto_draft_sync');
                     $dp->refresh();

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Area;
+use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\Region;
 use Exception;
@@ -83,6 +84,7 @@ class DealerImportService
         'ASM' => 'asm',
         'REGION' => 'region',
         'STATUS' => 'status',
+        'NPWP' => 'npwp',
         'DEALER NAME' => 'dealer_name',
         'AREA' => 'msi_area',
         'IDE DCR' => 'id_realme',
@@ -92,9 +94,13 @@ class DealerImportService
         'REFFNOTE' => 'reffnote',
         'TELEMARKETING' => 'telemarketing',
         'NO. WA TELEMARKETING' => 'telemarketing_phone',
+        'NO. TLP TELEMARKETING' => 'telemarketing_phone',
+        'NO TLP TELEMARKETING' => 'telemarketing_phone',
         'DEALER TYPE' => 'npwp_type',
         'NPWP/NIK' => 'npwp',
         'NAMA NPWP/NIK' => 'npwp_name',
+        'NAMA NPWP' => 'npwp_name',
+        'ALAMAT' => 'address',
     ];
 
     /**
@@ -194,7 +200,9 @@ class DealerImportService
         $spreadsheet->disconnectWorksheets();
         unset($spreadsheet, $fullReader);
         gc_collect_cycles();
-        $header = array_map(fn ($cell): string => $this->normalizeHeader((string) $cell), array_shift($rows) ?? []);
+        $detectedHeader = $this->detectHeaderRow($rows, $isLegacy);
+        $header = $detectedHeader['header'];
+        $rows = array_slice($rows, $detectedHeader['index'] + 1, null, true);
         $columns = $useMsiFormat ? $this->mapMsiColumns($header) : $this->mapColumns($header);
 
         $dealers = [];
@@ -217,7 +225,7 @@ class DealerImportService
                     $values[$attribute] = $this->cleanMsiValue($row[$columnIndex] ?? null);
                 }
 
-                $rowNumber = $index + 2;
+                $rowNumber = $index + 1;
                 $kodeCust = $this->normalizeMsiKodeCust($values['kode_bt']);
                 if ($kodeCust === null) {
                     $skipped[] = $this->skippedRow($rowNumber, $values, 'Kode Cust kosong', $row);
@@ -255,7 +263,7 @@ class DealerImportService
                     'kode_bt' => $kodeBt,
                     'dealer_name' => $dealerName,
                     'alias' => $values['alias'],
-                    'address' => null,
+                    'address' => $values['address'],
                     'id_realme' => $idDcr !== null ? strtoupper($idDcr) : null,
                     'gs_name' => $values['gs_name'],
                     'npwp' => $values['npwp'],
@@ -288,7 +296,7 @@ class DealerImportService
                     $values[$attribute] = ($value === '' || $value === '-') ? null : $value;
                 }
 
-                $rowNumber = $index + 2;
+                $rowNumber = $index + 1;
                 $kodeBt = Dealer::normalizeKodeBt($values['kode_bt']);
                 if ($kodeBt === null) {
                     $skipped[] = $this->skippedRow($rowNumber, $values, 'ID Customer kosong', $row);
@@ -397,6 +405,7 @@ class DealerImportService
                 }
             } else {
                 Dealer::fillMissingTelemarketingByRegion();
+                $this->backfillMsiDataProgramReffnotes($companyId, $targetBrand, $dealers);
             }
         });
 
@@ -452,11 +461,11 @@ class DealerImportService
      */
     protected function inspectFirstMatchingSheet(string $path): array
     {
-        $rowOneFilter = new class implements IReadFilter
+        $headerPreviewFilter = new class implements IReadFilter
         {
             public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
             {
-                return $row === 1;
+                return $row <= 15;
             }
         };
 
@@ -464,14 +473,16 @@ class DealerImportService
         if ($probe instanceof Csv || ! method_exists($probe, 'listWorksheetNames')) {
             $probe->setReadDataOnly(true);
             $probe->setReadEmptyCells(false);
-            $probe->setReadFilter($rowOneFilter);
+            $probe->setReadFilter($headerPreviewFilter);
             $spreadsheet = $probe->load($path);
-            $headerRow = $spreadsheet->getActiveSheet()->toArray(null, false, false, false)[0] ?? [];
+            $previewRows = $spreadsheet->getActiveSheet()->toArray(null, false, false, false);
             $spreadsheet->disconnectWorksheets();
             unset($spreadsheet, $probe);
 
+            $detected = $this->detectHeaderRow($previewRows);
+
             return [
-                'header' => array_map(fn ($cell): string => $this->normalizeHeader((string) $cell), $headerRow),
+                'header' => $detected['header'],
                 'sheet' => null,
             ];
         }
@@ -486,25 +497,112 @@ class DealerImportService
             $reader->setReadDataOnly(true);
             $reader->setReadEmptyCells(false);
             $reader->setLoadSheetsOnly([$sheetName]);
-            $reader->setReadFilter($rowOneFilter);
+            $reader->setReadFilter($headerPreviewFilter);
 
             $spreadsheet = $reader->load($path);
-            $headerRow = $spreadsheet->getActiveSheet()->toArray(null, false, false, false)[0] ?? [];
+            $previewRows = $spreadsheet->getActiveSheet()->toArray(null, false, false, false);
             $spreadsheet->disconnectWorksheets();
             unset($spreadsheet, $reader);
 
-            $normalized = array_map(fn ($cell): string => $this->normalizeHeader((string) $cell), $headerRow);
+            $detected = $this->detectHeaderRow($previewRows);
             if ($index === 0) {
-                $fallback = ['header' => $normalized, 'sheet' => $sheetName];
+                $fallback = ['header' => $detected['header'], 'sheet' => $sheetName];
             }
 
-            $upper = array_map(static fn (string $name): string => strtoupper($name), $normalized);
-            if ($this->isMsiHeader($normalized) || in_array('ID CUSTOMER', $upper, true)) {
-                return ['header' => $normalized, 'sheet' => $sheetName];
+            if ($detected['matched']) {
+                return ['header' => $detected['header'], 'sheet' => $sheetName];
             }
         }
 
         return $fallback;
+    }
+
+    /**
+     * Locate the header row within the first 15 rows (supporting title banners above row 6 in MSI Master Customer files).
+     *
+     * @param  array<int, array<int, mixed>>  $rows
+     * @return array{index: int, header: array<int, string>, matched: bool}
+     */
+    protected function detectHeaderRow(array $rows, bool $isLegacy = false): array
+    {
+        $fallback = null;
+
+        foreach (array_slice($rows, 0, 15, true) as $rowIndex => $candidateRow) {
+            $normalized = array_map(fn ($cell): string => $this->normalizeHeader((string) $cell), $candidateRow);
+            $hasContent = count(array_filter($normalized, fn (string $cell): bool => $cell !== '')) > 0;
+            if (! $hasContent) {
+                continue;
+            }
+
+            if ($fallback === null) {
+                $fallback = ['index' => (int) $rowIndex, 'header' => $normalized, 'matched' => false];
+            }
+
+            $upper = array_map(static fn (string $name): string => strtoupper($name), $normalized);
+            $matches = $isLegacy
+                ? in_array('ID CUSTOMER', $upper, true)
+                : ($this->isMsiHeader($normalized) || in_array('ID CUSTOMER', $upper, true));
+
+            if ($matches) {
+                return ['index' => (int) $rowIndex, 'header' => $normalized, 'matched' => true];
+            }
+        }
+
+        return $fallback ?? ['index' => 0, 'header' => [], 'matched' => false];
+    }
+
+    /**
+     * Populate empty R-NOTE (`noted`) cells on MSI Data Program rows from newly imported Master Dealer `reffnote` values.
+     *
+     * @param  array<string, array<string, mixed>>  $dealers
+     */
+    protected function backfillMsiDataProgramReffnotes(int $companyId, string $brand, array $dealers): void
+    {
+        $byKodeBt = [];
+        $byIdRealme = [];
+        foreach ($dealers as $kodeBt => $dealer) {
+            $reffnote = trim((string) ($dealer['reffnote'] ?? ''));
+            if (DataProgram::isBlankReference($reffnote)) {
+                continue;
+            }
+
+            $byKodeBt[(string) $kodeBt] = $reffnote;
+            $idRealme = strtoupper(trim((string) ($dealer['id_realme'] ?? '')));
+            if ($idRealme !== '') {
+                $byIdRealme[$idRealme] = $reffnote;
+            }
+        }
+
+        if ($byKodeBt === [] && $byIdRealme === []) {
+            return;
+        }
+
+        $now = now();
+
+        DataProgram::withoutGlobalScopes(['area', 'brand', 'company'])
+            ->where('company_id', $companyId)
+            ->where('brand', $brand)
+            ->where(function ($query): void {
+                $query->whereNull('noted')
+                    ->orWhere('noted', '')
+                    ->orWhere('noted', '-');
+            })
+            ->get(['id', 'kode_bt', 'id_gs', 'noted'])
+            ->each(function (DataProgram $dp) use ($byKodeBt, $byIdRealme, $now): void {
+                $kodeBt = Dealer::normalizeKodeBt($dp->kode_bt);
+                $idGs = strtoupper(trim((string) $dp->id_gs));
+                $reffnote = ($kodeBt !== null ? ($byKodeBt[$kodeBt] ?? null) : null)
+                    ?? ($idGs !== '' ? ($byIdRealme[$idGs] ?? null) : null);
+
+                if (filled($reffnote)) {
+                    DB::table('data_programs')
+                        ->where('id', $dp->id)
+                        ->update([
+                            'noted' => $reffnote,
+                            'updated_at' => $now,
+                        ]);
+                }
+            });
     }
 
     protected function normalizeHeader(string $cell): string
@@ -537,8 +635,15 @@ class DealerImportService
         $columns = [];
         foreach ($header as $index => $name) {
             $attribute = self::MSI_COLUMNS[strtoupper($name)] ?? null;
-            if ($attribute !== null && ! isset($columns[$attribute])) {
+            if ($attribute === null) {
+                continue;
+            }
+
+            if (! isset($columns[$attribute])) {
                 $columns[$attribute] = $index;
+            } elseif ($attribute === 'dealer_name' && ! isset($columns['gs_name'])) {
+                // Sheet MASTER CUSTOMER MSI kadang memakai header "DEALER NAME" dua kali (nama toko utama & nama DCR di bawah CODE PRINCIPAL)
+                $columns['gs_name'] = $index;
             }
         }
 

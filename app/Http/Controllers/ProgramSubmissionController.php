@@ -1546,7 +1546,7 @@ class ProgramSubmissionController extends Controller
             ];
         }
 
-        $timestamp = date('d/m/Y H:i:s');
+        $timestamp = now()->format('d/m/Y H:i:s');
         $financial = $inspection['financial'];
         $fakturAmounts = app(ProgramReconciliationService::class)->fakturAmountsFromFinancial($financial);
         $baseEmail = strtolower(trim((string) $request->input('email'))) ?: ($masterDealer?->email ?: null);

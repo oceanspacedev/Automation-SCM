@@ -813,6 +813,7 @@ const msiDraftColumns = [
   { label: 'Remark I', field: 'program_name' },
   { label: 'Remark II', field: 'npwp_type' },
   { label: 'No. CN', field: 'cn_number' },
+  { label: 'No. ref', field: 'no_ref' },
   { label: 'TANGGAL INVOICE', field: 'invoice_date' },
   { label: 'ALAMAT', field: 'address', maxWidth: 'max-w-[240px]' },
 ];

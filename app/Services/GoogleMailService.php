@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\EmailAccount;
 use App\Models\GoogleToken;
 use App\Models\Invoice;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Exception;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\Mime\Address;
@@ -192,10 +191,8 @@ class GoogleMailService
     ): array {
         $accessToken = $this->getValidAccessToken();
 
-        // 1. Generate PDF attachment in memory
-        $pdfOutput = Pdf::loadView($invoice->templateView(), ['invoice' => $invoice])
-            ->setPaper('a4', 'portrait')
-            ->output();
+        // 1. Read cached PDF or generate and persist on demand
+        $pdfOutput = app(InvoiceGenerator::class)->storedOrRenderedPdf($invoice);
 
         // 2. Build MIME message RFC 2822 using Symfony Email
         $email = (new Email)

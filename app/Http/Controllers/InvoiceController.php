@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\GenerateInvoicePdfsJob;
 use App\Mail\InvoiceMail;
 use App\Models\Company;
 use App\Models\DataProgram;
+use App\Models\Dealer;
 use App\Models\Draft;
 use App\Models\EmailAccount;
 use App\Models\EmailLog;
@@ -20,7 +22,6 @@ use App\Services\GoogleMailService;
 use App\Services\InvoiceGenerator;
 use App\Services\InvoiceRegionSender;
 use App\Services\WhatsAppService;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -399,39 +400,68 @@ class InvoiceController extends Controller
             ], 422);
         }
 
+        $billToData = CustomerLookupService::getBillTo($billTo);
+        $cnNumbers = $drafts->pluck('cn_number')->map(fn ($cn) => trim((string) $cn))->filter()->unique()->values();
+        $usedInvoiceNumbers = [];
+        foreach ($cnNumbers->chunk(400) as $cnChunk) {
+            foreach (Invoice::withoutGlobalScopes(['area', 'brand'])->whereIn('invoice_number', $cnChunk->all())->pluck('invoice_number') as $existingCn) {
+                $usedInvoiceNumbers[trim((string) $existingCn)] = true;
+            }
+        }
+
+        $missingSalesDrafts = $drafts->filter(fn (Draft $d): bool => empty($d->dsa));
+        $dealerCodes = $missingSalesDrafts->flatMap(fn (Draft $d): array => array_filter([
+            $d->kode_bt,
+            Dealer::normalizeKodeBt($d->kode_bt),
+            $d->dealer_code,
+            Dealer::normalizeKodeBt($d->dealer_code),
+        ]))->unique()->values();
+        $preloadedDealers = collect();
+        foreach ($dealerCodes->chunk(400) as $codeChunk) {
+            $codes = $codeChunk->all();
+            $preloadedDealers = $preloadedDealers->merge(
+                Dealer::withoutGlobalScopes(['area', 'brand'])
+                    ->where(fn (Builder $q) => $q->whereIn('kode_bt', $codes)->orWhereIn('id_realme', $codes))
+                    ->get(['id', 'brand', 'kode_bt', 'id_realme', 'sales_person'])
+            );
+        }
+
         $successCount = 0;
         $failedCount = 0;
         $errors = [];
-        $dataPrograms = [];
+        $generatedDrafts = [];
+        $generatedInvoiceIds = [];
 
         foreach ($drafts as $draft) {
             try {
-                $this->generator->generate($draft, $billTo);
+                // PDF batch di-render di queue agar ratusan draft langsung selesai tanpa timeout HTTP
+                $invoice = $this->generator->generate($draft, $billTo, renderPdf: false, preloaded: [
+                    'bill_to' => $billToData,
+                    'dealers' => $preloadedDealers,
+                    'used_invoice_numbers' => $usedInvoiceNumbers,
+                ]);
+                $usedInvoiceNumbers[$invoice->invoice_number] = true;
+                $draft->forceFill(['status' => 'invoiced'])->syncOriginalAttribute('status');
+                $generatedInvoiceIds[] = $invoice->id;
+                $generatedDrafts[] = $draft;
                 $successCount++;
             } catch (Exception $e) {
                 $failedCount++;
                 $errors[] = "Draft #{$draft->id} ({$draft->dealer_name}): {$e->getMessage()}";
-
-                continue;
-            }
-
-            try {
-                $dataPrograms[] = $this->dpSyncService->syncDraftToDataProgram($draft->refresh(), false)['data_program'];
-            } catch (\Throwable $e) {
-                Log::warning("Auto sync invoiced draft #{$draft->id} to data program failed: ".$e->getMessage());
             }
         }
 
-        if (! empty($dataPrograms)) {
-            try {
-                $this->dpSyncService->pushDraftsToSpreadsheet($dataPrograms);
-            } catch (\Throwable $e) {
-                Log::warning('Batch push invoiced drafts to spreadsheet failed: '.$e->getMessage());
+        $dataPrograms = $this->dpSyncService->syncDraftsToDataProgram($generatedDrafts, true);
+
+        if ($generatedInvoiceIds !== []) {
+            $companyId = app(CompanyContext::class)->id();
+            foreach (array_chunk($generatedInvoiceIds, 25) as $chunk) {
+                GenerateInvoicePdfsJob::dispatch($chunk, $companyId);
             }
         }
 
         $message = "Berhasil menerbitkan {$successCount} invoice.";
-        if (! empty($dataPrograms)) {
+        if ($dataPrograms !== []) {
             $message .= ' '.count($dataPrograms).' data otomatis dikirim ke Data Program.';
         }
         if ($failedCount > 0) {
@@ -538,19 +568,13 @@ class InvoiceController extends Controller
      */
     public function downloadPdf($id)
     {
-        $invoice = Invoice::with('draft')->findOrFail($id);
+        $invoice = Invoice::with(['draft', 'company'])->findOrFail($id);
+        $this->generator->storedOrRenderedPdf($invoice);
 
-        if ($invoice->pdf_path && Storage::disk('public')->exists($invoice->pdf_path)) {
-            return Storage::disk('public')->download(
-                $invoice->pdf_path,
-                "{$invoice->invoice_number}.pdf"
-            );
-        }
-
-        $pdf = Pdf::loadView($invoice->templateView(), ['invoice' => $invoice])
-            ->setPaper('a4', 'portrait');
-
-        return $pdf->download("{$invoice->invoice_number}.pdf");
+        return Storage::disk('public')->download(
+            $invoice->pdf_path,
+            "{$invoice->invoice_number}.pdf"
+        );
     }
 
     /**

@@ -147,6 +147,10 @@
                   <label for="edit-inv-number" :class="labelClass">{{ isDraft ? 'No. CN *' : 'Nomor Invoice *' }}</label>
                   <input id="edit-inv-number" v-model="form.invoice_number" type="text" required :class="inputClass" />
                 </div>
+                <div v-if="isDraft && isMsi">
+                  <label for="edit-inv-no-ref" :class="labelClass">No. ref</label>
+                  <input id="edit-inv-no-ref" v-model="form.no_ref" type="text" placeholder="Contoh: 2612000090" :class="inputClass" />
+                </div>
                 <div>
                   <label for="edit-inv-date" :class="labelClass">Tanggal Invoice</label>
                   <input id="edit-inv-date" v-model="form.invoice_date" type="text" placeholder="YYYY-MM-DD / dd/mm/yyyy" :class="inputClass" />
@@ -264,6 +268,9 @@
 import { computed, reactive, ref, watch } from 'vue';
 import axios from 'axios';
 import { X as XIcon, AlertCircle as AlertCircleIcon, RefreshCw as RefreshCwIcon } from '@lucide/vue';
+import { companySlug } from '@/composables/useCompany';
+
+const isMsi = companySlug === 'msi';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -293,6 +300,7 @@ const taxPresets = [
 const form = reactive({
   invoice_number: '',
   cn_number: '',
+  no_ref: '',
   invoice_date: '',
   invoice_type: 'REGULAR',
   dealer_name: '',
@@ -333,6 +341,7 @@ watch(
     const support = Number(inv.support_amount || 0);
     form.invoice_number = isDraft.value ? (inv.cn_number || '') : (inv.invoice_number || '');
     form.cn_number = inv.cn_number || inv.invoice_number || '';
+    form.no_ref = inv.no_ref || '';
     form.invoice_date = inv.invoice_date || '';
     form.invoice_type = (inv.invoice_type || 'REGULAR').toUpperCase() === 'REGULER' ? 'REGULAR' : (inv.invoice_type || 'REGULAR');
     form.dealer_name = inv.dealer_name || '';
@@ -477,6 +486,7 @@ const submit = async () => {
 
     if (isDraft.value) {
       Object.assign(payload, {
+        no_ref: form.no_ref,
         kode_bt: form.kode_bt,
         region: form.region,
         dsa: form.dsa,

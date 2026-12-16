@@ -10,6 +10,7 @@ use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
 use App\Models\Region;
 use App\Models\TeamContact;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -1703,8 +1704,13 @@ class ProgramReconciliationService
         // catatan hasil pencocokan disimpan terpisah di 'match_note'
         $dataProgram->match_note = $keterangan;
 
-        // Salin data Bank, No. Rekening, Nama Pemilik Rekening & KTP dari Form Program MSI (walau status masih belum bisa potong)
-        if (! app(CompanyContext::class)->isLegacy()) {
+        // Salin tanggal pengisian form (KET TGL STATUS) serta data Bank, No. Rekening, Nama Pemilik Rekening & KTP dari Form Program MSI (walau status masih belum bisa potong)
+        $isMsi = (int) ($dataProgram->company_id ?: $submission->company_id ?: app(CompanyContext::class)->id()) !== 1;
+        if ($isMsi) {
+            if ($force || DataProgram::isBlankReference($dataProgram->msi_ket_tgl_status)) {
+                $dataProgram->msi_ket_tgl_status = $this->resolveMsiSubmissionDate($submission);
+            }
+
             $settlement = $submission->raw_data['settlement'] ?? null;
             if (is_array($settlement) && ($settlement['method'] ?? null) === 'transfer') {
                 if (filled($settlement['bank'] ?? null)) {
@@ -1724,7 +1730,7 @@ class ProgramReconciliationService
 
         $dataProgram->save();
 
-        if (! app(CompanyContext::class)->isLegacy() && $dataProgram->status_potong_purchase === 'BISA DI POTONG') {
+        if ($isMsi && $dataProgram->status_potong_purchase === 'BISA DI POTONG') {
             $this->applyMsiDirectSettlement($dataProgram, $submission);
         }
 
@@ -2206,5 +2212,23 @@ class ProgramReconciliationService
                 submission: $submission,
             );
         }
+    }
+
+    /**
+     * Format a Form Program submission timestamp ("d/m/Y H:i:s" or created_at) as MSI's M/d/Y grid date.
+     */
+    private function resolveMsiSubmissionDate(ProgramSubmission $submission): string
+    {
+        $raw = trim((string) $submission->submission_timestamp);
+        if ($raw !== '') {
+            foreach (['d/m/Y H:i:s', 'd/m/Y', 'Y-m-d H:i:s', 'Y-m-d'] as $format) {
+                try {
+                    return Carbon::createFromFormat($format, $raw)->format('n/j/Y');
+                } catch (\Throwable) {
+                }
+            }
+        }
+
+        return ($submission->created_at ?? now())->format('n/j/Y');
     }
 }

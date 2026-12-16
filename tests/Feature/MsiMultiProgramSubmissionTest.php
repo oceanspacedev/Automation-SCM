@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Area;
 use App\Models\ArContact;
+use App\Models\Company;
 use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\ProgramApprovalLog;
@@ -1065,6 +1066,146 @@ class MsiMultiProgramSubmissionTest extends TestCase
 
             $steps = app(ProgramApprovalFlow::class)->steps($dp, $dp->approvalLogs()->get(), scmName: 'TIM SCM MSI', taxName: 'TIM PAJAK MSI', apName: 'TIM AP MSI');
             $this->assertSame(['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'], collect($steps)->pluck('state')->all());
+        });
+    }
+
+    public function test_msi_ket_tgl_status_is_filled_from_form_submission_date_without_affecting_cv_top(): void
+    {
+        Storage::fake('public');
+        Cache::flush();
+
+        // Non-MSI (CV TOP): msi_ket_tgl_status harus tetap null setelah rekonsiliasi
+        $topDp = DataProgram::create([
+            'area' => 'jabar',
+            'kode_bt' => 'BT-TOP-99',
+            'dealer_name' => 'TOKO TOP STATUS',
+            'program_name' => 'PROGRAM TOP STATUS',
+            'region' => 'BIG BANDUNG',
+            'net_pay' => 500000,
+            'dpp' => 500000,
+            'wajib_pajak' => 'NON PKP',
+            'row_hash' => 'dp_top_status_test',
+        ]);
+        $topSub = ProgramSubmission::create([
+            'area' => 'jabar',
+            'submission_timestamp' => '05/12/2026 09:30:00',
+            'region' => 'BIG BANDUNG',
+            'id_real' => 'BT-TOP-99',
+            'dealer_name' => 'TOKO TOP STATUS',
+            'program_name' => 'PROGRAM TOP STATUS',
+            'sales_name' => 'SALES TOP',
+            'credit_note_url' => 'https://example.com/cn-top.pdf',
+            'agreement_url' => 'https://example.com/agr-top.pdf',
+            'net_pay' => 500000,
+            'dpp' => 500000,
+            'row_hash' => 'sub_top_status_test',
+        ]);
+
+        app(ProgramReconciliationService::class)->reconcileSingle($topDp, $topSub);
+        $this->assertNull($topDp->fresh()->msi_ket_tgl_status);
+
+        // MSI: msi_ket_tgl_status terisi M/d/Y dari submission_timestamp (05/12/2026 -> 12/5/2026, bukan 5/12/2026)
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA', 'default_brand' => 'itel']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            $msiDp = DataProgram::create([
+                'area' => 'jabar',
+                'brand' => 'itel',
+                'kode_bt' => '004.777',
+                'dealer_name' => 'TOKO MSI STATUS',
+                'program_name' => 'PROGRAM MSI STATUS',
+                'region' => 'BENGKULU',
+                'net_pay' => 105405,
+                'dpp' => 108108,
+                'wajib_pajak' => 'NON PKP',
+                'row_hash' => 'dp_msi_status_test',
+            ]);
+
+            $msiSub = ProgramSubmission::create([
+                'area' => 'jabar',
+                'brand' => 'itel',
+                'submission_timestamp' => '05/12/2026 09:30:00',
+                'region' => 'BENGKULU',
+                'id_real' => '004.777',
+                'dealer_name' => 'TOKO MSI STATUS',
+                'program_name' => 'PROGRAM MSI STATUS',
+                'sales_name' => 'ANGGA FRANSISKA',
+                'credit_note_url' => 'https://example.com/cn-msi.pdf',
+                'net_pay' => 105405,
+                'dpp' => 108108,
+                'row_hash' => 'sub_msi_status_test',
+            ]);
+
+            app(ProgramReconciliationService::class)->reconcileSingle($msiDp, $msiSub);
+            $this->assertSame('12/5/2026', $msiDp->fresh()->msi_ket_tgl_status);
+
+            // Jika kolom di grid diubah manual, reconcile ulang (force=false) tidak menimpanya
+            $msiDp->update(['msi_ket_tgl_status' => '12/6/2026']);
+            app(ProgramReconciliationService::class)->reconcileSingle($msiDp->fresh(), $msiSub, force: false);
+            $this->assertSame('12/6/2026', $msiDp->fresh()->msi_ket_tgl_status);
+
+            // Submit langsung via form publik MSI saat Data Program baru dibuat juga langsung mengisi tanggal hari ini (n/j/Y)
+            $this->travelTo('2026-12-15 16:50:00');
+            $dpForm = DataProgram::create([
+                'area' => 'jabar',
+                'brand' => 'itel',
+                'kode_bt' => '004.888',
+                'dealer_name' => 'TOKO FORM SUBMIT',
+                'program_name' => 'Key Model Sell Through Program',
+                'region' => 'JAMBI',
+                'net_pay' => 105405,
+                'dpp' => 108108,
+                'wajib_pajak' => 'NON PKP',
+                'row_hash' => 'dp_msi_form_submit_test',
+            ]);
+
+            config([
+                'services.openai_compatible.api_key' => 'test-key',
+                'services.openai_compatible.base_url' => 'https://ai.test/v1',
+                'services.wag.token' => 'fake-wag-token',
+            ]);
+
+            Http::fake([
+                'https://ai.test/*' => Http::response([
+                    'choices' => [[
+                        'message' => [
+                            'content' => json_encode([
+                                'dealer_name' => 'TOKO FORM SUBMIT',
+                                'program_name' => 'Key Model Sell Through Program',
+                                'incentive' => 120000,
+                                'dpp' => 108108,
+                                'nilai_pph' => 2703,
+                                'net_pay' => 105405,
+                                'has_stamp' => true,
+                                'has_signature' => true,
+                                'doc_validation' => [
+                                    'cn' => ['status' => 'valid', 'actual_type' => 'cn', 'message' => 'OK'],
+                                ],
+                            ]),
+                        ],
+                    ]],
+                ], 200),
+                '*' => Http::response(['success' => true], 200),
+            ]);
+
+            $this->postJson('/api/program-submissions/submit-form', [
+                'program_names' => ['Key Model Sell Through Program'],
+                'region' => 'JAMBI',
+                'id_real' => '004.888',
+                'dealer_name' => 'TOKO FORM SUBMIT',
+                'sales_name' => 'SALES JAMBI',
+                'email' => 'jambi@contoh.test',
+                'is_pkp' => '0',
+                'settlement_method' => 'potong',
+                'credit_note_file' => $this->createMinimalPdf('CN_MSI_TGL'),
+            ], ['X-Company' => 'msi', 'X-Brand' => 'itel'])
+                ->assertOk()
+                ->assertJsonPath('matched_count', 1);
+
+            $this->assertSame('12/15/2026', $dpForm->fresh()->msi_ket_tgl_status);
         });
     }
 }
