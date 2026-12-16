@@ -388,8 +388,8 @@ const isDppLainEligible = (npwpType, pphType) => {
   const npwp = String(npwpType || '').trim().toUpperCase();
   const pph = String(pphType || '').trim().toUpperCase();
   if (['BONUS', 'REFUND'].includes(npwp) || ['BONUS', 'REFUND'].includes(pph)) return false;
-  if (npwp.includes('NON PKP') || npwp.includes('NON-PKP') || npwp.includes('NON NPWP')) return false;
-  const pphNonPkp = pph.includes('NON PKP') || pph.includes('NON-PKP') || pph.includes('NON NPWP');
+  if (npwp.includes('NON PKP') || npwp.includes('NON-PKP') || npwp.includes('NON NPWP') || npwp.includes('BADAN NON') || npwp === 'NON') return false;
+  const pphNonPkp = pph.includes('NON PKP') || pph.includes('NON-PKP') || pph.includes('NON NPWP') || pph.includes('BADAN NON') || pph === 'NON';
   if (npwp.includes('BADAN') || npwp.includes('PKP')) return true;
   return !pphNonPkp && (pph.includes('BADAN') || pph.includes('PKP'));
 };
