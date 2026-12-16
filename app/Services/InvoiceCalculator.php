@@ -126,12 +126,20 @@ class InvoiceCalculator
             return false;
         }
 
-        $isNonPkp = str_contains($npwp, 'NON PKP') || str_contains($npwp, 'NON-PKP') || str_contains($npwp, 'NON NPWP');
+        $isNonPkp = str_contains($npwp, 'NON PKP')
+            || str_contains($npwp, 'NON-PKP')
+            || str_contains($npwp, 'NON NPWP')
+            || str_contains($npwp, 'BADAN NON')
+            || $npwp === 'NON';
         if ($isNonPkp) {
             return false;
         }
 
-        $isPphNonPkp = str_contains($pph, 'NON PKP') || str_contains($pph, 'NON-PKP') || str_contains($pph, 'NON NPWP');
+        $isPphNonPkp = str_contains($pph, 'NON PKP')
+            || str_contains($pph, 'NON-PKP')
+            || str_contains($pph, 'NON NPWP')
+            || str_contains($pph, 'BADAN NON')
+            || $pph === 'NON';
 
         if (str_contains($npwp, 'BADAN') || str_contains($npwp, 'PKP')) {
             return true;

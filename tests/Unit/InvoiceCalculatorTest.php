@@ -36,14 +36,15 @@ class InvoiceCalculatorTest extends TestCase
 
     public function test_calculate_badan_non_pph_2_percent(): void
     {
+        // BADAN NON (Badan Non-PKP) -> DPP Lain = 0, PPN = 0, PPh 23 = 2%, Netpay = DPP - PPh
         $res = $this->calculator->calculateFromValues(10000000, 'BADAN NON', 'BADAN NON');
 
         $this->assertEquals(0.02, $res['pph_rate']);
         $this->assertEquals(9009009, $res['dpp']);
-        $this->assertEquals(8258258, $res['dpp_lain']);
-        $this->assertEquals(990991, $res['ppn']);
+        $this->assertEquals(0, $res['dpp_lain']);
+        $this->assertEquals(0, $res['ppn']);
         $this->assertEquals(180180, $res['pph']);
-        $this->assertEquals(9819820, $res['netpay']);
+        $this->assertEquals(8828829, $res['netpay']);
     }
 
     public function test_calculate_pribadi_pph_2_point_5_percent(): void

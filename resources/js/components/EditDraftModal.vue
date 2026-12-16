@@ -6,25 +6,25 @@
         class="fixed inset-0 z-50 flex items-center justify-center p-4"
         @click.self="close"
       >
-        <div class="absolute inset-0 bg-slate-900/40 backdrop-blur-xs" @click="close" />
+        <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-xs" @click="close" />
 
         <div
-          class="relative z-10 w-full max-w-2xl flex flex-col max-h-[90vh] bg-white rounded-xl shadow-xl border border-gray-200 overflow-hidden"
+          class="relative z-10 w-full max-w-2xl flex flex-col max-h-[90vh] bg-white dark:bg-[#131D2F] rounded-xl shadow-2xl border border-gray-200 dark:border-[#243046] overflow-hidden"
           role="dialog"
           aria-modal="true"
         >
           <!-- Header -->
-          <div class="px-6 py-4 border-b border-gray-100 flex items-start justify-between gap-4 shrink-0">
+          <div class="px-6 py-4 border-b border-gray-100 dark:border-[#243046] flex items-start justify-between gap-4 shrink-0">
             <div class="min-w-0">
-              <h3 class="text-sm font-semibold text-gray-900">Edit Draft Invoice</h3>
-              <p class="mt-0.5 text-xs text-gray-500 truncate">
+              <h3 class="text-sm font-semibold text-gray-900 dark:text-slate-100">Edit Draft Invoice</h3>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-slate-400 truncate">
                 {{ draft.cn_number ? `CN ${draft.cn_number}` : `Draft #${draft.no || draft.id}` }} · {{ draft.dealer_name }}
               </p>
             </div>
             <button
               type="button"
               @click="close"
-              class="p-1 -m-1 text-gray-400 hover:text-gray-600 rounded-md hover:bg-gray-100 transition cursor-pointer shrink-0"
+              class="p-1 -m-1 text-gray-400 hover:text-gray-600 dark:text-slate-400 dark:hover:text-slate-100 rounded-md hover:bg-gray-100 dark:hover:bg-[#1E2B3E] transition cursor-pointer shrink-0"
               title="Tutup"
             >
               <XIcon class="w-4 h-4" />
@@ -34,7 +34,7 @@
           <!-- Form -->
           <form @submit.prevent="submit" class="flex flex-col flex-1 min-h-0">
             <div class="px-6 py-5 space-y-5 overflow-y-auto text-xs">
-              <div v-if="errorMessage" class="p-3 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-2">
+              <div v-if="errorMessage" class="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-200 border border-rose-200 dark:border-rose-800/60 flex items-center gap-2">
                 <AlertCircleIcon class="w-4 h-4 shrink-0" />
                 <span>{{ errorMessage }}</span>
               </div>
@@ -42,17 +42,17 @@
               <!-- Section 1: Pajak & Nominal -->
               <div class="space-y-3">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="font-semibold text-gray-800">Nilai Support &amp; Pajak</span>
+                  <span class="font-semibold text-gray-800 dark:text-slate-100">Nilai Support &amp; Pajak</span>
                   <button
                     type="button"
                     @click="recalculateTaxes"
-                    class="text-[11px] font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                    class="text-[11px] font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:underline cursor-pointer"
                   >
                     Hitung Otomatis dari Support
                   </button>
                 </div>
 
-                <!-- 5 Pilihan Kategori Pajak CV TOP (clean, tanpa warna hitam pekat) -->
+                <!-- 5 Pilihan Kategori Pajak CV TOP (clean, nyaman di light & dark mode) -->
                 <div class="flex flex-wrap gap-1.5">
                   <button
                     v-for="preset in taxPresets"
@@ -62,8 +62,8 @@
                     :class="[
                       'h-7 px-2.5 rounded-lg border text-[11px] font-medium transition cursor-pointer',
                       isActivePreset(preset)
-                        ? 'bg-blue-50 text-blue-700 border-blue-400 shadow-2xs'
-                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50 hover:text-gray-900',
+                        ? 'bg-blue-50 text-blue-700 border-blue-400 dark:bg-blue-500/20 dark:text-blue-300 dark:border-blue-500/70 shadow-2xs'
+                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50 hover:text-gray-900 dark:bg-[#162032] dark:text-slate-300 dark:border-[#29384F] dark:hover:bg-[#1E2B3E] dark:hover:text-white',
                     ]"
                     :title="preset.hint"
                   >
@@ -117,7 +117,7 @@
                   </div>
                 </div>
 
-                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 rounded-lg bg-slate-50/80 border border-slate-200/80 p-3">
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 rounded-lg bg-gray-50 dark:bg-[#0E1626] border border-gray-200 dark:border-[#243046] p-3">
                   <div>
                     <label for="edit-draft-dpp" :class="labelClass">DPP</label>
                     <input id="edit-draft-dpp" v-model.number="form.dpp" type="number" step="any" min="0" :class="[inputClass, 'tabular-nums']" @input="updateNetpayFromTaxFields" />
@@ -136,16 +136,16 @@
                   </div>
                   <div class="col-span-2 sm:col-span-1">
                     <label for="edit-draft-netpay" :class="labelClass">Total Netpay</label>
-                    <input id="edit-draft-netpay" v-model.number="form.netpay" type="number" step="any" min="0" :class="[inputClass, 'font-semibold text-blue-700 tabular-nums']" />
+                    <input id="edit-draft-netpay" v-model.number="form.netpay" type="number" step="any" min="0" :class="[inputClass, 'font-semibold text-blue-700 dark:text-blue-400 tabular-nums']" />
                   </div>
                 </div>
               </div>
 
-              <hr class="border-gray-100" />
+              <hr class="border-gray-100 dark:border-[#243046]" />
 
               <!-- Section 2: Informasi Dealer & Dokumen -->
               <div class="space-y-3">
-                <span class="block font-semibold text-gray-800">Informasi Dealer &amp; Dokumen</span>
+                <span class="block font-semibold text-gray-800 dark:text-slate-100">Informasi Dealer &amp; Dokumen</span>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label for="edit-draft-cn" :class="labelClass">No. Credit Note (CN)</label>
@@ -209,11 +209,11 @@
                 </div>
               </div>
 
-              <hr class="border-gray-100" />
+              <hr class="border-gray-100 dark:border-[#243046]" />
 
               <!-- Section 3: Program & Kontak -->
               <div class="space-y-3">
-                <span class="block font-semibold text-gray-800">Program &amp; Kontak</span>
+                <span class="block font-semibold text-gray-800 dark:text-slate-100">Program &amp; Kontak</span>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label for="edit-draft-program" :class="labelClass">Nama Program</label>
@@ -244,19 +244,19 @@
             </div>
 
             <!-- Footer -->
-            <div class="px-6 py-3.5 border-t border-gray-100 flex items-center justify-end gap-2 shrink-0 bg-gray-50/70">
+            <div class="px-6 py-3.5 border-t border-gray-100 dark:border-[#243046] flex items-center justify-end gap-2 shrink-0 bg-gray-50/70 dark:bg-[#0E1626]">
               <button
                 type="button"
                 @click="close"
                 :disabled="saving"
-                class="h-8.5 px-3.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-medium text-gray-700 cursor-pointer transition disabled:opacity-50"
+                class="h-8.5 px-3.5 rounded-lg border border-gray-300 dark:border-[#2A3950] bg-white dark:bg-[#162032] hover:bg-gray-50 dark:hover:bg-[#1E2B3E] text-xs font-medium text-gray-700 dark:text-slate-200 cursor-pointer transition disabled:opacity-50"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 :disabled="saving"
-                class="h-8.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer transition shadow-2xs disabled:opacity-50 inline-flex items-center gap-1.5"
+                class="h-8.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-medium cursor-pointer transition shadow-2xs disabled:opacity-50 inline-flex items-center gap-1.5"
               >
                 <span v-if="saving" class="inline-block w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin"></span>
                 <span>{{ saving ? 'Menyimpan...' : 'Simpan Perubahan' }}</span>
@@ -281,9 +281,9 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'updated']);
 
-const labelClass = 'block text-[11px] font-medium text-gray-600 mb-1';
-const inputClass = 'h-8.5 w-full rounded-lg border border-gray-300 bg-white px-2.5 text-xs text-gray-800 placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition';
-const selectClass = 'h-8.5 w-full rounded-lg border border-gray-300 bg-white px-2.5 pr-7 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 appearance-none cursor-pointer transition';
+const labelClass = 'block text-[11px] font-medium text-gray-600 dark:text-slate-300 mb-1';
+const inputClass = 'h-8.5 w-full rounded-lg border border-gray-300 dark:border-[#2A3950] bg-white dark:bg-[#0F172A] px-2.5 text-xs text-gray-800 dark:text-slate-100 placeholder:text-gray-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition';
+const selectClass = 'h-8.5 w-full rounded-lg border border-gray-300 dark:border-[#2A3950] bg-white dark:bg-[#0F172A] px-2.5 pr-7 text-xs text-gray-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 appearance-none cursor-pointer transition';
 
 const saving = ref(false);
 const errorMessage = ref('');
@@ -322,7 +322,7 @@ const taxPresets = [
   { value: 'PRIBADI', label: 'Pribadi (2,5%)', npwp_type: 'PRIBADI', pph_type: 'PRIBADI', hint: 'DPP = Gross / 1.11, tanpa PPN, PPh 2,5%' },
   { value: 'PRIBADI PKP', label: 'Pribadi PKP (2,5%)', npwp_type: 'PRIBADI PKP', pph_type: 'PRIBADI', hint: 'DPP = Gross / 1.11, DPP Lain = 11/12, PPN 12%, PPh 2,5%' },
   { value: 'BONUS', label: 'Bonus (15%)', npwp_type: 'BONUS', pph_type: 'BONUS', hint: 'DPP = Gross, tanpa PPN, PPh 15%' },
-  { value: 'BADAN NON', label: 'Badan Non (2%)', npwp_type: 'BADAN NON', pph_type: 'BADAN NON', hint: 'DPP = Gross / 1.11, DPP Lain = 11/12, PPN 12%, PPh 2%' },
+  { value: 'BADAN NON', label: 'Badan Non (2%)', npwp_type: 'BADAN NON', pph_type: 'BADAN NON', hint: 'DPP = Gross / 1.11, tanpa PPN, PPh 2%' },
 ];
 
 const npwpTypeOptions = computed(() => {
@@ -387,7 +387,12 @@ const determinePphRate = (pphType) => {
 const isDppLainEligible = (npwpType, pphType) => {
   const npwp = String(npwpType || '').trim().toUpperCase();
   const pph = String(pphType || '').trim().toUpperCase();
-  return npwp.includes('BADAN') || npwp.includes('PKP') || pph.includes('BADAN') || pph.includes('PKP');
+  if (['BONUS', 'REFUND'].includes(npwp) || ['BONUS', 'REFUND'].includes(pph)) return false;
+  if (npwp.includes('NON PKP') || npwp.includes('NON-PKP') || npwp.includes('NON NPWP') || npwp.includes('BADAN NON') || npwp === 'NON') return false;
+  const isPphNonPkp = pph.includes('NON PKP') || pph.includes('NON-PKP') || pph.includes('NON NPWP') || pph.includes('BADAN NON') || pph === 'NON';
+  if (npwp.includes('BADAN') || npwp.includes('PKP')) return true;
+  if (!isPphNonPkp && (pph.includes('BADAN') || pph.includes('PKP'))) return true;
+  return false;
 };
 
 // Ikuti rumus persis InvoiceCalculator::calculateFromValues() CV TOP
@@ -395,9 +400,9 @@ const recalculateTaxes = () => {
   const support = Number(form.support_amount) || 0;
   const npwp = String(form.npwp_type || '').trim().toUpperCase();
   const pphType = String(form.pph_type || '').trim().toUpperCase();
-  const pphRate = determinePphRate(pphType);
+  const pphRate = (npwp === 'BONUS' || pphType === 'BONUS') ? 0.15 : determinePphRate(pphType);
 
-  const dpp = pphType === 'BONUS' ? support : Math.round(support / 1.11);
+  const dpp = (npwp === 'BONUS' || pphType === 'BONUS') ? support : Math.round(support / 1.11);
   const dppLain = isDppLainEligible(npwp, pphType) ? Math.round((dpp * 11) / 12) : 0;
   const ppn = Math.round(dppLain * 0.12);
   const pph = Math.round(dpp * pphRate);
