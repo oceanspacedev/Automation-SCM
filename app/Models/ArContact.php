@@ -10,7 +10,8 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * AR sebuah area (Jawa Barat / Jawa Tengah), satu per area: penerima WA "dealer setuju dipotong" dari telemarketing.
+ * Staff AR penerima WhatsApp klaim yang disetujui: bisa satu AR untuk seluruh area (regions = null)
+ * atau beberapa staff AR dengan pembagian region masing-masing dalam satu area (mis. Nasional PT MSI).
  */
 class ArContact extends Model
 {
@@ -22,17 +23,116 @@ class ArContact extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
+        'regions' => 'array',
         'is_active' => 'boolean',
     ];
 
     /**
-     * The active AR of the area (null: the area has none, so the default AR number is used).
+     * Normalize a single region name for consistent storage and matching.
      */
-    public static function forArea(Area $area): ?self
+    public static function normalizeRegion(?string $region): ?string
     {
-        return static::withoutGlobalScope('area')
+        $normalized = strtoupper(trim(preg_replace('/\s+/', ' ', (string) $region) ?? ''));
+
+        if ($normalized === '' || $normalized === '-') {
+            return null;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Normalize a list of region names into a deduplicated uppercase array (null means all regions).
+     *
+     * @param  array<int, mixed>|null  $regions
+     * @return list<string>|null
+     */
+    public static function normalizeRegions(?array $regions): ?array
+    {
+        if ($regions === null) {
+            return null;
+        }
+
+        $normalized = [];
+        foreach ($regions as $region) {
+            $value = self::normalizeRegion(is_scalar($region) ? (string) $region : null);
+            if ($value !== null && ! in_array($value, $normalized, true)) {
+                $normalized[] = $value;
+            }
+        }
+
+        return $normalized === [] ? null : $normalized;
+    }
+
+    /**
+     * Whether this AR handles all regions in its area (catch-all).
+     */
+    public function handlesAllRegions(): bool
+    {
+        return self::normalizeRegions($this->regions) === null;
+    }
+
+    /**
+     * Normalized region list handled by this AR (empty list when handling all regions).
+     *
+     * @return list<string>
+     */
+    public function normalizedRegions(): array
+    {
+        return self::normalizeRegions($this->regions) ?? [];
+    }
+
+    /**
+     * The active AR for an area and optional region(s):
+     * 1) Active AR explicitly assigned to one of the given regions (exact match, then BIG-prefix-tolerant match).
+     * 2) Active catch-all AR for the area (regions is null / empty).
+     * 3) Null if no matching active AR exists (callers fall back to the default AR number).
+     */
+    public static function forArea(Area $area, ?string ...$regions): ?self
+    {
+        $contacts = static::withoutGlobalScope('area')
             ->where('area', $area->value)
             ->where('is_active', true)
-            ->first();
+            ->orderBy('id')
+            ->get();
+
+        if ($contacts->isEmpty()) {
+            return null;
+        }
+
+        $candidates = [];
+        foreach ($regions as $region) {
+            $normalized = self::normalizeRegion($region);
+            if ($normalized !== null && ! in_array($normalized, $candidates, true)) {
+                $candidates[] = $normalized;
+            }
+        }
+
+        if ($candidates !== []) {
+            foreach ($contacts as $contact) {
+                $assigned = $contact->normalizedRegions();
+                if ($assigned !== [] && array_intersect($candidates, $assigned) !== []) {
+                    return $contact;
+                }
+            }
+
+            $stripBig = static fn (string $value): string => trim((string) preg_replace('/^BIG\s+/u', '', $value));
+            $strippedCandidates = array_values(array_unique(array_map($stripBig, $candidates)));
+
+            foreach ($contacts as $contact) {
+                $assigned = $contact->normalizedRegions();
+                if ($assigned === []) {
+                    continue;
+                }
+                $strippedAssigned = array_map($stripBig, $assigned);
+                if (array_intersect($strippedCandidates, $strippedAssigned) !== []) {
+                    return $contact;
+                }
+            }
+
+            return $contacts->first(fn (self $contact): bool => $contact->handlesAllRegions());
+        }
+
+        return $contacts->first(fn (self $contact): bool => $contact->handlesAllRegions()) ?? $contacts->first();
     }
 }

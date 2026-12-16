@@ -792,8 +792,8 @@ class WhatsAppService
      */
     public function sendProgramClaimNotificationToAr(ProgramSubmission $submission, ?string $overridePhone = null): array
     {
-        // AR tujuan: AR area pengajuan (Jawa Barat / Jawa Tengah) di Master AR; area tanpa AR aktif memakai nomor AR default
-        $arContact = $overridePhone ? null : ArContact::forArea($submission->areaEnum());
+        // AR tujuan: AR region/area pengajuan di Master AR; bila tidak ada AR aktif yang menangani, pakai nomor AR default
+        $arContact = $overridePhone ? null : ArContact::forArea($submission->areaEnum(), $submission->region);
         $phone = $overridePhone ?: ($arContact?->whatsapp ?: config('services.wag.ar_phone', '081224290502'));
         $cleanPhone = $this->formatPhone($phone);
 
@@ -1084,8 +1084,8 @@ class WhatsAppService
      */
     public function sendDataProgramClaimNotificationToAr(DataProgram $dp, ?string $overridePhone = null): array
     {
-        // AR tujuan: AR area baris (Jawa Barat / Jawa Tengah) di Master AR; area tanpa AR aktif memakai nomor AR default
-        $arContact = $overridePhone ? null : ArContact::forArea($dp->areaEnum());
+        // AR tujuan: AR region/area baris di Master AR; bila tidak ada AR aktif yang menangani, pakai nomor AR default
+        $arContact = $overridePhone ? null : ArContact::forArea($dp->areaEnum(), $dp->region, $dp->big_region);
         $phone = $overridePhone ?: ($arContact?->whatsapp ?: config('services.wag.ar_phone', '081224290502'));
         $cleanPhone = $this->formatPhone($phone);
 
