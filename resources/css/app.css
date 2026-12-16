@@ -35,6 +35,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 .dark {
+    color-scheme: dark;
     --color-background: #0B1120;
     --color-foreground: #E2E8F0;
     --color-card: #131D2F;
