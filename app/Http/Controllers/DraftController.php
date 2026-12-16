@@ -95,7 +95,20 @@ class DraftController extends Controller
         $perPage = min((int) $request->input('per_page', 15), 100);
         $drafts = $query->orderByDesc('id')->paginate($perPage);
 
-        return response()->json($drafts);
+        $programOptions = Draft::query()
+            ->whereNotNull('program_name')
+            ->where('program_name', '!=', '')
+            ->distinct()
+            ->orderBy('program_name')
+            ->pluck('program_name')
+            ->values();
+
+        return response()->json([
+            ...$drafts->toArray(),
+            'filter_options' => [
+                'programs' => $programOptions,
+            ],
+        ]);
     }
 
     /**
