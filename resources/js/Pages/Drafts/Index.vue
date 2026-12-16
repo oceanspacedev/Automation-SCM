@@ -77,14 +77,68 @@
     <div class="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
       <!-- Toolbar (Search & Filter like Filament) -->
       <div class="p-3 sm:px-4 sm:py-3.5 border-b border-gray-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <!-- Left: Quick Selection Info -->
-        <div class="flex items-center gap-2 text-xs" :class="selectedIds.length === 0 && 'hidden sm:flex'">
-          <span v-if="selectedIds.length > 0" class="font-medium text-gray-900 bg-gray-100 px-2.5 py-1 rounded-md">
-            {{ selectedIds.length }} draft terpilih
-          </span>
-          <span v-else class="text-gray-400 text-xs">
-            Daftar draft invoice hasil import Excel
-          </span>
+        <!-- Left: Quick Selection Info / Status Quick Filters (identik gaya Invoices) -->
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <template v-if="selectedIds.length > 0">
+            <span class="font-medium text-gray-900 bg-gray-100 px-2.5 py-1 rounded-md tabular-nums">
+              {{ selectedIds.length }} draft terpilih
+            </span>
+            <button
+              v-if="canEdit && !isAllMatchingReadySelected && matchingReadyIds.length > 0"
+              type="button"
+              @click="selectAllMatchingReady"
+              class="text-xs font-medium text-gray-700 hover:text-gray-950 underline underline-offset-2 cursor-pointer whitespace-nowrap"
+              title="Pilih semua draft belum terbit invoice di seluruh halaman sesuai filter aktif"
+            >
+              Pilih semua {{ matchingReadyIds.length }} belum terbit
+            </button>
+            <span
+              v-else-if="matchingReadyIds.length > 0"
+              class="text-xs text-gray-500 whitespace-nowrap"
+            >
+              Semua ({{ matchingReadyIds.length }}) terpilih
+            </span>
+          </template>
+          <div v-else class="flex items-center gap-1.5 overflow-x-auto">
+            <button
+              type="button"
+              @click="setStatusFilter('')"
+              :class="[
+                'h-8 px-3 rounded-lg text-xs font-medium transition cursor-pointer select-none whitespace-nowrap bg-white border',
+                !filters.status
+                  ? 'border-gray-900 text-gray-950 font-semibold shadow-2xs'
+                  : 'border-gray-200 text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+              ]"
+            >
+              Semua
+            </button>
+            <button
+              type="button"
+              @click="setStatusFilter('ready')"
+              :class="[
+                'h-8 px-3 rounded-lg text-xs font-medium transition cursor-pointer select-none whitespace-nowrap bg-white border',
+                filters.status === 'ready'
+                  ? 'border-gray-900 text-gray-950 font-semibold shadow-2xs'
+                  : 'border-gray-200 text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+              ]"
+              title="Tampilkan draft yang belum diterbitkan menjadi invoice"
+            >
+              Belum Terbit
+            </button>
+            <button
+              type="button"
+              @click="setStatusFilter('invoiced')"
+              :class="[
+                'h-8 px-3 rounded-lg text-xs font-medium transition cursor-pointer select-none whitespace-nowrap bg-white border',
+                filters.status === 'invoiced'
+                  ? 'border-gray-900 text-gray-950 font-semibold shadow-2xs'
+                  : 'border-gray-200 text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+              ]"
+              title="Tampilkan draft yang sudah diterbitkan menjadi invoice"
+            >
+              Sudah Terbit
+            </button>
+          </div>
         </div>
 
         <!-- Right: Direct Filter Dropdowns, Search Box & Filter Popover; di layar kecil cari di atas, wilayah & program berdampingan -->
@@ -196,16 +250,16 @@
 
               <!-- Status Filter -->
               <div class="space-y-1">
-                <label class="text-[11px] font-medium text-gray-700">Status</label>
+                <label class="text-[11px] font-medium text-gray-700">Status Terbit</label>
                 <select
                   v-model="filters.status"
                   @change="fetchDrafts(1)"
                   class="w-full h-8 px-2.5 text-xs rounded-lg border border-gray-300 bg-white text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-950 cursor-pointer"
                 >
                   <option value="">Semua Status</option>
-                  <option value="ready">Ready</option>
+                  <option value="ready">Belum Terbit (Ready)</option>
+                  <option value="invoiced">Sudah Terbit (Invoiced)</option>
                   <option value="error">Error</option>
-                  <option value="invoiced">Invoiced</option>
                 </select>
               </div>
 
@@ -232,16 +286,26 @@
           Belum ada data draft.<template v-if="canEdit"> Silakan klik tombol <strong>Import</strong>.</template>
         </div>
         <template v-else>
-          <label v-if="canEdit && selectableDrafts.length > 0" class="px-4 py-2.5 border-b border-gray-100 flex items-center gap-3 text-xs text-gray-600 cursor-pointer">
-            <input
-              type="checkbox"
-              :checked="isAllSelected"
-              :indeterminate="isIndeterminate"
-              @change="toggleSelectAll"
-              class="rounded border-gray-300 text-gray-900 focus:ring-0 w-4 h-4 cursor-pointer"
-            />
-            <span>Pilih semua draft Ready</span>
-          </label>
+          <div v-if="canEdit && (selectableDrafts.length > 0 || matchingReadyIds.length > 0)" class="px-4 py-2.5 border-b border-gray-100 flex items-center justify-between gap-2 text-xs text-gray-600">
+            <label v-if="selectableDrafts.length > 0" class="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                :checked="isAllSelected"
+                :indeterminate="isIndeterminate"
+                @change="toggleSelectAll"
+                class="rounded border-gray-300 text-gray-900 focus:ring-0 w-4 h-4 cursor-pointer"
+              />
+              <span>Halaman ini ({{ selectableDrafts.length }})</span>
+            </label>
+            <button
+              v-if="matchingReadyIds.length > selectableDrafts.length && !isAllMatchingReadySelected"
+              type="button"
+              @click="selectAllMatchingReady"
+              class="text-xs font-medium text-gray-700 hover:text-gray-950 underline underline-offset-2 cursor-pointer ml-auto"
+            >
+              Pilih semua ({{ matchingReadyIds.length }})
+            </button>
+          </div>
 
           <ul class="divide-y divide-gray-100">
             <li
@@ -848,6 +912,7 @@ const showEditModal = ref(false);
 const editingDraft = ref(null);
 const isFilterOpen = ref(false);
 const selectedIds = ref([]);
+const matchingReadyIds = ref([]);
 const generatingId = ref(null);
 const generatingBatch = ref(false);
 const generatingAll = ref(false);
@@ -900,6 +965,23 @@ const isIndeterminate = computed(() => {
   const selectedCount = selectableDrafts.value.filter(d => selectedIds.value.includes(d.id)).length;
   return selectedCount > 0 && selectedCount < selectableDrafts.value.length;
 });
+
+const isAllMatchingReadySelected = computed(() => {
+  if (matchingReadyIds.value.length === 0) return false;
+  const selectedSet = new Set(selectedIds.value);
+  return matchingReadyIds.value.every((id) => selectedSet.has(id));
+});
+
+const selectAllMatchingReady = () => {
+  if (matchingReadyIds.value.length === 0) return;
+  selectedIds.value = Array.from(new Set([...selectedIds.value, ...matchingReadyIds.value]));
+};
+
+const setStatusFilter = (status) => {
+  if (filters.status === status) return;
+  filters.status = status;
+  fetchDrafts(1);
+};
 
 const toggleSelectAll = (e) => {
   if (e.target.checked) {
@@ -1001,6 +1083,7 @@ const fetchDrafts = async (page = 1, { silent = false } = {}) => {
     const res = await axios.get('/api/drafts', { params });
     if (!isLatest()) return;
     drafts.value = res.data.data;
+    matchingReadyIds.value = Array.isArray(res.data?.ready_ids) ? res.data.ready_ids : [];
     if (Array.isArray(res.data?.filter_options?.programs)) {
       programOptions.value = res.data.filter_options.programs;
     }
@@ -1028,6 +1111,7 @@ const resetFilters = () => {
   filters.invoice_type = '';
   filters.status = '';
   filters.date = '';
+  selectedIds.value = [];
   isFilterOpen.value = false;
   fetchDrafts(1);
 };
