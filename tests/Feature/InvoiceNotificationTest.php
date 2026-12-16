@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendInvoiceBatchJob;
 use App\Mail\InvoiceMail;
 use App\Models\DataProgram;
 use App\Models\Dealer;
@@ -15,6 +16,7 @@ use App\Services\InvoiceGenerator;
 use App\Services\WhatsAppService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
@@ -595,5 +597,69 @@ class InvoiceNotificationTest extends TestCase
         ])->assertOk()->assertJson(['success' => true, 'updated' => 1]);
 
         $this->assertSame('read', $deliveredLog->fresh()->provider_status);
+    }
+
+    public function test_async_batch_send_runs_in_background_reports_status_and_blocks_duplicate_runs(): void
+    {
+        $this->fakeInvoiceChannels();
+        Cache::forget(SendInvoiceBatchJob::statusKey('jabar', 'realme'));
+
+        Dealer::create(['kode_bt' => 'BT07238', 'dealer_name' => '6003 MOBILE', 'telemarketing' => 'Tele Bandung', 'telemarketing_phone' => '081111111111']);
+        Dealer::create(['kode_bt' => 'BT07184', 'dealer_name' => '888 CELL', 'telemarketing' => 'Tele Cirebon', 'telemarketing_phone' => '082222222222']);
+
+        $inv1 = $this->regionInvoice('BANDUNG', 'BT07238', '6003 MOBILE', 'CN-ASYNC-001', 'mobile6003@example.com');
+        $inv2 = $this->regionInvoice('CIREBON', 'BT07184', '888 CELL', 'CN-ASYNC-002', 'cell888@example.com');
+
+        $this->postJson('/api/invoices/send-batch', [
+            'ids' => [$inv1->id, $inv2->id],
+            'async' => true,
+        ])
+            ->assertAccepted()
+            ->assertJsonPath('queued', true)
+            ->assertJsonPath('status.state', 'done')
+            ->assertJsonPath('status.result.sent', 2)
+            ->assertJsonPath('status.result.failed', 0);
+
+        $this->getJson('/api/invoices/send-status')
+            ->assertOk()
+            ->assertJsonPath('status.state', 'done')
+            ->assertJsonPath('status.result.sent', 2);
+
+        $inv1->refresh();
+        $inv2->refresh();
+        $this->assertSame('sent', $inv1->status);
+        $this->assertNotNull($inv1->email_sent_at);
+        $this->assertNotNull($inv1->whatsapp_sent_at);
+        $this->assertSame('sent', $inv2->status);
+        $this->assertNotNull($inv2->email_sent_at);
+        $this->assertNotNull($inv2->whatsapp_sent_at);
+
+        // Concurrent batch send while another job is running returns 409 Conflict instead of double-sending
+        Cache::forever(SendInvoiceBatchJob::statusKey('jabar', 'realme'), [
+            'state' => 'running',
+            'total' => 65,
+            'job' => 'active-job-token',
+            'updated_at' => now()->toIso8601String(),
+        ]);
+
+        $inv3 = $this->regionInvoice('BANDUNG', 'BT07238', '6003 MOBILE', 'CN-ASYNC-003', 'mobile6003@example.com');
+
+        $this->postJson('/api/invoices/send-batch', [
+            'ids' => [$inv3->id],
+            'async' => true,
+        ])
+            ->assertStatus(409)
+            ->assertJsonPath('status.state', 'running');
+
+        // Clearing active status allows quick-send-all async to process remaining unsent invoice
+        Cache::forget(SendInvoiceBatchJob::statusKey('jabar', 'realme'));
+
+        $this->postJson('/api/invoices/quick-send-all', ['async' => true])
+            ->assertAccepted()
+            ->assertJsonPath('queued', true)
+            ->assertJsonPath('status.state', 'done')
+            ->assertJsonPath('status.result.sent', 1);
+
+        $this->assertSame('sent', $inv3->refresh()->status);
     }
 }

@@ -589,9 +589,9 @@ class DraftDataProgramSyncTest extends TestCase
         $this->assertEquals(20000.0, (float) $dp->nilai_pph);
     }
 
-    public function test_editing_draft_rejects_duplicate_cn_number_and_blocks_cv_top(): void
+    public function test_editing_draft_rejects_duplicate_cn_number_and_allows_cv_top(): void
     {
-        // CV TOP SELULAR dilarang menggunakan endpoint edit draft (khusus MSI)
+        // CV TOP SELULAR juga dapat menggunakan endpoint edit draft (ganti Jenis NPWP dll.)
         $topDraft = Draft::create([
             'cn_number' => 'CN-DRAFT-TOP-1',
             'dealer_name' => 'DEALER TOP',
@@ -600,8 +600,10 @@ class DraftDataProgramSyncTest extends TestCase
             'invoice_type' => 'DSA',
             'status' => 'ready',
         ]);
-        $this->putJson("/api/drafts/{$topDraft->id}", ['npwp_type' => 'BONUS'])
-            ->assertForbidden();
+        $this->putJson("/api/drafts/{$topDraft->id}", ['npwp_type' => 'BONUS', 'pph_type' => 'BONUS'])
+            ->assertOk()
+            ->assertJsonPath('draft.npwp_type', 'BONUS')
+            ->assertJsonPath('draft.status', 'ready');
 
         $msi = Company::query()->firstOrCreate(
             ['slug' => 'msi'],

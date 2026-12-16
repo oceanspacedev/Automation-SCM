@@ -39,7 +39,8 @@ class DraftController extends Controller
                     ->orWhere('dealer_name', 'like', "%{$search}%")
                     ->orWhere('customer_name', 'like', "%{$search}%")
                     ->orWhere('cn_number', 'like', "%{$search}%")
-                    ->orWhere('program_name', 'like', "%{$search}%");
+                    ->orWhere('program_name', 'like', "%{$search}%")
+                    ->orWhere('npwp_type', 'like', "%{$search}%");
 
                 if ($isMsi) {
                     $q->orWhere('kode_bt', 'like', "%{$search}%")
@@ -48,7 +49,6 @@ class DraftController extends Controller
                         ->orWhere('rsm', 'like', "%{$search}%")
                         ->orWhere('region', 'like', "%{$search}%")
                         ->orWhere('item_name', 'like', "%{$search}%")
-                        ->orWhere('npwp_type', 'like', "%{$search}%")
                         ->orWhere('address', 'like', "%{$search}%");
                 }
             });
@@ -256,35 +256,38 @@ class DraftController extends Controller
     }
 
     /**
-     * Update a draft invoice (including switching tax category e.g. PKP -> BONUS), re-validate formula comparison,
+     * Update a draft invoice (including switching tax category e.g. PKP -> BONUS or BADAN -> PRIBADI),
+     * re-validate formula comparison, return status to Ready for optional invoice regeneration,
      * and sync linked invoice / PDF / Data Program if the draft was already invoiced.
      */
     public function update(Request $request, int $id): JsonResponse
     {
-        abort_if(app(CompanyContext::class)->isLegacy(), 403, 'Fitur edit draft hanya tersedia untuk PT Media Selular Indonesia (MSI).');
-
-        $draft = Draft::with('invoice')->findOrFail($id);
+        $draft = Draft::with(['invoice', 'dataProgram'])->findOrFail($id);
         $companyId = app(CompanyContext::class)->id();
         $isLegacy = app(CompanyContext::class)->isLegacy();
 
-        $validated = $request->validate([
-            'cn_number' => [
+        $cnRules = $isLegacy
+            ? ['nullable', 'string', 'max:100']
+            : [
                 'sometimes',
                 'required',
                 'string',
                 'max:100',
                 Rule::unique('drafts', 'cn_number')->where('company_id', $companyId)->ignore($draft->id),
                 Rule::unique('invoices', 'invoice_number')->where('company_id', $companyId)->ignore($draft->invoice?->id),
-            ],
+            ];
+
+        $validated = $request->validate([
+            'cn_number' => $cnRules,
             'no_ref' => ['nullable', 'string', 'max:100'],
             'dealer_name' => ['sometimes', 'required', 'string', 'max:255'],
             'dealer_code' => ['nullable', 'string', 'max:100'],
             'kode_bt' => ['nullable', 'string', 'max:100'],
             'region' => ['nullable', 'string', 'max:100'],
-            'dsa' => ['nullable', 'string', 'max:100'],
-            'rsm' => ['nullable', 'string', 'max:100'],
+            'dsa' => ['nullable', 'string', 'max:150'],
+            'rsm' => ['nullable', 'string', 'max:150'],
             'customer_name' => ['nullable', 'string', 'max:255'],
-            'npwp' => ['nullable', 'string', 'max:50'],
+            'npwp' => ['nullable', 'string', 'max:100'],
             'npwp_name' => ['nullable', 'string', 'max:255'],
             'npwp_type' => ['nullable', 'string', 'max:50'],
             'pph_type' => ['nullable', 'string', 'max:50'],
@@ -302,7 +305,7 @@ class DraftController extends Controller
             'item_name' => ['nullable', 'string', 'max:255'],
             'address' => ['nullable', 'string'],
             'email' => ['nullable', 'string', 'max:255'],
-            'whatsapp' => ['nullable', 'string', 'max:50'],
+            'whatsapp' => ['nullable', 'string', 'max:100'],
             'ref_note' => ['nullable', 'string'],
             'recalculate' => ['nullable', 'boolean'],
         ], [
@@ -343,10 +346,11 @@ class DraftController extends Controller
 
         $previousCn = trim((string) $draft->cn_number);
         $previousNoRef = trim((string) $draft->no_ref);
+        $wasInvoiced = $draft->status === 'invoiced' || $draft->invoice !== null;
 
         DB::transaction(function () use ($draft, $validated, $resolved, $invoiceType, $programName, $programCode, $previousCn, $previousNoRef): void {
             $draft->fill([
-                'cn_number' => $validated['cn_number'] ?? $draft->cn_number,
+                'cn_number' => array_key_exists('cn_number', $validated) ? $validated['cn_number'] : $draft->cn_number,
                 'no_ref' => array_key_exists('no_ref', $validated) ? $validated['no_ref'] : $draft->no_ref,
                 'dealer_name' => $validated['dealer_name'] ?? $draft->dealer_name,
                 'dealer_code' => array_key_exists('dealer_code', $validated) ? $validated['dealer_code'] : $draft->dealer_code,
@@ -378,19 +382,19 @@ class DraftController extends Controller
             ]);
 
             $comparison = $this->calculator->compare($draft);
-            $notes = $draft->validation_notes ?? [];
+            $notes = is_array($draft->validation_notes) ? $draft->validation_notes : [];
             $notes['comparison'] = $comparison['fields'];
             $notes['is_matched'] = $comparison['is_matched'];
             $notes['calculated'] = $comparison['calculated'];
+            $notes['errors'] = [];
             $draft->validation_notes = $notes;
 
-            if ($draft->status !== 'invoiced') {
-                $draft->status = 'ready';
-            }
+            // Kembalikan ke status 'ready' setelah edit (termasuk saat ganti Jenis NPWP) agar user bisa generate ulang invoice
+            $draft->status = 'ready';
 
             $draft->save();
 
-            // Bila draft sudah diterbitkan ke invoice, ikut perbarui invoice + PDF-nya
+            // Bila draft sudah diterbitkan ke invoice, ikut perbarui invoice & Data Program terkait
             if ($draft->invoice) {
                 $draft->invoice->update([
                     'invoice_number' => $draft->cn_number ?: $draft->invoice->invoice_number,
@@ -483,8 +487,11 @@ class DraftController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => $freshDraft->invoice ? 'Draft & Invoice terkait berhasil diperbarui.' : 'Draft invoice berhasil diperbarui.',
+            'message' => $wasInvoiced
+                ? 'Draft invoice berhasil diperbarui. Status dikembalikan ke Ready agar bisa di-generate ulang menjadi invoice.'
+                : 'Draft invoice berhasil diperbarui.',
             'draft' => $freshDraft,
+            'data' => $freshDraft,
             'comparison' => $this->calculator->compare($freshDraft),
         ]);
     }
@@ -516,9 +523,9 @@ class DraftController extends Controller
      */
     public function pushToDataProgram(int $id): JsonResponse
     {
-        $draft = Draft::findOrFail($id);
+        $draft = Draft::with('invoice')->findOrFail($id);
 
-        if ($draft->status !== 'invoiced') {
+        if ($draft->status !== 'invoiced' && ! $draft->invoice) {
             return response()->json([
                 'success' => false,
                 'message' => 'Generate invoice terlebih dahulu sebelum mengirim draft ke Data Program.',
@@ -545,7 +552,9 @@ class DraftController extends Controller
             'ids.*' => ['integer', Rule::exists('drafts', 'id')->where('company_id', app(CompanyContext::class)->id())],
         ]);
 
-        $drafts = Draft::whereIn('id', $validated['ids'])->where('status', 'invoiced')->get();
+        $drafts = Draft::whereIn('id', $validated['ids'])
+            ->where(fn ($q) => $q->where('status', 'invoiced')->orWhereHas('invoice'))
+            ->get();
 
         if ($drafts->isEmpty()) {
             return response()->json([
