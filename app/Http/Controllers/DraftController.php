@@ -92,6 +92,12 @@ class DraftController extends Controller
             $query->where('invoice_date', $date);
         }
 
+        $readyIds = (clone $query)
+            ->where('status', 'ready')
+            ->orderByDesc('id')
+            ->pluck('id')
+            ->values();
+
         $perPage = min((int) $request->input('per_page', 15), 100);
         $drafts = $query->orderByDesc('id')->paginate($perPage);
 
@@ -105,6 +111,8 @@ class DraftController extends Controller
 
         return response()->json([
             ...$drafts->toArray(),
+            'ready_ids' => $readyIds,
+            'ready_count' => $readyIds->count(),
             'filter_options' => [
                 'programs' => $programOptions,
             ],
