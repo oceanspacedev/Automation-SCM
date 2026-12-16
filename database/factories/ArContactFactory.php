@@ -35,4 +35,12 @@ class ArContactFactory extends Factory
     {
         return $this->state(fn () => ['is_active' => false]);
     }
+
+    /**
+     * @param  list<string>  $regions
+     */
+    public function forRegions(array $regions): static
+    {
+        return $this->state(fn () => ['regions' => ArContact::normalizeRegions($regions)]);
+    }
 }
