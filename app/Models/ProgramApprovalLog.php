@@ -98,7 +98,7 @@ class ProgramApprovalLog extends Model
             return null;
         }
 
-        $contact = ArContact::forArea($dataProgram->areaEnum());
+        $contact = ArContact::forArea($dataProgram->areaEnum(), $dataProgram->region, $dataProgram->big_region);
 
         return $contact ? trim("{$contact->name} {$contact->whatsapp}") : 'Nomor AR default';
     }
