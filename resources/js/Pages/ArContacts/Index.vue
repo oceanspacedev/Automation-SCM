@@ -13,7 +13,7 @@
         <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Master AR</h1>
         <p class="text-xs text-gray-500 mt-0.5">
           {{ isMsi
-            ? 'Penerima WhatsApp klaim yang disetujui. Bisa atur beberapa staff AR Nasional sesuai pembagian region.'
+            ? 'Penerima WhatsApp klaim yang disetujui. Atur pembagian region per staff AR.'
             : 'Penerima WhatsApp klaim yang disetujui dealer, satu per area.' }}
         </p>
       </div>
@@ -54,7 +54,7 @@
           <input
             type="text"
             v-model="searchQuery"
-            :placeholder="isMsi ? 'Cari area, region, nama, no. WA...' : 'Cari area, nama, no. WA...'"
+            :placeholder="isMsi ? 'Cari region, nama, no. WA...' : 'Cari area, nama, no. WA...'"
             class="h-9 w-full rounded-lg border border-gray-300 bg-white pl-8 pr-7 text-xs text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-900 shadow-2xs"
           />
           <button
@@ -99,7 +99,7 @@
             <div v-if="isMsi" class="flex flex-wrap gap-1">
               <span
                 v-if="!c.regions || c.regions.length === 0"
-                class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-gray-100 text-gray-700 dark:bg-[#1E2B3E] dark:text-slate-300"
+                class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-gray-100 text-gray-600 dark:bg-slate-800/80 dark:text-slate-300"
               >
                 {{ allRegionsBadgeLabel(c) }}
               </span>
@@ -107,7 +107,7 @@
                 v-else
                 v-for="reg in c.regions"
                 :key="reg"
-                class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200/80 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
+                class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-gray-100 text-gray-700 dark:bg-slate-800/90 dark:text-slate-200"
               >
                 {{ reg }}
               </span>
@@ -145,7 +145,7 @@
             <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold whitespace-nowrap">
               <th scope="col" class="py-2.5 px-3 text-center w-12 border-r border-gray-200">No</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Area</th>
-              <th v-if="isMsi" scope="col" class="py-2.5 px-3 border-r border-gray-200">Cakupan Region</th>
+              <th v-if="isMsi" scope="col" class="py-2.5 px-3 border-r border-gray-200">Region</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama AR</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">No. WhatsApp</th>
               <th scope="col" class="py-2.5 px-3 text-center border-r border-gray-200">Status</th>
@@ -166,7 +166,7 @@
                 <div class="flex flex-wrap gap-1">
                   <span
                     v-if="!c.regions || c.regions.length === 0"
-                    class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-gray-100 text-gray-700 dark:bg-[#1E2B3E] dark:text-slate-300"
+                    class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-gray-100 text-gray-600 dark:bg-slate-800/80 dark:text-slate-300"
                   >
                     {{ allRegionsBadgeLabel(c) }}
                   </span>
@@ -174,7 +174,7 @@
                     v-else
                     v-for="reg in c.regions"
                     :key="reg"
-                    class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200/80 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
+                    class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-gray-100 text-gray-700 dark:bg-slate-800/90 dark:text-slate-200"
                   >
                     {{ reg }}
                   </span>
@@ -228,265 +228,277 @@
     <!-- Modal Tambah / Edit -->
     <div
       v-if="isModalOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
-      @click.self="isModalOpen = false"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+      @click.self="closeModal"
     >
       <div
-        class="bg-white dark:bg-[#131D2F] rounded-xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-gray-200 dark:border-[#243046] overflow-hidden"
-        :class="isMsi ? 'max-w-lg' : 'max-w-sm'"
+        class="bg-white dark:bg-[#131D2F] rounded-xl w-full shadow-2xl border border-gray-200 dark:border-slate-700/70"
+        :class="isMsi ? 'max-w-md' : 'max-w-sm'"
       >
-        <div class="px-5 py-3.5 flex items-center justify-between border-b border-gray-200 dark:border-[#243046] shrink-0">
-          <div>
-            <h3 class="text-sm font-bold text-gray-950 dark:text-slate-100">{{ formData.id ? 'Edit AR' : 'Tambah AR' }}</h3>
-            <p v-if="isMsi" class="text-[11px] text-gray-500 dark:text-slate-400 mt-0.5">Atur area dan pembagian region yang ditangani staff AR ini.</p>
+        <!-- Header -->
+        <div class="px-5 py-4 flex items-center justify-between border-b border-gray-100 dark:border-slate-800">
+          <div class="flex items-center gap-2">
+            <h3 class="text-sm font-semibold text-gray-950 dark:text-slate-100">{{ formData.id ? 'Edit AR' : 'Tambah AR' }}</h3>
+            <span
+              v-if="isMsi && AREAS.length === 1"
+              class="px-2 py-0.5 rounded-md text-[11px] font-medium bg-gray-100 text-gray-600 dark:bg-slate-800 dark:text-slate-300"
+            >
+              {{ areaLabel(formData.area) }}
+            </span>
           </div>
           <button
             type="button"
-            @click="isModalOpen = false"
-            class="p-1 -m-1 text-gray-400 hover:text-gray-600 dark:text-slate-400 dark:hover:text-slate-100 rounded-md hover:bg-gray-100 dark:hover:bg-[#1E2B3E] cursor-pointer"
+            @click="closeModal"
+            class="p-1 -m-1 rounded-md text-gray-400 hover:text-gray-600 dark:text-slate-400 dark:hover:text-slate-200 transition cursor-pointer"
           >
             <XIcon class="w-4 h-4" />
           </button>
         </div>
 
-        <form @submit.prevent="submitForm" class="flex flex-col flex-1 min-h-0">
-          <div class="p-5 space-y-4 overflow-y-auto text-xs">
-            <!-- MSI: Area + Cakupan Region -->
-            <template v-if="isMsi">
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label class="block font-medium text-gray-900 dark:text-slate-200 mb-1">Area <span class="text-rose-500">*</span></label>
-                  <select
-                    v-model="formData.area"
-                    required
-                    @change="onAreaChange"
-                    class="w-full h-9 px-3 rounded-lg border border-gray-300 dark:border-[#2A3950] bg-white dark:bg-[#0F172A] text-xs text-gray-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 cursor-pointer"
-                  >
-                    <option value="" disabled>Pilih area</option>
-                    <option v-for="option in AREAS" :key="option.value" :value="option.value">
-                      {{ option.label }}
-                    </option>
-                  </select>
-                </div>
+        <form @submit.prevent="submitForm" class="p-5 space-y-4 text-xs">
+          <!-- CV TOP: tetap satu AR per area (tidak berubah) -->
+          <div v-if="!isMsi">
+            <label class="block font-medium text-gray-700 dark:text-slate-300 mb-1.5">Area <span class="text-rose-500">*</span></label>
+            <select
+              v-model="formData.area"
+              required
+              class="w-full h-9 px-3 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-[#0D1525] text-xs text-gray-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+            >
+              <option value="" disabled>Pilih area</option>
+              <option v-for="option in modalAreaOptions" :key="option.value" :value="option.value" :disabled="option.taken">
+                {{ option.label }}{{ option.taken ? ' (sudah ada AR)' : '' }}
+              </option>
+            </select>
+          </div>
 
-                <div>
-                  <label class="block font-medium text-gray-900 dark:text-slate-200 mb-1">Cakupan Region <span class="text-rose-500">*</span></label>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      @click="setRegionScope('specific')"
-                      :class="[
-                        'h-9 px-2.5 rounded-lg border text-xs font-medium transition cursor-pointer',
-                        formData.region_scope === 'specific'
-                          ? 'bg-blue-50 text-blue-700 border-blue-400 dark:bg-blue-500/20 dark:text-blue-300 dark:border-blue-500/70'
-                          : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50 dark:bg-[#0F172A] dark:text-slate-300 dark:border-[#2A3950] dark:hover:bg-[#1A2638]',
-                      ]"
-                    >
-                      Region Tertentu
-                    </button>
-                    <button
-                      type="button"
-                      @click="setRegionScope('all')"
-                      :disabled="Boolean(catchAllOwnerInSelectedArea)"
-                      :title="catchAllOwnerInSelectedArea ? `Sudah dipakai oleh AR ${catchAllOwnerInSelectedArea.name}` : 'Tangani semua region yang belum punya AR khusus'"
-                      :class="[
-                        'h-9 px-2.5 rounded-lg border text-xs font-medium transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
-                        formData.region_scope === 'all'
-                          ? 'bg-blue-50 text-blue-700 border-blue-400 dark:bg-blue-500/20 dark:text-blue-300 dark:border-blue-500/70'
-                          : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50 dark:bg-[#0F172A] dark:text-slate-300 dark:border-[#2A3950] dark:hover:bg-[#1A2638]',
-                      ]"
-                    >
-                      Semua Region
-                    </button>
-                  </div>
-                </div>
+          <!-- MSI: Area dropdown hanya muncul jika perusahaan punya > 1 area -->
+          <div v-else-if="AREAS.length > 1">
+            <label class="block font-medium text-gray-700 dark:text-slate-300 mb-1.5">Area <span class="text-rose-500">*</span></label>
+            <select
+              v-model="formData.area"
+              required
+              @change="onAreaChange"
+              class="w-full h-9 px-3 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-[#0D1525] text-xs text-gray-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+            >
+              <option value="" disabled>Pilih area</option>
+              <option v-for="option in AREAS" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
+          </div>
+
+          <!-- Nama AR & No WhatsApp -->
+          <div :class="isMsi ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : 'space-y-3.5'">
+            <div>
+              <label class="block font-medium text-gray-700 dark:text-slate-300 mb-1.5">Nama AR <span class="text-rose-500">*</span></label>
+              <input
+                type="text"
+                v-model="formData.name"
+                required
+                placeholder="cth: RINA"
+                class="w-full h-9 px-3 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-[#0D1525] text-xs text-gray-900 dark:text-slate-100 placeholder:text-gray-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition"
+              />
+            </div>
+
+            <div>
+              <label class="block font-medium text-gray-700 dark:text-slate-300 mb-1.5">No WhatsApp <span class="text-rose-500">*</span></label>
+              <input
+                type="tel"
+                v-model="formData.whatsapp"
+                required
+                placeholder="cth: 081234567890"
+                class="w-full h-9 px-3 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-[#0D1525] text-xs text-gray-900 dark:text-slate-100 placeholder:text-gray-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition"
+              />
+            </div>
+          </div>
+
+          <!-- MSI: Clean Multi-Select Combobox untuk Region -->
+          <div v-if="isMsi" ref="regionPickerRef" class="relative">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <label class="font-medium text-gray-700 dark:text-slate-300">
+                Region <span class="text-rose-500">*</span>
+              </label>
+              <button
+                type="button"
+                @click="toggleAllRegionsScope"
+                :disabled="Boolean(catchAllOwnerInSelectedArea) && formData.region_scope !== 'all'"
+                :title="catchAllOwnerInSelectedArea ? `Semua Region sudah dipegang ${catchAllOwnerInSelectedArea.name}` : 'Tangani semua region yang belum punya AR'"
+                class="text-[11px] font-medium transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                :class="formData.region_scope === 'all'
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-gray-500 hover:text-gray-800 dark:text-slate-400 dark:hover:text-slate-200'"
+              >
+                {{ formData.region_scope === 'all' ? '✓ Semua Region' : 'Pilih Semua Region' }}
+              </button>
+            </div>
+
+            <!-- Jika Semua Region aktif -->
+            <div
+              v-if="formData.region_scope === 'all'"
+              class="min-h-9 px-3 py-2 rounded-lg border border-gray-200 dark:border-slate-700/80 bg-gray-50 dark:bg-[#0D1525]/70 flex items-center justify-between gap-2 text-xs text-gray-600 dark:text-slate-300"
+            >
+              <span>Semua Region (yang belum ditangani AR lain)</span>
+              <button
+                type="button"
+                @click="setRegionScope('specific')"
+                class="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer shrink-0"
+              >
+                Pilih spesifik
+              </button>
+            </div>
+
+            <!-- Combobox Multi-Select Trigger -->
+            <template v-else>
+              <div
+                @click="openRegionDropdown"
+                class="min-h-9 w-full rounded-lg border bg-white dark:bg-[#0D1525] px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 cursor-text transition"
+                :class="regionDropdownOpen
+                  ? 'border-blue-500 ring-1 ring-blue-500'
+                  : 'border-gray-300 dark:border-slate-700 hover:border-gray-400 dark:hover:border-slate-600'"
+              >
+                <span
+                  v-for="reg in formData.regions"
+                  :key="reg"
+                  class="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-md text-[11px] font-medium bg-gray-100 text-gray-800 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <span>{{ reg }}</span>
+                  <button
+                    type="button"
+                    @click.stop="toggleRegion(reg)"
+                    class="text-gray-400 hover:text-gray-700 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                    title="Hapus"
+                  >
+                    <XIcon class="w-3 h-3" />
+                  </button>
+                </span>
+
+                <input
+                  ref="regionInputRef"
+                  v-model="regionSearch"
+                  type="text"
+                  :placeholder="formData.regions.length === 0 ? 'Pilih satu atau beberapa region...' : 'Tambah region...'"
+                  @focus="regionDropdownOpen = true"
+                  @keydown.enter.prevent="handleRegionEnter"
+                  @keydown.esc.stop="regionDropdownOpen = false"
+                  class="flex-1 min-w-[110px] h-6 bg-transparent text-xs text-gray-900 dark:text-slate-100 placeholder:text-gray-400 dark:placeholder:text-slate-500 focus:outline-none"
+                />
+
+                <ChevronDownIcon
+                  class="w-3.5 h-3.5 text-gray-400 dark:text-slate-500 shrink-0 transition-transform"
+                  :class="regionDropdownOpen && 'rotate-180'"
+                />
               </div>
 
-              <!-- Multi-Region Picker (khusus MSI) -->
+              <!-- Clean Floating Dropdown Menu -->
               <div
-                v-if="formData.region_scope === 'specific'"
-                class="rounded-lg border border-gray-200 dark:border-[#243046] bg-gray-50 dark:bg-[#0E1626] p-3 space-y-2.5"
+                v-if="regionDropdownOpen"
+                class="absolute left-0 right-0 mt-1.5 z-30 rounded-xl border border-gray-200 dark:border-slate-700/90 bg-white dark:bg-[#0F172A] shadow-xl overflow-hidden"
               >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class="font-medium text-gray-800 dark:text-slate-200">
-                    Pilih Region ({{ formData.regions.length }} dipilih)
+                <div class="px-3 py-2 border-b border-gray-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
+                  <span class="text-gray-500 dark:text-slate-400">
+                    {{ formData.regions.length > 0 ? `${formData.regions.length} region dipilih` : 'Klik untuk memilih beberapa region' }}
                   </span>
-                  <div class="flex items-center gap-2 text-[11px]">
-                    <button
-                      v-if="selectableRegionsInArea.length > 0"
-                      type="button"
-                      @click="selectAllAvailableRegions"
-                      class="font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:underline cursor-pointer"
-                    >
-                      Pilih Semua Tersedia
-                    </button>
+                  <div class="flex items-center gap-2.5">
                     <button
                       v-if="formData.regions.length > 0"
                       type="button"
-                      @click="formData.regions = []"
-                      class="font-medium text-gray-500 hover:text-gray-700 dark:text-slate-400 dark:hover:text-slate-200 hover:underline cursor-pointer"
+                      @click.stop="formData.regions = []"
+                      class="text-gray-500 hover:text-gray-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
                     >
-                      Bersihkan
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      @click.stop="regionDropdownOpen = false"
+                      class="font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Selesai
                     </button>
                   </div>
                 </div>
 
-                <!-- Selected Chips -->
-                <div v-if="formData.regions.length > 0" class="flex flex-wrap gap-1.5">
-                  <span
-                    v-for="reg in formData.regions"
-                    :key="reg"
-                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-500/20 dark:text-blue-300 dark:border-blue-500/40"
-                  >
-                    <span>{{ reg }}</span>
-                    <button
-                      type="button"
-                      @click="toggleRegion(reg)"
-                      class="hover:text-blue-900 dark:hover:text-white cursor-pointer"
-                      title="Hapus region"
-                    >
-                      <XIcon class="w-3 h-3" />
-                    </button>
-                  </span>
-                </div>
-
-                <!-- Search / Custom Region Input -->
-                <div class="flex items-center gap-1.5">
-                  <div class="relative flex-1">
-                    <SearchIcon class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 dark:text-slate-500" />
-                    <input
-                      v-model="regionSearch"
-                      type="text"
-                      placeholder="Cari region atau ketik nama region baru..."
-                      @keydown.enter.prevent="addCustomRegionFromSearch"
-                      class="w-full h-8 pl-8 pr-7 rounded-lg border border-gray-300 dark:border-[#2A3950] bg-white dark:bg-[#0F172A] text-xs text-gray-800 dark:text-slate-100 placeholder:text-gray-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    />
-                    <button
-                      v-if="regionSearch"
-                      type="button"
-                      @click="regionSearch = ''"
-                      class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-slate-200 cursor-pointer"
-                    >
-                      <XIcon class="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <button
-                    v-if="canAddCustomRegion"
-                    type="button"
-                    @click="addCustomRegionFromSearch"
-                    class="h-8 px-2.5 rounded-lg border border-blue-300 dark:border-blue-500/60 bg-blue-50 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-[11px] font-medium hover:bg-blue-100 dark:hover:bg-blue-500/30 cursor-pointer whitespace-nowrap"
-                  >
-                    + Tambah
-                  </button>
-                </div>
-
-                <!-- Two-Column Region Checklist -->
-                <div
-                  v-if="filteredRegionEntries.length > 0"
-                  class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1"
+                <!-- Custom region option when search has no exact match -->
+                <button
+                  v-if="canAddCustomRegion"
+                  type="button"
+                  @click.stop="addCustomRegionFromSearch"
+                  class="w-full px-3 py-2 text-left text-xs text-blue-600 dark:text-blue-400 hover:bg-blue-50/70 dark:hover:bg-blue-500/10 border-b border-gray-100 dark:border-slate-800 flex items-center gap-1.5 cursor-pointer"
                 >
-                  <label
-                    v-for="entry in filteredRegionEntries"
-                    :key="entry.name"
-                    :class="[
-                      'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] transition',
-                      entry.owner
-                        ? 'border-gray-200/80 dark:border-[#202C40] bg-gray-100/80 dark:bg-[#131D2F]/60 text-gray-400 dark:text-slate-500 cursor-not-allowed'
+                  <span>+ Tambah region "<strong>{{ normalizeRegionName(regionSearch) }}</strong>"</span>
+                </button>
+
+                <div class="max-h-52 overflow-y-auto p-1.5">
+                  <div v-if="filteredRegionEntries.length > 0" class="grid grid-cols-1 sm:grid-cols-2 gap-0.5">
+                    <button
+                      v-for="entry in filteredRegionEntries"
+                      :key="entry.name"
+                      type="button"
+                      :disabled="Boolean(entry.owner)"
+                      @click.stop="toggleRegion(entry.name)"
+                      class="w-full px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition"
+                      :class="entry.owner
+                        ? 'text-gray-400 dark:text-slate-600 cursor-not-allowed'
                         : isRegionSelected(entry.name)
-                          ? 'border-blue-400 dark:border-blue-500/70 bg-blue-50/80 dark:bg-blue-500/15 text-blue-800 dark:text-blue-200 cursor-pointer'
-                          : 'border-gray-200 dark:border-[#243046] bg-white dark:bg-[#131D2F] text-gray-700 dark:text-slate-200 hover:border-gray-300 dark:hover:border-[#334663] cursor-pointer',
-                    ]"
-                  >
-                    <span class="flex items-center gap-2 min-w-0">
-                      <input
-                        type="checkbox"
-                        :checked="isRegionSelected(entry.name)"
-                        :disabled="Boolean(entry.owner)"
-                        @change="toggleRegion(entry.name)"
-                        class="w-3.5 h-3.5 rounded border-gray-300 text-blue-600 focus:ring-0 shrink-0 disabled:opacity-40"
+                          ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 font-medium cursor-pointer'
+                          : 'text-gray-700 dark:text-slate-200 hover:bg-gray-100 dark:hover:bg-slate-800/80 cursor-pointer'"
+                    >
+                      <span class="truncate">{{ entry.name }}</span>
+                      <span
+                        v-if="entry.owner"
+                        class="text-[10px] text-gray-400 dark:text-slate-500 shrink-0 truncate max-w-[72px]"
+                        :title="`Dipegang oleh ${entry.owner}`"
+                      >
+                        {{ entry.owner }}
+                      </span>
+                      <CheckIcon
+                        v-else-if="isRegionSelected(entry.name)"
+                        class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0"
                       />
-                      <span class="truncate font-medium">{{ entry.name }}</span>
-                    </span>
-                    <span v-if="entry.owner" class="text-[10px] text-gray-400 dark:text-slate-500 shrink-0 truncate max-w-[85px]" :title="`Sudah ditangani oleh ${entry.owner}`">
-                      {{ entry.owner }}
-                    </span>
-                  </label>
+                    </button>
+                  </div>
+                  <p v-else class="py-4 text-center text-[11px] text-gray-400 dark:text-slate-500">
+                    Region tidak ditemukan. Tekan Enter untuk menambahkan.
+                  </p>
                 </div>
-                <p v-else class="text-[11px] text-gray-500 dark:text-slate-400 py-2 text-center">
-                  Belum ada daftar region. Ketik nama region di kotak pencarian lalu klik <strong>+ Tambah</strong>.
-                </p>
               </div>
-              <p v-else class="text-[11px] text-gray-500 dark:text-slate-400">
-                AR ini akan menerima klaim dari semua region di area <strong>{{ areaLabel(formData.area) }}</strong> yang belum ditangani AR region khusus.
-              </p>
             </template>
-
-            <!-- CV TOP: tetap satu AR per area (tidak berubah) -->
-            <div v-else>
-              <label class="block font-medium text-gray-900 dark:text-slate-200 mb-1">Area <span class="text-rose-500">*</span></label>
-              <select
-                v-model="formData.area"
-                required
-                class="w-full h-9 px-3 rounded-lg border border-gray-300 dark:border-[#2A3950] bg-white dark:bg-[#0F172A] text-xs text-gray-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-              >
-                <option value="" disabled>Pilih area</option>
-                <option v-for="option in modalAreaOptions" :key="option.value" :value="option.value" :disabled="option.taken">
-                  {{ option.label }}{{ option.taken ? ' (sudah ada AR)' : '' }}
-                </option>
-              </select>
-            </div>
-
-            <div :class="isMsi ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : 'space-y-3.5'">
-              <div>
-                <label class="block font-medium text-gray-900 dark:text-slate-200 mb-1">Nama AR <span class="text-rose-500">*</span></label>
-                <input
-                  type="text"
-                  v-model="formData.name"
-                  required
-                  placeholder="cth: RINA"
-                  class="w-full h-9 px-3 rounded-lg border border-gray-300 dark:border-[#2A3950] bg-white dark:bg-[#0F172A] text-xs text-gray-800 dark:text-slate-100 placeholder:text-gray-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                />
-              </div>
-
-              <div>
-                <label class="block font-medium text-gray-900 dark:text-slate-200 mb-1">No WhatsApp <span class="text-rose-500">*</span></label>
-                <input
-                  type="tel"
-                  v-model="formData.whatsapp"
-                  required
-                  placeholder="cth: 081234567890"
-                  class="w-full h-9 px-3 rounded-lg border border-gray-300 dark:border-[#2A3950] bg-white dark:bg-[#0F172A] text-xs text-gray-800 dark:text-slate-100 placeholder:text-gray-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                />
-              </div>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="ar_is_active"
-                v-model="formData.is_active"
-                class="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-0 cursor-pointer"
-              />
-              <label for="ar_is_active" class="text-xs text-gray-800 dark:text-slate-200 cursor-pointer select-none">
-                Aktif (menerima WhatsApp dari {{ isMsi ? 'telemarketing / tim pajak' : 'telemarketing' }})
-              </label>
-            </div>
-
-            <p v-if="errorMessage" class="text-[11px] text-rose-600 dark:text-rose-400">{{ errorMessage }}</p>
           </div>
 
-          <div class="px-5 py-3.5 flex items-center justify-end gap-2 border-t border-gray-100 dark:border-[#243046] bg-gray-50/70 dark:bg-[#0E1626] shrink-0">
+          <!-- Status Aktif -->
+          <label class="inline-flex items-center gap-2.5 cursor-pointer select-none pt-0.5">
             <button
               type="button"
-              @click="isModalOpen = false"
-              class="h-8.5 px-3.5 rounded-lg border border-gray-300 dark:border-[#2A3950] bg-white dark:bg-[#162032] hover:bg-gray-50 dark:hover:bg-[#1E2B3E] text-gray-700 dark:text-slate-200 text-xs font-medium cursor-pointer"
+              role="switch"
+              :aria-checked="formData.is_active"
+              @click="formData.is_active = !formData.is_active"
+              class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer"
+              :class="formData.is_active ? 'bg-blue-600' : 'bg-gray-300 dark:bg-slate-700'"
+            >
+              <span
+                class="inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform"
+                :class="formData.is_active ? 'translate-x-4.5' : 'translate-x-1'"
+              />
+            </button>
+            <span class="text-xs text-gray-700 dark:text-slate-300">
+              Aktif menerima WhatsApp
+            </span>
+          </label>
+
+          <p v-if="errorMessage" class="text-[11px] text-rose-600 dark:text-rose-400">{{ errorMessage }}</p>
+
+          <!-- Footer -->
+          <div class="pt-3 flex items-center justify-end gap-2 border-t border-gray-100 dark:border-slate-800">
+            <button
+              type="button"
+              @click="closeModal"
+              class="h-8.5 px-3.5 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-transparent hover:bg-gray-50 dark:hover:bg-slate-800 text-gray-700 dark:text-slate-300 text-xs font-medium cursor-pointer transition"
             >
               Batal
             </button>
             <button
               type="submit"
               :disabled="isSaving"
-              class="h-8.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              class="h-8.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer disabled:opacity-50 transition"
             >
               {{ isSaving ? 'Menyimpan...' : 'Simpan AR' }}
             </button>
@@ -496,9 +508,9 @@
     </div>
 
     <!-- Modal Hapus -->
-    <div v-if="contactToDelete" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
-      <div class="bg-white dark:bg-[#131D2F] rounded-xl max-w-sm w-full p-5 shadow-lg border border-gray-200 dark:border-[#243046] space-y-3">
-        <h3 class="text-sm font-bold text-gray-950 dark:text-slate-100">Hapus AR</h3>
+    <div v-if="contactToDelete" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+      <div class="bg-white dark:bg-[#131D2F] rounded-xl max-w-sm w-full p-5 shadow-lg border border-gray-200 dark:border-slate-700/70 space-y-3">
+        <h3 class="text-sm font-semibold text-gray-950 dark:text-slate-100">Hapus AR</h3>
         <p class="text-xs text-gray-600 dark:text-slate-300">
           Hapus AR <strong class="text-gray-900 dark:text-slate-100">{{ contactToDelete.name }}</strong> untuk
           <strong class="text-gray-900 dark:text-slate-100">{{ areaLabel(contactToDelete.area) }}</strong>
@@ -512,7 +524,7 @@
             v-if="canDelete"
             type="button"
             @click="contactToDelete = null"
-            class="h-8 px-3 rounded-lg border border-gray-300 dark:border-[#2A3950] bg-white dark:bg-[#162032] hover:bg-gray-50 dark:hover:bg-[#1E2B3E] text-xs font-medium text-gray-700 dark:text-slate-200 cursor-pointer"
+            class="h-8 px-3 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-transparent hover:bg-gray-50 dark:hover:bg-slate-800 text-xs font-medium text-gray-700 dark:text-slate-300 cursor-pointer"
           >
             Batal
           </button>
@@ -532,7 +544,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import { AREAS } from '@/composables/useArea';
@@ -541,6 +553,8 @@ import { useAuth } from '@/composables/useAuth';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
 import { downloadExport } from '@/lib/download';
 import {
+  Check as CheckIcon,
+  ChevronDown as ChevronDownIcon,
   ChevronRight as ChevronRightIcon,
   Search as SearchIcon,
   X as XIcon,
@@ -561,7 +575,11 @@ const isSaving = ref(false);
 const errorMessage = ref('');
 const contactToDelete = ref(null);
 const isDeleting = ref(false);
+
 const regionSearch = ref('');
+const regionDropdownOpen = ref(false);
+const regionPickerRef = ref(null);
+const regionInputRef = ref(null);
 
 const formData = reactive({
   id: null,
@@ -668,10 +686,6 @@ const filteredRegionEntries = computed(() => {
     }));
 });
 
-const selectableRegionsInArea = computed(() => {
-  return allRegionsInSelectedArea.value.filter((name) => !regionOwnerMapInArea.value.has(name));
-});
-
 const canAddCustomRegion = computed(() => {
   const candidate = normalizeRegionName(regionSearch.value);
   if (!candidate || candidate === '-') return false;
@@ -681,6 +695,11 @@ const canAddCustomRegion = computed(() => {
 
 const isRegionSelected = (name) => formData.regions.includes(name);
 
+const openRegionDropdown = () => {
+  regionDropdownOpen.value = true;
+  nextTick(() => regionInputRef.value?.focus());
+};
+
 const toggleRegion = (name) => {
   const norm = normalizeRegionName(name);
   if (!norm || regionOwnerMapInArea.value.has(norm)) return;
@@ -689,10 +708,19 @@ const toggleRegion = (name) => {
   } else {
     formData.regions = [...formData.regions, norm].sort((a, b) => a.localeCompare(b, 'id'));
   }
+  errorMessage.value = '';
 };
 
-const selectAllAvailableRegions = () => {
-  formData.regions = [...selectableRegionsInArea.value];
+const handleRegionEnter = () => {
+  if (canAddCustomRegion.value) {
+    addCustomRegionFromSearch();
+    return;
+  }
+  const firstSelectable = filteredRegionEntries.value.find((e) => !e.owner && !isRegionSelected(e.name));
+  if (firstSelectable) {
+    toggleRegion(firstSelectable.name);
+    regionSearch.value = '';
+  }
 };
 
 const addCustomRegionFromSearch = () => {
@@ -712,15 +740,37 @@ const addCustomRegionFromSearch = () => {
 const setRegionScope = (scope) => {
   if (scope === 'all' && catchAllOwnerInSelectedArea.value) return;
   formData.region_scope = scope;
+  regionDropdownOpen.value = false;
   errorMessage.value = '';
+};
+
+const toggleAllRegionsScope = () => {
+  if (formData.region_scope === 'all') {
+    setRegionScope('specific');
+  } else {
+    setRegionScope('all');
+  }
 };
 
 const onAreaChange = () => {
   formData.regions = [];
   regionSearch.value = '';
+  regionDropdownOpen.value = false;
   if (formData.region_scope === 'all' && catchAllOwnerInSelectedArea.value) {
     formData.region_scope = 'specific';
   }
+};
+
+const handleDocumentClick = (e) => {
+  if (!regionDropdownOpen.value) return;
+  if (regionPickerRef.value && !regionPickerRef.value.contains(e.target)) {
+    regionDropdownOpen.value = false;
+  }
+};
+
+const closeModal = () => {
+  regionDropdownOpen.value = false;
+  isModalOpen.value = false;
 };
 
 const fetchData = async () => {
@@ -760,6 +810,7 @@ const openCreateModal = () => {
   formData.whatsapp = '';
   formData.is_active = true;
   regionSearch.value = '';
+  regionDropdownOpen.value = false;
   errorMessage.value = '';
   isModalOpen.value = true;
 };
@@ -774,6 +825,7 @@ const openEditModal = (c) => {
   formData.whatsapp = c.whatsapp;
   formData.is_active = c.is_active !== false;
   regionSearch.value = '';
+  regionDropdownOpen.value = false;
   errorMessage.value = '';
   isModalOpen.value = true;
 };
@@ -781,7 +833,7 @@ const openEditModal = (c) => {
 const submitForm = async () => {
   if (!(formData.id ? canEdit.value : canCreate.value)) return;
   if (isMsi && formData.region_scope === 'specific' && formData.regions.length === 0) {
-    errorMessage.value = 'Pilih minimal satu region atau ubah cakupan ke Semua Region.';
+    errorMessage.value = 'Pilih minimal satu region atau gunakan Semua Region.';
     return;
   }
   isSaving.value = true;
@@ -801,7 +853,7 @@ const submitForm = async () => {
     } else {
       await axios.post('/api/ar-contacts', payload);
     }
-    isModalOpen.value = false;
+    closeModal();
     fetchData();
   } catch (err) {
     const firstValidationError = Object.values(err.response?.data?.errors || {})?.[0]?.[0];
@@ -835,5 +887,12 @@ const executeDelete = async () => {
   }
 };
 
-onMounted(fetchData);
+onMounted(() => {
+  fetchData();
+  document.addEventListener('mousedown', handleDocumentClick);
+});
+
+onUnmounted(() => {
+  document.removeEventListener('mousedown', handleDocumentClick);
+});
 </script>
