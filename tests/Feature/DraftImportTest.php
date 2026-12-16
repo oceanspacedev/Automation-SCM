@@ -853,23 +853,37 @@ class DraftImportTest extends TestCase
                 'invoice_type' => 'REGULAR',
                 'status' => 'ready',
             ]);
+
+            Draft::create([
+                'cn_number' => '2612000103',
+                'dealer_name' => 'TOKO GAMMA',
+                'program_name' => 'November 2026 Display Bonus',
+                'support_amount' => 300000,
+                'invoice_type' => 'REGULAR',
+                'status' => 'invoiced',
+            ]);
         });
 
-        $this->getJson('/api/drafts', ['X-Company' => 'msi'])
+        // Per-page 1 tetap mengembalikan seluruh ready_ids lintas halaman (tidak termasuk yang sudah invoiced)
+        $allRes = $this->getJson('/api/drafts?per_page=1', ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('total', 3)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('ready_count', 2)
+            ->assertJsonPath('filter_options.programs', [
+                'November 2026 Display Bonus',
+                'October 2026 Key Model Sell Through',
+            ]);
+        $this->assertCount(2, $allRes->json('ready_ids'));
+
+        $filteredRes = $this->getJson('/api/drafts?program='.urlencode('November 2026 Display Bonus'), ['X-Company' => 'msi'])
             ->assertOk()
             ->assertJsonPath('total', 2)
+            ->assertJsonPath('ready_count', 1)
             ->assertJsonPath('filter_options.programs', [
                 'November 2026 Display Bonus',
                 'October 2026 Key Model Sell Through',
             ]);
-
-        $this->getJson('/api/drafts?program='.urlencode('November 2026 Display Bonus'), ['X-Company' => 'msi'])
-            ->assertOk()
-            ->assertJsonPath('total', 1)
-            ->assertJsonPath('data.0.dealer_name', 'TOKO BETA')
-            ->assertJsonPath('filter_options.programs', [
-                'November 2026 Display Bonus',
-                'October 2026 Key Model Sell Through',
-            ]);
+        $this->assertCount(1, $filteredRes->json('ready_ids'));
     }
 }
