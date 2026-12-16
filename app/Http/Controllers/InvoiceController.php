@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SendInvoiceBatchJob;
 use App\Mail\InvoiceMail;
 use App\Models\DataProgram;
 use App\Models\Draft;
@@ -11,9 +12,12 @@ use App\Models\GoogleToken;
 use App\Models\Invoice;
 use App\Models\ProgramSubmission;
 use App\Models\WhatsAppLog;
+use App\Services\AreaContext;
+use App\Services\BrandContext;
 use App\Services\CustomerLookupService;
 use App\Services\DataProgramSyncService;
 use App\Services\GoogleMailService;
+use App\Services\InvoiceBatchSendService;
 use App\Services\InvoiceGenerator;
 use App\Services\InvoiceRegionSender;
 use App\Services\WhatsAppService;
@@ -36,7 +40,8 @@ class InvoiceController extends Controller
         protected InvoiceGenerator $generator,
         protected WhatsAppService $whatsAppService,
         protected GoogleMailService $googleMailService,
-        protected DataProgramSyncService $dpSyncService
+        protected DataProgramSyncService $dpSyncService,
+        protected InvoiceBatchSendService $batchSendService
     ) {}
 
     /**
@@ -641,9 +646,20 @@ class InvoiceController extends Controller
     }
 
     /**
+     * Progress and result of the latest background batch invoice delivery for the active area & brand.
+     */
+    public function sendStatus(AreaContext $areaContext, BrandContext $brandContext): JsonResponse
+    {
+        return response()->json([
+            'success' => true,
+            'status' => SendInvoiceBatchJob::status($areaContext->resolve()->value, $brandContext->resolve()),
+        ]);
+    }
+
+    /**
      * Send the selected invoices: email to each dealer, WhatsApp to telemarketing as one PDF per region.
      */
-    public function sendBatch(Request $request, InvoiceRegionSender $regionSender): JsonResponse
+    public function sendBatch(Request $request, InvoiceRegionSender $regionSender, AreaContext $areaContext, BrandContext $brandContext): JsonResponse
     {
         $ids = $request->input('ids', []);
         if (empty($ids) || ! is_array($ids)) {
@@ -665,14 +681,19 @@ class InvoiceController extends Controller
 
         $hasUnsent = $invoices->contains(fn (Invoice $inv) => $inv->status !== 'sent' || ! $inv->email_sent_at || ! $inv->whatsapp_sent_at);
         $effectiveResend = $resend || ! $hasUnsent;
+        $senderId = $request->filled('sender_id') ? (int) $request->input('sender_id') : null;
 
-        return $this->sendInvoices($invoices, $this->resolveSender($request->input('sender_id')), $regionSender, resend: $effectiveResend);
+        if ($request->boolean('async')) {
+            return $this->queueBatchSend($invoices, $senderId, $effectiveResend, $request, $areaContext, $brandContext);
+        }
+
+        return $this->sendInvoices($invoices, $this->resolveSender($senderId), $regionSender, resend: $effectiveResend);
     }
 
     /**
      * Send every unsent invoice: email to each dealer, WhatsApp to telemarketing as one PDF per region.
      */
-    public function quickSendAll(Request $request, InvoiceRegionSender $regionSender): JsonResponse
+    public function quickSendAll(Request $request, InvoiceRegionSender $regionSender, AreaContext $areaContext, BrandContext $brandContext): JsonResponse
     {
         $invoices = $this->unsentInvoices()->get();
 
@@ -683,7 +704,40 @@ class InvoiceController extends Controller
             ], 422);
         }
 
-        return $this->sendInvoices($invoices, $this->resolveSender($request->input('sender_id')), $regionSender, resend: false);
+        $senderId = $request->filled('sender_id') ? (int) $request->input('sender_id') : null;
+
+        if ($request->boolean('async')) {
+            return $this->queueBatchSend($invoices, $senderId, false, $request, $areaContext, $brandContext);
+        }
+
+        return $this->sendInvoices($invoices, $this->resolveSender($senderId), $regionSender, resend: false);
+    }
+
+    /**
+     * Dispatch a background batch invoice delivery job for the active area & brand.
+     *
+     * @param  Collection<int, Invoice>  $invoices
+     */
+    private function queueBatchSend(Collection $invoices, ?int $senderId, bool $resend, Request $request, AreaContext $areaContext, BrandContext $brandContext): JsonResponse
+    {
+        $area = $areaContext->resolve()->value;
+        $brand = $brandContext->resolve();
+        $startedBy = (string) ($request->user()?->email ?? '');
+
+        if (! SendInvoiceBatchJob::start($invoices->pluck('id')->all(), $senderId, $resend, $area, $brand, $startedBy)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pengiriman batch invoice sebelumnya masih berjalan. Tunggu sampai selesai, lalu coba lagi.',
+                'status' => SendInvoiceBatchJob::status($area, $brand),
+            ], 409);
+        }
+
+        return response()->json([
+            'success' => true,
+            'queued' => true,
+            'message' => "Pengiriman {$invoices->count()} invoice sedang diproses di background.",
+            'status' => SendInvoiceBatchJob::status($area, $brand),
+        ], 202);
     }
 
     /**
@@ -701,66 +755,24 @@ class InvoiceController extends Controller
 
     /**
      * Email each invoice to its dealer (the draft's Email), and WhatsApp the invoices to telemarketing: the invoices of
-     * one region with the same telemarketing number go together as one PDF, one invoice per page. A channel already
+     * one region with the same telemarketing number go together as one ZIP, one invoice per page. A channel already
      * sent for an invoice is skipped unless $resend is true.
      *
      * @param  Collection<int, Invoice>  $invoices
      */
     private function sendInvoices(Collection $invoices, EmailAccount $sender, InvoiceRegionSender $regionSender, bool $resend = false): JsonResponse
     {
-        $updates = [];
-        $emailFailed = [];
+        @set_time_limit(0);
 
-        $emailInvoices = $resend ? $invoices : $invoices->whereNull('email_sent_at');
-        foreach ($emailInvoices as $invoice) {
-            $emails = Invoice::emailAddresses($invoice->dealerEmail());
-
-            if ($emails === []) {
-                continue;
-            }
-
-            if ($this->emailInvoice($invoice, $sender, $emails)) {
-                $updates[$invoice->id] = ['email_sent_at' => now(), 'email' => implode(', ', $emails)];
-            } else {
-                $emailFailed[] = $invoice->invoice_number;
-            }
-        }
-
-        $waInvoices = $resend ? $invoices->values() : $invoices->whereNull('whatsapp_sent_at')->values();
-        $whatsApp = $regionSender->send($waInvoices);
-
-        foreach (array_keys($whatsApp['sent']) as $invoiceId) {
-            $updates[$invoiceId] = [...($updates[$invoiceId] ?? []), 'whatsapp_sent_at' => now()];
-        }
-
-        foreach ($invoices->whereIn('id', array_keys($updates)) as $invoice) {
-            $invoice->update([...$updates[$invoice->id], 'status' => 'sent']);
-        }
-
-        $files = collect($whatsApp['files']);
-        $emailed = count(array_filter($updates, fn (array $update) => isset($update['email_sent_at'])));
-
-        $statusWord = $resend ? 'terkirim / dikirim ulang' : 'terkirim';
-        $message = array_filter([
-            'Pengiriman selesai: '.count($updates)." dari {$invoices->count()} invoice {$statusWord}.",
-            $emailed > 0 ? "Email ke dealer: {$emailed} {$statusWord}." : null,
-            $emailFailed ? 'Email gagal: '.$this->invoiceNumberList($emailFailed).'.' : null,
-            $files->where('success', true)->isNotEmpty()
-                ? 'WhatsApp ke telemarketing: '.$files->where('success', true)->map(fn (array $file) => "Region {$file['region']} ({$file['count']} invoice, 1 PDF)")->implode(', ').'.'
-                : null,
-            ...$files->where('success', false)->map(fn (array $file) => "WhatsApp Region {$file['region']} gagal: {$file['message']}")->all(),
-            $whatsApp['without_phone']
-                ? 'Nomor WA telemarketing belum ada di Master Dealer untuk invoice: '.$this->invoiceNumberList($whatsApp['without_phone']).'.'
-                : null,
-        ]);
+        $result = $this->batchSendService->send($invoices, $sender, resend: $resend);
 
         return response()->json([
-            'success' => $updates !== [],
-            'message' => implode(' ', $message),
-            'sent' => count($updates),
-            'failed' => $invoices->count() - count($updates),
-            'whatsapp_files' => $whatsApp['files'],
-        ], $updates !== [] ? 200 : 422);
+            'success' => $result['success'],
+            'message' => $result['message'],
+            'sent' => $result['sent'],
+            'failed' => $result['failed'],
+            'whatsapp_files' => $result['whatsapp_files'],
+        ], $result['success'] ? 200 : 422);
     }
 
     /**

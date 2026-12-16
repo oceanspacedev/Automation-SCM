@@ -2,11 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\Draft;
+use App\Models\Invoice;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
@@ -414,5 +417,117 @@ class DraftImportTest extends TestCase
         $this->assertSame('DSA', $draft->invoice_type);
 
         @unlink($tempPath);
+    }
+
+    public function test_can_update_draft_npwp_type_and_sync_invoice_and_data_program(): void
+    {
+        Storage::fake('public');
+
+        $draft = Draft::create([
+            'no' => '1',
+            'region' => 'BIG BANDUNG',
+            'dealer_code' => 'DLR-001',
+            'kode_bt' => 'BT001',
+            'dealer_name' => 'TOKO CV TOP',
+            'customer_name' => 'CV TOP SELULAR',
+            'npwp_type' => 'BADAN',
+            'pph_type' => 'BADAN',
+            'invoice_type' => 'REGULAR',
+            'cn_number' => 'CN-EDIT-001',
+            'invoice_date' => '2026-12-16',
+            'program_name' => 'Program Desember 2026',
+            'program_period' => 'Desember 2026',
+            'support_amount' => 10000000,
+            'dpp' => 9009009,
+            'dpp_lain' => 8258258,
+            'ppn' => 990991,
+            'pph' => 180180,
+            'netpay' => 9819820,
+            'status' => 'invoiced',
+        ]);
+
+        $invoice = Invoice::create([
+            'draft_id' => $draft->id,
+            'invoice_number' => 'CN-EDIT-001',
+            'cn_number' => 'CN-EDIT-001',
+            'invoice_date' => '2026-12-16',
+            'invoice_type' => 'REGULAR',
+            'dealer_name' => 'TOKO CV TOP',
+            'dealer_code' => 'DLR-001',
+            'customer_name' => 'CV TOP SELULAR',
+            'npwp_type' => 'BADAN',
+            'pph_type' => 'BADAN',
+            'support_amount' => 10000000,
+            'dpp' => 9009009,
+            'dpp_lain' => 8258258,
+            'ppn' => 990991,
+            'pph' => 180180,
+            'netpay' => 9819820,
+            'status' => 'generated',
+        ]);
+
+        $dp = DataProgram::create([
+            'draft_id' => $draft->id,
+            'row_hash' => "draft_{$draft->id}",
+            'dealer_name' => 'TOKO CV TOP',
+            'kode_bt' => 'BT001',
+            'program_name' => 'Program Desember 2026',
+            'wajib_pajak' => 'BADAN',
+            'trf_pph' => 'BADAN',
+            'incentive' => 10000000,
+            'dpp' => 9009009,
+            'dpp_lain' => 8258258,
+            'ppn' => 990991,
+            'nilai_pph' => 180180,
+            'net_pay' => 9819820,
+        ]);
+
+        $this->putJson("/api/drafts/{$draft->id}", [
+            'cn_number' => 'CN-EDIT-001',
+            'dealer_name' => 'TOKO CV TOP',
+            'dealer_code' => 'DLR-001',
+            'kode_bt' => 'BT001',
+            'npwp_type' => 'PRIBADI',
+            'pph_type' => 'PRIBADI',
+            'support_amount' => 10000000,
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('draft.npwp_type', 'PRIBADI')
+            ->assertJsonPath('draft.pph_type', 'PRIBADI');
+
+        $draft->refresh();
+        $invoice->refresh();
+        $dp->refresh();
+
+        $this->assertSame('PRIBADI', $draft->npwp_type);
+        $this->assertSame('ready', $draft->status);
+        $this->assertEquals(9009009, (float) $draft->dpp);
+        $this->assertEquals(0, (float) $draft->dpp_lain);
+        $this->assertEquals(0, (float) $draft->ppn);
+        $this->assertEquals(225225, (float) $draft->pph);
+        $this->assertEquals(8783784, (float) $draft->netpay);
+
+        $this->assertSame('PRIBADI', $invoice->npwp_type);
+        $this->assertEquals(8783784, (float) $invoice->netpay);
+        $this->assertNotNull($invoice->pdf_path);
+        Storage::disk('public')->assertExists($invoice->pdf_path);
+
+        $this->assertSame('PRIBADI', $dp->wajib_pajak);
+        $this->assertSame('PRIBADI', $dp->trf_pph);
+        $this->assertEquals(8783784, (float) $dp->net_pay);
+
+        // Draft yang kembali Ready bisa di-generate ulang menjadi Invoice tanpa membuat duplikat
+        $this->postJson("/api/invoices/generate/{$draft->id}")
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('invoice.id', $invoice->id)
+            ->assertJsonPath('invoice.npwp_type', 'PRIBADI');
+
+        $this->assertSame(1, Invoice::count());
+        $this->assertSame(1, DataProgram::count());
+        $this->assertSame('invoiced', $draft->fresh()->status);
+        $this->assertSame('generated', $invoice->fresh()->status);
+        $this->assertEquals(8783784, (float) $invoice->fresh()->netpay);
     }
 }

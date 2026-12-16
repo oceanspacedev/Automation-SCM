@@ -183,6 +183,7 @@ Route::prefix('api')->middleware([SetAreaContext::class, SetBrandContext::class]
         Route::post('/drafts', [DraftController::class, 'store']);
         Route::post('/drafts/push-batch-to-data-program', [DraftController::class, 'pushBatchToDataProgram']);
         Route::get('/drafts/{id}', [DraftController::class, 'show']);
+        Route::put('/drafts/{id}', [DraftController::class, 'update']);
         Route::delete('/drafts/{id}', [DraftController::class, 'destroy']);
         Route::post('/drafts/{id}/validate', [DraftController::class, 'validateDraft']);
         Route::post('/drafts/{id}/push-to-data-program', [DraftController::class, 'pushToDataProgram']);
@@ -191,6 +192,7 @@ Route::prefix('api')->middleware([SetAreaContext::class, SetBrandContext::class]
         Route::get('/email-accounts', [InvoiceController::class, 'emailAccounts']);
         Route::get('/bill-to-options', [InvoiceController::class, 'billToOptions']);
         Route::get('/invoices', [InvoiceController::class, 'index']);
+        Route::get('/invoices/send-status', [InvoiceController::class, 'sendStatus']);
         Route::get('/invoices/{id}', [InvoiceController::class, 'show']);
         Route::post('/invoices/generate-all', [InvoiceController::class, 'generateAll']);
         Route::post('/invoices/generate-batch', [InvoiceController::class, 'generateAll']);

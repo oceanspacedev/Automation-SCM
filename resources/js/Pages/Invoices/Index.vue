@@ -74,7 +74,7 @@
           <button
             v-if="canDelete"
             @click="askDeleteBatch"
-            :disabled="deletingBatch || sendingBatch"
+            :disabled="deletingBatch || sendingBatch || isBatchRunning"
             :class="headerDangerButtonClass"
             :title="`Hapus ${selectedIds.length} invoice terpilih`"
           >
@@ -86,24 +86,24 @@
           <button
             v-if="canEdit && hasUnsentSelected"
             @click="askSendBatch"
-            :disabled="sendingBatch || deletingBatch"
+            :disabled="sendingBatch || deletingBatch || isBatchRunning"
             :class="headerButtonClass"
             :title="`Kirim ${unsentSelectedCount} invoice terpilih`"
           >
-            <span class="sm:hidden">{{ sendingBatch ? 'Mengirim...' : `Kirim (${unsentSelectedCount})` }}</span>
-            <span class="hidden sm:inline">{{ sendingBatch ? 'Mengirim...' : `Kirim (${unsentSelectedCount}) Terpilih` }}</span>
+            <span class="sm:hidden">{{ sendingBatch || isBatchRunning ? 'Mengirim...' : `Kirim (${unsentSelectedCount})` }}</span>
+            <span class="hidden sm:inline">{{ sendingBatch || isBatchRunning ? 'Mengirim...' : `Kirim (${unsentSelectedCount}) Terpilih` }}</span>
           </button>
 
           <button
             v-if="canEdit && hasSentSelected"
             @click="askResendBatch"
-            :disabled="sendingBatch || deletingBatch"
+            :disabled="sendingBatch || deletingBatch || isBatchRunning"
             :class="headerButtonClass"
             :title="`Kirim ulang ${sentSelectedCount} invoice terpilih ke Email & WhatsApp (tanpa masuk ke Data Program lagi)`"
           >
             <RotateCcwIcon class="w-3.5 h-3.5 mr-1 text-amber-600" />
-            <span class="sm:hidden">{{ sendingBatch ? 'Mengirim Ulang...' : `Kirim Ulang (${sentSelectedCount})` }}</span>
-            <span class="hidden sm:inline">{{ sendingBatch ? 'Mengirim Ulang...' : `Kirim Ulang (${sentSelectedCount}) Terpilih` }}</span>
+            <span class="sm:hidden">{{ sendingBatch || isBatchRunning ? 'Mengirim Ulang...' : `Kirim Ulang (${sentSelectedCount})` }}</span>
+            <span class="hidden sm:inline">{{ sendingBatch || isBatchRunning ? 'Mengirim Ulang...' : `Kirim Ulang (${sentSelectedCount}) Terpilih` }}</span>
           </button>
 
           <button
@@ -135,18 +135,44 @@
           <button
             v-if="canEdit"
             @click="askSendAll"
-            :disabled="sendingAll"
+            :disabled="sendingAll || isBatchRunning"
             :class="headerButtonClass"
             title="Kirim semua invoice yang belum terkirim: Email ke dealer, WhatsApp ke telemarketing per region"
           >
-            <span class="sm:hidden">{{ sendingAll ? 'Mengirim...' : 'Kirim Semua' }}</span>
-            <span class="hidden sm:inline">{{ sendingAll ? 'Mengirim Semua...' : 'Kirim Semua Notifikasi' }}</span>
+            <span class="sm:hidden">{{ sendingAll || isBatchRunning ? 'Mengirim...' : 'Kirim Semua' }}</span>
+            <span class="hidden sm:inline">{{ sendingAll || isBatchRunning ? 'Mengirim Semua...' : 'Kirim Semua Notifikasi' }}</span>
           </button>
 
           <router-link :to="`/drafts/${brand.slug}/${area.value}`" :class="headerButtonClass">
             Draft Invoice
           </router-link>
         </template>
+      </div>
+    </div>
+
+    <!-- Background Batch Send Progress Banner -->
+    <div
+      v-if="isBatchRunning"
+      class="rounded-xl border border-blue-200 bg-blue-50/80 dark:border-blue-900/60 dark:bg-blue-950/40 px-4 py-3 text-xs text-blue-950 dark:text-blue-100 space-y-2"
+    >
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="inline-block w-3.5 h-3.5 border-2 border-blue-300 border-t-blue-700 dark:border-blue-700 dark:border-t-blue-300 rounded-full animate-spin shrink-0"></span>
+          <span class="font-semibold truncate">
+            Mengirim {{ sendStatus?.total || 0 }} invoice di background...
+          </span>
+        </div>
+        <span class="font-semibold tabular-nums shrink-0">{{ batchProgressPercent }}%</span>
+      </div>
+      <div class="w-full h-1.5 rounded-full bg-blue-200/80 dark:bg-blue-900/70 overflow-hidden">
+        <div
+          class="h-full bg-blue-600 dark:bg-blue-400 transition-all duration-300"
+          :style="{ width: `${batchProgressPercent}%` }"
+        ></div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-blue-800/90 dark:text-blue-200/80">
+        <span>{{ batchProgressText }}</span>
+        <span>Proses berjalan di server — aman bila halaman di-refresh atau ditutup.</span>
       </div>
     </div>
 
@@ -726,7 +752,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
 import axios from 'axios';
 import { CalendarDate, parseDate } from '@internationalized/date';
 import {
@@ -806,6 +832,96 @@ const selectedIds = ref([]);
 const alertMessage = ref(null);
 const alertSuccess = ref(true);
 const isFilterOpen = ref(false);
+const sendStatus = ref(null);
+let sendStatusTimer = null;
+let sendStatusPollTicks = 0;
+
+const isBatchRunning = computed(() => {
+  return !!sendStatus.value && ['queued', 'running'].includes(sendStatus.value.state);
+});
+
+const batchProgressPercent = computed(() => {
+  const p = sendStatus.value?.progress;
+  if (!p) return 5;
+  const emailTotal = Number(p.email_total) || 0;
+  const emailDone = Number(p.email_done) || 0;
+  const waTotal = Number(p.wa_total) || 0;
+  const waDone = Number(p.wa_done) || 0;
+
+  if (p.phase === 'whatsapp' && waTotal > 0) {
+    return Math.min(99, Math.round(70 + (waDone / waTotal) * 29));
+  }
+  if (emailTotal > 0) {
+    return Math.max(5, Math.min(70, Math.round((emailDone / emailTotal) * 70)));
+  }
+  return p.phase === 'queued' ? 5 : 50;
+});
+
+const batchProgressText = computed(() => {
+  const p = sendStatus.value?.progress;
+  if (!p || p.phase === 'queued') {
+    return 'Menunggu antrean pengiriman...';
+  }
+  if (p.phase === 'whatsapp') {
+    const regionText = p.current_region ? ` · Region ${p.current_region}` : '';
+    return `Email selesai (${p.email_done}/${p.email_total}) · Mengirim WhatsApp ZIP: ${p.wa_done}/${p.wa_total} region${regionText}`;
+  }
+  return `Mengirim email ke dealer: ${p.email_done} dari ${p.email_total} invoice...`;
+});
+
+const stopSendStatusPoll = () => {
+  if (sendStatusTimer) {
+    clearTimeout(sendStatusTimer);
+    sendStatusTimer = null;
+  }
+};
+
+const applyBatchSendStatus = (status, { notifyTerminal = true } = {}) => {
+  sendStatus.value = status;
+  if (!status) {
+    stopSendStatusPoll();
+    return;
+  }
+
+  if (['queued', 'running'].includes(status.state)) {
+    scheduleSendStatusPoll();
+    return;
+  }
+
+  stopSendStatusPoll();
+  if (notifyTerminal) {
+    if (status.state === 'done') {
+      alertSuccess.value = status.result?.success !== false;
+      alertMessage.value = status.result?.message || status.message || 'Pengiriman batch invoice selesai.';
+    } else if (status.state === 'failed') {
+      alertSuccess.value = false;
+      alertMessage.value = status.message || 'Pengiriman batch invoice gagal.';
+    }
+    fetchInvoices(pagination.current_page || 1);
+  }
+};
+
+const pollSendStatus = async () => {
+  try {
+    const res = await axios.get('/api/invoices/send-status');
+    const status = res.data?.status || null;
+    sendStatusPollTicks++;
+    if (status && ['queued', 'running'].includes(status.state) && sendStatusPollTicks % 2 === 0) {
+      fetchInvoices(pagination.current_page || 1, { silent: true });
+    }
+    applyBatchSendStatus(status, { notifyTerminal: true });
+  } catch (err) {
+    console.error('Error polling batch send status', err);
+    if (isBatchRunning.value) {
+      scheduleSendStatusPoll();
+    }
+  }
+};
+
+const scheduleSendStatusPoll = () => {
+  stopSendStatusPoll();
+  sendStatusTimer = setTimeout(pollSendStatus, 2500);
+};
 
 const defaultFallbackAccounts = [
   { id: 1, name: 'Rebate. MSI', email: 'ade@mediaselulerindonesia.com', is_default: true },
@@ -1069,12 +1185,21 @@ const executeSendBatch = async () => {
     const res = await axios.post('/api/invoices/send-batch', {
       ids: unsentSelectedInvoices.value.map(i => i.id),
       sender_id: batchSenderId.value,
+      async: true,
     });
-    alertSuccess.value = true;
-    alertMessage.value = res.data.message;
     selectedIds.value = [];
-    fetchInvoices(pagination.current_page);
+    if (res.data?.status) {
+      sendStatusPollTicks = 0;
+      applyBatchSendStatus(res.data.status, { notifyTerminal: true });
+    } else {
+      alertSuccess.value = true;
+      alertMessage.value = res.data.message;
+      fetchInvoices(pagination.current_page);
+    }
   } catch (err) {
+    if (err.response?.status === 409 && err.response?.data?.status) {
+      applyBatchSendStatus(err.response.data.status, { notifyTerminal: false });
+    }
     alertSuccess.value = false;
     alertMessage.value = err.response?.data?.message || 'Gagal memproses pengiriman batch.';
   } finally {
@@ -1112,12 +1237,21 @@ const executeResendBatch = async () => {
       ids: sentSelectedInvoices.value.map(i => i.id),
       sender_id: batchSenderId.value,
       resend: true,
+      async: true,
     });
-    alertSuccess.value = true;
-    alertMessage.value = res.data.message;
     selectedIds.value = [];
-    fetchInvoices(pagination.current_page);
+    if (res.data?.status) {
+      sendStatusPollTicks = 0;
+      applyBatchSendStatus(res.data.status, { notifyTerminal: true });
+    } else {
+      alertSuccess.value = true;
+      alertMessage.value = res.data.message;
+      fetchInvoices(pagination.current_page);
+    }
   } catch (err) {
+    if (err.response?.status === 409 && err.response?.data?.status) {
+      applyBatchSendStatus(err.response.data.status, { notifyTerminal: false });
+    }
     alertSuccess.value = false;
     alertMessage.value = err.response?.data?.message || 'Gagal memproses pengiriman ulang batch.';
   } finally {
@@ -1208,12 +1342,21 @@ const executeSendAll = async () => {
   try {
     const res = await axios.post('/api/invoices/quick-send-all', {
       sender_id: batchSenderId.value,
+      async: true,
     });
-    alertSuccess.value = true;
-    alertMessage.value = res.data.message;
     selectedIds.value = [];
-    fetchInvoices(pagination.current_page);
+    if (res.data?.status) {
+      sendStatusPollTicks = 0;
+      applyBatchSendStatus(res.data.status, { notifyTerminal: true });
+    } else {
+      alertSuccess.value = true;
+      alertMessage.value = res.data.message;
+      fetchInvoices(pagination.current_page);
+    }
   } catch (err) {
+    if (err.response?.status === 409 && err.response?.data?.status) {
+      applyBatchSendStatus(err.response.data.status, { notifyTerminal: false });
+    }
     alertSuccess.value = false;
     alertMessage.value = err.response?.data?.message || 'Gagal memproses pengiriman massal';
   } finally {
@@ -1341,6 +1484,20 @@ onMounted(() => {
   fetchInvoices(1);
   fetchGoogleStatus();
   // Akun pengirim hanya dipakai untuk mengirim invoice
-  if (canEdit.value) fetchEmailAccounts();
+  if (canEdit.value) {
+    fetchEmailAccounts();
+    axios.get('/api/invoices/send-status')
+      .then((res) => {
+        const status = res.data?.status;
+        if (status && ['queued', 'running'].includes(status.state)) {
+          applyBatchSendStatus(status, { notifyTerminal: false });
+        }
+      })
+      .catch(() => {});
+  }
+});
+
+onUnmounted(() => {
+  stopSendStatusPoll();
 });
 </script>
