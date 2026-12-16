@@ -827,4 +827,49 @@ class DraftImportTest extends TestCase
         $this->assertSame('generated', $invoice->fresh()->status);
         $this->assertEquals(8783784, (float) $invoice->fresh()->netpay);
     }
+
+    public function test_drafts_index_returns_program_filter_options_and_filters_by_program_name(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            Draft::create([
+                'cn_number' => '2612000101',
+                'dealer_name' => 'TOKO ALPHA',
+                'program_name' => 'October 2026 Key Model Sell Through',
+                'support_amount' => 100000,
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+
+            Draft::create([
+                'cn_number' => '2612000102',
+                'dealer_name' => 'TOKO BETA',
+                'program_name' => 'November 2026 Display Bonus',
+                'support_amount' => 200000,
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+        });
+
+        $this->getJson('/api/drafts', ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('total', 2)
+            ->assertJsonPath('filter_options.programs', [
+                'November 2026 Display Bonus',
+                'October 2026 Key Model Sell Through',
+            ]);
+
+        $this->getJson('/api/drafts?program='.urlencode('November 2026 Display Bonus'), ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('total', 1)
+            ->assertJsonPath('data.0.dealer_name', 'TOKO BETA')
+            ->assertJsonPath('filter_options.programs', [
+                'November 2026 Display Bonus',
+                'October 2026 Key Model Sell Through',
+            ]);
+    }
 }

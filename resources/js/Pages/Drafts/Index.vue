@@ -90,7 +90,7 @@
         <!-- Right: Direct Filter Dropdowns, Search Box & Filter Popover; di layar kecil cari di atas, wilayah & program berdampingan -->
         <div class="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:flex-nowrap w-full sm:w-auto">
           <!-- Wilayah Filter Dropdown (Kaya Pilih Wilayah) -->
-          <div class="relative sm:min-w-[135px]" :class="programOptions.length === 0 && 'col-span-2'">
+          <div class="relative sm:min-w-[135px]">
             <select
               v-model="filters.region"
               @change="fetchDrafts(1)"
@@ -102,17 +102,19 @@
             <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
           </div>
 
-          <!-- Program Filter Dropdown (Kaya Pilih Program) -->
-          <div class="relative sm:min-w-[150px]" v-if="programOptions.length > 0">
-            <select
+          <!-- Filter Nama Program (tampil langsung di toolbar agar mudah dicari) -->
+          <div class="w-full sm:w-56">
+            <SearchableFilterSelect
               v-model="filters.program"
+              :options="programOptions"
+              label="Nama Program"
+              all-label="Semua Program"
+              search-placeholder="Cari program..."
+              empty-text="Tidak ada program yang cocok"
+              popover
+              align="end"
               @change="fetchDrafts(1)"
-              class="h-9 w-full rounded-lg border border-gray-300 bg-white px-3 pr-8 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer appearance-none shadow-2xs"
-            >
-              <option value="">Semua Program</option>
-              <option v-for="p in programOptions" :key="p" :value="p">{{ p }}</option>
-            </select>
-            <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+            />
           </div>
 
           <!-- Search box & Filter Popover -->
@@ -174,19 +176,6 @@
                 >
                   <option value="">Semua Wilayah</option>
                   <option v-for="r in regionOptions" :key="r" :value="r">{{ r }}</option>
-                </select>
-              </div>
-
-              <!-- Program Filter -->
-              <div class="space-y-1" v-if="programOptions.length > 0">
-                <label class="text-[11px] font-medium text-gray-700">Nama Program</label>
-                <select
-                  v-model="filters.program"
-                  @change="fetchDrafts(1)"
-                  class="w-full h-8 px-2.5 text-xs rounded-lg border border-gray-300 bg-white text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-950 cursor-pointer"
-                >
-                  <option value="">Semua Program</option>
-                  <option v-for="p in programOptions" :key="p" :value="p">{{ p }}</option>
                 </select>
               </div>
 
@@ -808,6 +797,7 @@ import EditInvoiceModal from '@/components/EditInvoiceModal.vue';
 import EditDraftModal from '@/components/EditDraftModal.vue';
 import ConfirmModal from '@/components/ConfirmModal.vue';
 import GenerateInvoiceModal from '@/components/GenerateInvoiceModal.vue';
+import SearchableFilterSelect from '@/components/SearchableFilterSelect.vue';
 import FilamentPagination from '@/components/ui/FilamentPagination.vue';
 
 // Tombol header: tanpa ikon, satu gaya untuk semua aksi
@@ -934,17 +924,6 @@ const fetchRegionOptions = async () => {
 
 const programOptions = ref([]);
 
-const fetchProgramOptions = async () => {
-  try {
-    const res = await axios.get('/api/programs/options');
-    if (res.data?.names?.length) {
-      programOptions.value = res.data.names;
-    }
-  } catch (e) {
-    // Keep fallback
-  }
-};
-
 const filters = reactive({
   search: '',
   region: '',
@@ -957,7 +936,6 @@ const filters = reactive({
 const activeFilterCount = computed(() => {
   let count = 0;
   if (filters.region) count++;
-  if (filters.program) count++;
   if (filters.invoice_type) count++;
   if (filters.status) count++;
   if (filters.date) count++;
@@ -1023,6 +1001,9 @@ const fetchDrafts = async (page = 1, { silent = false } = {}) => {
     const res = await axios.get('/api/drafts', { params });
     if (!isLatest()) return;
     drafts.value = res.data.data;
+    if (Array.isArray(res.data?.filter_options?.programs)) {
+      programOptions.value = res.data.filter_options.programs;
+    }
     pagination.current_page = res.data.current_page;
     pagination.last_page = res.data.last_page;
     pagination.per_page = res.data.per_page;
@@ -1283,6 +1264,5 @@ const askDeleteDraft = (draft) => {
 onMounted(() => {
   fetchDrafts(1);
   fetchRegionOptions();
-  fetchProgramOptions();
 });
 </script>
