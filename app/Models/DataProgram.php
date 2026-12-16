@@ -111,6 +111,42 @@ class DataProgram extends Model
     }
 
     /**
+     * Check whether a grid reference cell (PO/SJ or transaction number) is empty or holds only a placeholder dash.
+     */
+    public static function isBlankReference(?string $value): bool
+    {
+        $trimmed = trim((string) $value);
+
+        return $trimmed === '' || $trimmed === '-';
+    }
+
+    /**
+     * Build MSI PO/SJ (from No. CN) and No. Transaksi (from No. ref) attribute updates without clobbering manual edits.
+     *
+     * @return array{no_po_sj?: string, no_transaksi?: ?string}
+     */
+    public static function msiDraftReferenceUpdates(?self $existing, ?string $cnNumber, ?string $noRef, string $previousCn = '', string $previousNoRef = ''): array
+    {
+        $updates = [];
+        $newCn = trim((string) $cnNumber);
+        $currentNoPoSj = trim((string) $existing?->no_po_sj);
+        if ($newCn !== '' && (self::isBlankReference($currentNoPoSj) || ($previousCn !== '' && $currentNoPoSj === $previousCn))) {
+            $updates['no_po_sj'] = $newCn;
+        }
+
+        $newNoRef = trim((string) $noRef);
+        $currentNoTransaksi = trim((string) $existing?->no_transaksi);
+        $matchesPreviousRef = $previousNoRef !== '' && $currentNoTransaksi === $previousNoRef;
+        if (self::isBlankReference($currentNoTransaksi) || $matchesPreviousRef) {
+            if ($newNoRef !== '' || $matchesPreviousRef) {
+                $updates['no_transaksi'] = $newNoRef !== '' ? $newNoRef : null;
+            }
+        }
+
+        return $updates;
+    }
+
+    /**
      * Days since a date written as "2026-10-15", "15/10/2026" (day first), or "10/7/2026" (month first when $monthFirst
      * is true and the first number is <= 12).
      */

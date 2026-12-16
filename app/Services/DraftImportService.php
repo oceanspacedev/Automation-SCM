@@ -115,6 +115,7 @@ class DraftImportService
         'program_name' => ['remark i', 'remark 1', 'remark_1'],
         'npwp_type' => ['remark ii', 'remark 2', 'remark_2'],
         'cn_number' => ['no. cn', 'no.cn'],
+        'no_ref' => ['no. ref', 'no.ref', 'no ref', 'no_ref', 'no. reff', 'no.reff', 'no reff', 'no_reff', 'noref', 'noreff'],
     ];
 
     /**
@@ -231,6 +232,9 @@ class DraftImportService
 
             if ($isMsi && $this->isBlankMsiCnPlaceholder($cleanData['cn_number'] ?? null)) {
                 $cleanData['cn_number'] = null;
+            }
+            if ($isMsi && $this->isBlankMsiCnPlaceholder($cleanData['no_ref'] ?? null)) {
+                $cleanData['no_ref'] = null;
             }
 
             $totalRows++;
@@ -350,7 +354,7 @@ class DraftImportService
             if (! empty($rowErrors)) {
                 $failedCount++;
                 array_push($errors, ...$rowErrors);
-                $previewRows[] = $this->previewRow($excelRowNumber, $cleanData, array_column($rowErrors, 'error'));
+                $previewRows[] = $this->previewRow($excelRowNumber, $cleanData, array_column($rowErrors, 'error'), isMsi: $isMsi);
 
                 continue;
             }
@@ -403,7 +407,7 @@ class DraftImportService
             ];
 
             if ($previewOnly) {
-                $previewRows[] = $this->previewRow($excelRowNumber, $cleanData, [], $hasDiff);
+                $previewRows[] = $this->previewRow($excelRowNumber, $cleanData, [], $hasDiff, $isMsi);
 
                 continue;
             }
@@ -442,9 +446,9 @@ class DraftImportService
      *
      * @param  array<string, mixed>  $cleanData
      * @param  list<string>  $errors
-     * @return array{row: int, status: 'ready'|'error', dealer_code: ?string, dealer_name: ?string, program_name: ?string, cn_number: ?string, invoice_type: ?string, support_amount: float, netpay: float, area: ?string, formula_warning: bool, errors: list<string>}
+     * @return array{row: int, status: 'ready'|'error', dealer_code: ?string, dealer_name: ?string, program_name: ?string, cn_number: ?string, no_ref?: ?string, invoice_type: ?string, support_amount: float, netpay: float, area: ?string, formula_warning: bool, errors: list<string>}
      */
-    protected function previewRow(int $excelRowNumber, array $cleanData, array $errors, bool $formulaWarning = false): array
+    protected function previewRow(int $excelRowNumber, array $cleanData, array $errors, bool $formulaWarning = false, bool $isMsi = false): array
     {
         return [
             'row' => $excelRowNumber,
@@ -453,6 +457,7 @@ class DraftImportService
             'dealer_name' => $cleanData['dealer_name'] ?: ($cleanData['customer_name'] ?? null),
             'program_name' => $cleanData['program_name'] ?? null,
             'cn_number' => $cleanData['cn_number'] ?? null,
+            ...($isMsi ? ['no_ref' => $cleanData['no_ref'] ?? null] : []),
             'invoice_type' => $cleanData['invoice_type'] ?? null,
             'support_amount' => (float) ($cleanData['support_amount'] ?? 0),
             'netpay' => (float) ($cleanData['netpay'] ?? 0),
@@ -792,7 +797,7 @@ class DraftImportService
             'no', 'region', 'rsm', 'dsa', 'dealer_code', 'kode_bt', 'customer_name',
             'dealer_name', 'npwp', 'npwp_name', 'npwp_type', 'pph_type',
             'item_code', 'item_name', 'address', 'email', 'whatsapp', 'program_name',
-            'program_period', 'cn_number', 'ref_note', 'invoice_type',
+            'program_period', 'cn_number', 'no_ref', 'ref_note', 'invoice_type',
         ];
 
         foreach ($stringFields as $f) {

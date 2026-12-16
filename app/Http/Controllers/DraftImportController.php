@@ -131,7 +131,7 @@ class DraftImportController extends Controller
 
         $headers = [
             'No.', 'Shop Code', 'Shop Name', 'Sales', 'ASM', 'UFP', 'Region Code',
-            'DPP', 'Remark', 'Remark I', 'Remark II', 'No. CN', 'TANGGAL INVOICE', 'ALAMAT',
+            'DPP', 'Remark', 'Remark I', 'Remark II', 'No. CN', 'No. ref', 'TANGGAL INVOICE', 'ALAMAT',
         ];
         $sheet->fromArray([$headers], null, 'A4');
 
@@ -155,6 +155,7 @@ class DraftImportController extends Controller
             'September 2026 Key Model Sell Through Program',
             'NON PKP',
             '2611000272',
+            '2611000290',
             now()->format('Y-m-d'),
             'JL YOSS SUDARSO LUBUK LINGGAU',
         ];

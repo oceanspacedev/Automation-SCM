@@ -218,7 +218,7 @@ class DealerController extends Controller
                     ->orWhere('gs_name', 'like', "%{$search}%")
                     ->orWhere('telemarketing', 'like', "%{$search}%")
                     ->orWhere('sales_person', 'like', "%{$search}%")
-                    ->when(! app(CompanyContext::class)->isLegacy(), fn ($sub) => $sub->orWhere('asm', 'like', "%{$search}%"))
+                    ->when(! app(CompanyContext::class)->isLegacy(), fn ($sub) => $sub->orWhere('asm', 'like', "%{$search}%")->orWhere('reffnote', 'like', "%{$search}%"))
                     ->orWhere('pic_name', 'like', "%{$search}%")
                     ->orWhere('whatsapp', 'like', "%{$search}%")
                     ->orWhere('email', 'like', "%{$search}%");

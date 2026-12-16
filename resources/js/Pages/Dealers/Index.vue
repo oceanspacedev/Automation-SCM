@@ -221,7 +221,7 @@
               type="text"
               v-model="searchQuery"
               @input="handleSearchInput"
-              :placeholder="isMsi ? 'Cari IDE DCR, nama dealer, Kode Cust, ASM...' : 'Cari ID Realme, nama dealer, BT...'"
+              :placeholder="isMsi ? 'Cari IDE DCR, nama dealer, Kode Cust, ASM, R Note...' : 'Cari ID Realme, nama dealer, BT...'"
               class="h-9 w-full rounded-lg border border-gray-300 bg-white pl-8 pr-7 text-xs text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-900 shadow-2xs"
             />
             <button
@@ -261,7 +261,7 @@
               </span>
             </div>
             <p class="text-gray-500 break-words">{{ isMsi ? 'IDE DCR' : 'ID Realme' }} {{ d.id_realme || '-' }}<template v-if="d.gs_name"> · {{ d.gs_name }}</template></p>
-            <p v-if="isMsi" class="text-gray-500 break-words">Sales Area {{ d.sales_person || '-' }} · ASM {{ d.asm || '-' }}</p>
+            <p v-if="isMsi" class="text-gray-500 break-words">R Note {{ d.reffnote || '-' }} · Sales Area {{ d.sales_person || '-' }} · ASM {{ d.asm || '-' }}</p>
             <p class="text-gray-500 break-words">Email <template v-if="d.email">{{ emailParts(d.email)[0] }}<wbr>{{ emailParts(d.email)[1] }}</template><template v-else>belum ada</template></p>
             <p class="text-gray-500">
               Agreement
@@ -304,6 +304,7 @@
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">{{ isMsi ? 'IDE DCR / Nama DCR' : 'ID Realme / Nama GS' }}</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">{{ isMsi ? 'Tipe Dealer' : 'Jenis NPWP' }}</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Region</th>
+              <th v-if="isMsi" scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200 whitespace-nowrap">R Note</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Email</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Telemarketing</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">{{ isMsi ? 'Sales Area' : 'Sales' }}</th>
@@ -315,12 +316,12 @@
           </thead>
           <tbody class="divide-y divide-gray-200 bg-white">
             <tr v-if="isLoading">
-              <td :colspan="(isMsi ? 12 : 11) + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
+              <td :colspan="(isMsi ? 13 : 11) + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
                 Memuat data...
               </td>
             </tr>
             <tr v-else-if="dealers.length === 0">
-              <td :colspan="(isMsi ? 12 : 11) + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
+              <td :colspan="(isMsi ? 13 : 11) + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
                 Tidak ada data dealer yang ditemukan.
               </td>
             </tr>
@@ -360,6 +361,11 @@
               <!-- 5. Region -->
               <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal break-words leading-snug max-w-[130px] xl:max-w-[165px] 2xl:max-w-none">
                 {{ d.region || '-' }}
+              </td>
+
+              <!-- R Note (khusus MSI) -->
+              <td v-if="isMsi" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal break-words leading-snug max-w-[125px] xl:max-w-[160px] 2xl:max-w-none">
+                {{ d.reffnote || '-' }}
               </td>
 
               <!-- Email toko -->

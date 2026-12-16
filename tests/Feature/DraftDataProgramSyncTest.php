@@ -10,6 +10,7 @@ use App\Models\Draft;
 use App\Models\MasterProgram;
 use App\Models\User;
 use App\Services\CompanyContext;
+use App\Services\DataProgramSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -633,5 +634,318 @@ class DraftDataProgramSyncTest extends TestCase
         ], ['X-Company' => 'msi'])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['cn_number']);
+    }
+
+    public function test_msi_invoice_sync_copies_cn_to_no_po_sj_and_no_ref_to_no_transaksi_without_affecting_cv_top(): void
+    {
+        Http::fake();
+        Storage::fake('public');
+
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        [$nonPkpDraft, $bonusDraft] = app(CompanyContext::class)->run($msi->id, function (): array {
+            Customer::create([
+                'code' => 'PT MSI',
+                'name' => 'PT MEDIA SELULAR INDONESIA',
+                'address' => 'Jalan Tuparev Cirebon',
+                'npwp' => '0317377463426600',
+                'is_active' => true,
+            ]);
+
+            $nonPkp = Draft::create([
+                'cn_number' => '2612000060',
+                'no_ref' => '2612000090',
+                'kode_bt' => '317.284',
+                'dealer_code' => 'ID409901',
+                'dealer_name' => 'GOLDEN CELL',
+                'program_name' => 'Key Model Sell Through Program - October 2026',
+                'support_amount' => 120000,
+                'npwp_type' => 'NON PKP',
+                'pph_type' => 'PRIBADI',
+                'invoice_type' => 'REGULAR',
+                'invoice_date' => '2026-12-14',
+                'status' => 'ready',
+            ]);
+
+            $bonus = Draft::create([
+                'cn_number' => '2612000418',
+                'no_ref' => null,
+                'kode_bt' => '004.046',
+                'dealer_code' => 'ID409841',
+                'dealer_name' => 'BSC PONSEL',
+                'program_name' => 'Key Model Sell Through Program - October 2026',
+                'support_amount' => 100000,
+                'npwp_type' => 'BONUS',
+                'pph_type' => 'BONUS',
+                'invoice_type' => 'REGULAR',
+                'invoice_date' => '2026-12-14',
+                'status' => 'ready',
+            ]);
+
+            return [$nonPkp, $bonus];
+        });
+
+        $this->postJson("/api/invoices/generate/{$nonPkpDraft->id}", ['bill_to' => 'PT MSI'], ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('invoice.no_ref', '2612000090');
+
+        $this->postJson("/api/invoices/generate/{$bonusDraft->id}", ['bill_to' => 'PT MSI'], ['X-Company' => 'msi'])
+            ->assertOk();
+
+        $nonPkpDp = DataProgram::withoutGlobalScopes()->where('draft_id', $nonPkpDraft->id)->firstOrFail();
+        $bonusDp = DataProgram::withoutGlobalScopes()->where('draft_id', $bonusDraft->id)->firstOrFail();
+
+        $this->assertSame('2612000060', $nonPkpDp->no_po_sj);
+        $this->assertSame('2612000090', $nonPkpDp->no_transaksi);
+        $this->assertNull($nonPkpDp->noted);
+
+        $this->assertSame('2612000418', $bonusDp->no_po_sj);
+        $this->assertNull($bonusDp->no_transaksi);
+
+        // Mengedit No. CN & No. ref di Draft memperbarui PO/SJ & No. Transaksi selama belum diubah manual di Data Program
+        $this->putJson("/api/drafts/{$nonPkpDraft->id}", [
+            'cn_number' => '2612000061',
+            'no_ref' => '2612000091',
+        ], ['X-Company' => 'msi'])->assertOk();
+
+        $nonPkpDp->refresh();
+        $this->assertSame('2612000061', $nonPkpDp->no_po_sj);
+        $this->assertSame('2612000091', $nonPkpDp->no_transaksi);
+        $this->assertSame('2612000091', $nonPkpDraft->invoice()->withoutGlobalScope('company')->firstOrFail()->no_ref);
+
+        // Jika PO/SJ atau No Transaksi sudah diubah manual di Data Program, push ulang draft tidak menimpanya
+        $nonPkpDp->update(['no_po_sj' => 'PO-MANUAL-1', 'no_transaksi' => 'TRX-MANUAL-1']);
+        $this->postJson("/api/drafts/{$nonPkpDraft->id}/push-to-data-program", [], ['X-Company' => 'msi'])->assertOk();
+
+        $nonPkpDp->refresh();
+        $this->assertSame('PO-MANUAL-1', $nonPkpDp->no_po_sj);
+        $this->assertSame('TRX-MANUAL-1', $nonPkpDp->no_transaksi);
+
+        // CV TOP SELULAR tidak ikut terisi otomatis dari CN
+        $topDraft = Draft::create([
+            'cn_number' => 'CN-TOP-PO-TEST',
+            'dealer_name' => 'TOKO TOP',
+            'support_amount' => 500000,
+            'program_name' => 'PROGRAM TOP',
+            'invoice_type' => 'DSA',
+            'status' => 'ready',
+        ]);
+        $this->postJson("/api/invoices/generate/{$topDraft->id}")->assertOk();
+        $topDp = DataProgram::where('draft_id', $topDraft->id)->firstOrFail();
+        $this->assertNull($topDp->no_po_sj);
+        $this->assertNull($topDp->no_transaksi);
+    }
+
+    public function test_batch_generate_all_preloads_master_program_dealer_and_msi_references(): void
+    {
+        Http::fake();
+        Storage::fake('public');
+
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            Customer::create([
+                'code' => 'PT MSI',
+                'name' => 'PT MEDIA SELULAR INDONESIA',
+                'address' => 'Jalan Tuparev Cirebon',
+                'npwp' => '0317377463426600',
+                'is_active' => true,
+            ]);
+
+            MasterProgram::create([
+                'brand' => 'tecno',
+                'code' => 'PROGRAM 901',
+                'name' => 'Key Model Sell Through Program',
+                'period' => 'Oktober 2026',
+            ]);
+
+            Dealer::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'kode_bt' => '320.092',
+                'id_realme' => 'ID427497',
+                'dealer_name' => '3G CELL',
+                'sales_person' => 'WANDITO',
+                'telemarketing' => 'LINSI TRI OSI BILKIS',
+                'telemarketing_phone' => '081224290502',
+            ]);
+
+            Draft::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'cn_number' => '2612000301',
+                'no_ref' => '2612000401',
+                'kode_bt' => '320.092',
+                'dealer_code' => 'ID427497',
+                'dealer_name' => '3G CELL',
+                'program_name' => 'Key Model Sell Through Program',
+                'support_amount' => 120000,
+                'npwp_type' => 'NON PKP',
+                'pph_type' => 'PRIBADI',
+                'invoice_type' => 'REGULAR',
+                'invoice_date' => '2026-12-14',
+                'status' => 'ready',
+            ]);
+
+            Draft::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'cn_number' => '2612000302',
+                'no_ref' => null,
+                'kode_bt' => '320.092',
+                'dealer_code' => 'ID427497',
+                'dealer_name' => '3G CELL',
+                'program_name' => 'Key Model Sell Through Program',
+                'support_amount' => 100000,
+                'npwp_type' => 'BONUS',
+                'pph_type' => 'BONUS',
+                'invoice_type' => 'REGULAR',
+                'invoice_date' => '2026-12-14',
+                'status' => 'ready',
+            ]);
+        });
+
+        $this->postJson('/api/invoices/generate-all', ['bill_to' => 'PT MSI'], ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('generated_count', 2)
+            ->assertJsonPath('failed_count', 0);
+
+        $dps = DataProgram::withoutGlobalScopes()->where('company_id', $msi->id)->orderBy('id')->get();
+        $this->assertCount(2, $dps);
+        $this->assertSame('PROGRAM 901', $dps[0]->program);
+        $this->assertSame('LINSI TRI OSI BILKIS', $dps[0]->telemarketing);
+        $this->assertSame('2612000301', $dps[0]->no_po_sj);
+        $this->assertSame('2612000401', $dps[0]->no_transaksi);
+        $this->assertSame('2612000302', $dps[1]->no_po_sj);
+        $this->assertNull($dps[1]->no_transaksi);
+    }
+
+    public function test_msi_r_note_syncs_from_master_dealer_and_preserves_cv_top_and_manual_edits(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            Dealer::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'kode_bt' => '001.185',
+                'id_realme' => 'ID4019675',
+                'dealer_name' => 'CV ATHENS CELULLAR',
+                'reffnote' => 'T-PALEMBANG',
+                'sales_person' => 'ANDRY',
+                'telemarketing' => 'TRIA LESTARI',
+                'telemarketing_phone' => '081224290502',
+            ]);
+
+            MasterProgram::create([
+                'brand' => 'tecno',
+                'code' => 'PROGRAM 902',
+                'name' => 'August 2026 Key Model',
+                'period' => 'Agustus 2026',
+            ]);
+
+            $draft = Draft::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'cn_number' => '2612000501',
+                'no_ref' => null,
+                'kode_bt' => '001.185',
+                'dealer_code' => 'ID4019675',
+                'dealer_name' => 'CV ATHENS CELULLAR',
+                'program_name' => 'August 2026 Key Model',
+                'support_amount' => 150000,
+                'npwp_type' => 'PKP',
+                'pph_type' => 'BADAN',
+                'invoice_type' => 'REGULAR',
+                'invoice_date' => '2026-12-15',
+                'ref_note' => null,
+                'status' => 'ready',
+            ]);
+
+            $result = app(DataProgramSyncService::class)->syncDraftToDataProgram($draft, false);
+            $dp = $result['data_program']->fresh();
+
+            $this->assertSame('T-PALEMBANG', $dp->noted);
+
+            $this->putJson("/api/drafts/{$draft->id}", [
+                'cn_number' => '2612000501',
+                'no_ref' => '2612000601',
+                'dealer_code' => 'ID4019675',
+                'kode_bt' => '001.185',
+                'dealer_name' => 'CV ATHENS CELULLAR',
+                'program_name' => 'August 2026 Key Model',
+                'support_amount' => 150000,
+                'npwp_type' => 'PKP',
+                'pph_type' => 'BADAN',
+                'invoice_type' => 'REGULAR',
+            ], ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'])
+                ->assertOk();
+
+            $this->assertSame('T-PALEMBANG', $dp->fresh()->noted);
+            $this->assertSame('2612000601', $dp->fresh()->no_transaksi);
+
+            // Manual R-NOTE edit in Data Program is not overwritten on re-sync
+            $dp->update(['noted' => 'MANUAL-NOTE']);
+            app(DataProgramSyncService::class)->syncDraftToDataProgram($draft->fresh(), false);
+            $this->assertSame('MANUAL-NOTE', $dp->fresh()->noted);
+
+            // Legacy/existing empty MSI row gets R-NOTE in listing response via enrichMsiRows
+            $legacyEmptyDp = DataProgram::create([
+                'row_hash' => 'existing_msi_rnote_empty',
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'kode_bt' => '001.185',
+                'id_gs' => 'ID4019675',
+                'dealer_name' => 'CV ATHENS CELULLAR',
+                'program_name' => 'July 2026 Key Model',
+                'noted' => null,
+            ]);
+
+            $response = $this->getJson('/api/data-program', ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'])
+                ->assertOk();
+
+            $itemsById = collect($response->json('items'))->keyBy('id');
+            $this->assertSame('T-PALEMBANG', $itemsById->get($legacyEmptyDp->id)['noted'] ?? null);
+        });
+
+        // CV TOP keeps noted driven solely by draft.ref_note (unaffected by dealer.reffnote)
+        app(CompanyContext::class)->run(1, function (): void {
+            Dealer::create([
+                'area' => 'jabar',
+                'brand' => 'realme',
+                'kode_bt' => 'BT999999',
+                'dealer_name' => 'CV TOP STORE',
+                'reffnote' => 'DP BANDUNG',
+            ]);
+
+            $cvTopDraft = Draft::create([
+                'area' => 'jabar',
+                'brand' => 'realme',
+                'cn_number' => 'CN-CVTOP-1',
+                'kode_bt' => 'BT999999',
+                'dealer_code' => 'ID9999',
+                'dealer_name' => 'CV TOP STORE',
+                'program_name' => 'CV Top Program',
+                'support_amount' => 100000,
+                'npwp_type' => 'PKP',
+                'pph_type' => 'BADAN',
+                'invoice_type' => 'REGULAR',
+                'invoice_date' => '2026-12-15',
+                'ref_note' => null,
+                'status' => 'ready',
+            ]);
+
+            $cvTopResult = app(DataProgramSyncService::class)->syncDraftToDataProgram($cvTopDraft, false);
+            $this->assertNull($cvTopResult['data_program']->noted);
+        });
     }
 }

@@ -43,6 +43,7 @@ class DraftController extends Controller
 
                 if ($isMsi) {
                     $q->orWhere('kode_bt', 'like', "%{$search}%")
+                        ->orWhere('no_ref', 'like', "%{$search}%")
                         ->orWhere('dsa', 'like', "%{$search}%")
                         ->orWhere('rsm', 'like', "%{$search}%")
                         ->orWhere('region', 'like', "%{$search}%")
@@ -166,6 +167,7 @@ class DraftController extends Controller
             'program_period' => ['nullable', 'string', 'max:100'],
             // No CN dipakai sebagai nomor invoice
             'cn_number' => ['required', 'string', 'max:100', Rule::unique('drafts', 'cn_number')->where('company_id', app(CompanyContext::class)->id()), Rule::unique('invoices', 'invoice_number')->where('company_id', app(CompanyContext::class)->id())],
+            'no_ref' => ['nullable', 'string', 'max:100'],
             'invoice_date' => ['nullable', 'date'],
             'invoice_type' => ['nullable', 'string', 'max:50'],
             'dpp' => ['nullable', 'numeric'],
@@ -274,6 +276,7 @@ class DraftController extends Controller
                 Rule::unique('drafts', 'cn_number')->where('company_id', $companyId)->ignore($draft->id),
                 Rule::unique('invoices', 'invoice_number')->where('company_id', $companyId)->ignore($draft->invoice?->id),
             ],
+            'no_ref' => ['nullable', 'string', 'max:100'],
             'dealer_name' => ['sometimes', 'required', 'string', 'max:255'],
             'dealer_code' => ['nullable', 'string', 'max:100'],
             'kode_bt' => ['nullable', 'string', 'max:100'],
@@ -338,9 +341,13 @@ class DraftController extends Controller
             ? (MasterProgram::normalizeCode($validated['program_code']) ?? $validated['program_code'])
             : ($draft->program_code ?: ($programName ? MasterProgram::where('name', trim((string) $programName))->value('code') : null));
 
-        DB::transaction(function () use ($draft, $validated, $resolved, $invoiceType, $programName, $programCode): void {
+        $previousCn = trim((string) $draft->cn_number);
+        $previousNoRef = trim((string) $draft->no_ref);
+
+        DB::transaction(function () use ($draft, $validated, $resolved, $invoiceType, $programName, $programCode, $previousCn, $previousNoRef): void {
             $draft->fill([
                 'cn_number' => $validated['cn_number'] ?? $draft->cn_number,
+                'no_ref' => array_key_exists('no_ref', $validated) ? $validated['no_ref'] : $draft->no_ref,
                 'dealer_name' => $validated['dealer_name'] ?? $draft->dealer_name,
                 'dealer_code' => array_key_exists('dealer_code', $validated) ? $validated['dealer_code'] : $draft->dealer_code,
                 'kode_bt' => array_key_exists('kode_bt', $validated) ? $validated['kode_bt'] : $draft->kode_bt,
@@ -388,6 +395,7 @@ class DraftController extends Controller
                 $draft->invoice->update([
                     'invoice_number' => $draft->cn_number ?: $draft->invoice->invoice_number,
                     'cn_number' => $draft->cn_number ?: $draft->invoice->cn_number,
+                    'no_ref' => $draft->no_ref,
                     'invoice_date' => $draft->invoice_date ?: $draft->invoice->invoice_date,
                     'invoice_type' => $invoiceType,
                     'dealer_name' => $draft->dealer_name,
@@ -419,7 +427,7 @@ class DraftController extends Controller
                 ->when($draft->company_id, fn ($q) => $q->where('company_id', $draft->company_id))
                 ->where(fn ($q) => $q->where('draft_id', $draft->id)->orWhere('row_hash', sprintf('draft_%d', $draft->id)))
                 ->get()
-                ->each(function (DataProgram $dp) use ($draft): void {
+                ->each(function (DataProgram $dp) use ($draft, $previousCn, $previousNoRef): void {
                     $dpUpdates = [
                         'dealer_name' => $draft->dealer_name,
                         'kode_bt' => $draft->kode_bt ?: $draft->dealer_code,
@@ -444,6 +452,18 @@ class DraftController extends Controller
                     $remarkUpper = strtoupper(trim((string) $dp->msi_remark_ii));
                     if (in_array($remarkUpper, ['PKP', 'NON PKP', 'NON-PKP', 'PKP PRIBADI', 'PRIBADI PKP', 'NON PKP BADAN', 'NON-PKP BADAN', 'BADAN NON PKP', 'BONUS', 'REFUND'], true) && filled($draft->npwp_type)) {
                         $dpUpdates['msi_remark_ii'] = $draft->npwp_type;
+                    }
+
+                    if ((int) $draft->company_id !== 1) {
+                        $dpUpdates = array_merge($dpUpdates, DataProgram::msiDraftReferenceUpdates($dp, $draft->cn_number, $draft->no_ref, $previousCn, $previousNoRef));
+                        if (! DataProgram::isBlankReference($dp->noted)) {
+                            unset($dpUpdates['noted']);
+                        } elseif (DataProgram::isBlankReference($dpUpdates['noted'])) {
+                            $reffnote = $this->dpSyncService->findDealerForDraft($draft)?->reffnote;
+                            if (filled($reffnote)) {
+                                $dpUpdates['noted'] = trim((string) $reffnote);
+                            }
+                        }
                     }
 
                     $dp->update($dpUpdates);

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\GenerateInvoicePdfsJob;
 use App\Models\Company;
 use App\Models\Customer;
 use App\Models\Dealer;
@@ -12,6 +13,7 @@ use App\Services\CompanyContext;
 use App\Services\InvoiceGenerator;
 use Exception;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -688,5 +690,108 @@ class InvoiceGeneratorTest extends TestCase
         $this->getJson('/api/invoices/download-zip?search=NON_EXISTENT_CN_999')
             ->assertStatus(422)
             ->assertJsonPath('success', false);
+    }
+
+    public function test_bulk_generate_queues_pdf_rendering_prevents_in_batch_duplicate_cn_and_caches_on_demand_download(): void
+    {
+        Queue::fake();
+        Storage::fake('public');
+
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA', 'default_brand' => 'itel']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            Customer::create([
+                'code' => 'PT MSI',
+                'name' => 'PT MEDIA SELULAR INDONESIA',
+                'address' => 'Jalan Tuparev Cirebon',
+                'npwp' => '0317377463426600',
+                'is_active' => true,
+            ]);
+
+            Dealer::create([
+                'area' => 'jabar',
+                'kode_bt' => '004.046',
+                'id_realme' => 'ID409841',
+                'dealer_name' => 'BSC PONSEL',
+                'sales_person' => 'ANGGA FRANSISKA',
+            ]);
+
+            Draft::create([
+                'area' => 'jabar',
+                'brand' => 'itel',
+                'cn_number' => '2612000101',
+                'no_ref' => '2612000201',
+                'kode_bt' => '004.046',
+                'dealer_code' => 'ID409841',
+                'dealer_name' => 'BSC PONSEL',
+                'program_name' => 'Program Batch A',
+                'support_amount' => 120000,
+                'npwp_type' => 'NON PKP',
+                'pph_type' => 'PRIBADI',
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+
+            Draft::create([
+                'area' => 'jabar',
+                'brand' => 'itel',
+                'cn_number' => '2612000102',
+                'kode_bt' => '004.047',
+                'dealer_code' => 'ID409842',
+                'dealer_name' => 'SECOND CELL',
+                'dsa' => 'SALES DUA',
+                'program_name' => 'Program Batch A',
+                'support_amount' => 150000,
+                'npwp_type' => 'PKP',
+                'pph_type' => 'BADAN',
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+
+            // Duplikat CN di batch yang sama harus tetap ditolak
+            Draft::create([
+                'area' => 'jabar',
+                'brand' => 'itel',
+                'cn_number' => '2612000101',
+                'kode_bt' => '004.048',
+                'dealer_name' => 'DUPLICATE CN CELL',
+                'program_name' => 'Program Batch A',
+                'support_amount' => 100000,
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+        });
+
+        $this->postJson('/api/invoices/generate-all', ['bill_to' => 'PT MSI'], ['X-Company' => 'msi', 'X-Area' => 'jabar'])
+            ->assertOk()
+            ->assertJsonPath('generated_count', 2)
+            ->assertJsonPath('failed_count', 1);
+
+        $inv1 = Invoice::withoutGlobalScopes()->where('company_id', $msi->id)->where('invoice_number', '2612000101')->firstOrFail();
+        $inv2 = Invoice::withoutGlobalScopes()->where('company_id', $msi->id)->where('invoice_number', '2612000102')->firstOrFail();
+
+        $this->assertSame('ANGGA FRANSISKA', $inv1->dsa);
+        $this->assertNull($inv1->pdf_path);
+        $this->assertNull($inv2->pdf_path);
+
+        Queue::assertPushed(GenerateInvoicePdfsJob::class, function (GenerateInvoicePdfsJob $job) use ($inv1, $inv2, $msi): bool {
+            return $job->companyId === $msi->id
+                && $job->invoiceIds === [$inv1->id, $inv2->id];
+        });
+
+        // Download on-demand sebelum queue worker jalan tetap berhasil dan meng-cache pdf_path
+        $this->get("/invoices/{$inv1->id}/pdf?company=msi")->assertOk();
+        $inv1->refresh();
+        $this->assertNotNull($inv1->pdf_path);
+        Storage::disk('public')->assertExists($inv1->pdf_path);
+
+        // Jalankan job background -> merender invoice tersisa (inv2) tanpa error
+        (new GenerateInvoicePdfsJob([$inv1->id, $inv2->id], $msi->id))->handle($this->generator);
+        $inv2->refresh();
+        $this->assertNotNull($inv2->pdf_path);
+        Storage::disk('public')->assertExists($inv2->pdf_path);
     }
 }

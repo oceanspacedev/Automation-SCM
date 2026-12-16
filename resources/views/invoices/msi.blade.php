@@ -179,7 +179,11 @@
     @php
         $rupiah = fn ($value) => 'Rp '.number_format((float) $value, 0, ',', '.');
 
-        $dealer = $invoice->dealer();
+        $needsDealer = blank($invoice->address)
+            || (blank($invoice->draft?->kode_bt) && blank($invoice->dealer_code))
+            || blank($invoice->draft?->region)
+            || (blank($invoice->dsa) && blank($invoice->draft?->dsa));
+        $dealer = $needsDealer ? $invoice->dealer() : null;
         $dealerName = $invoice->dealer_name ?: ($dealer?->dealer_name ?: '-');
         $dealerAddress = ($invoice->address && trim($invoice->address) !== '')
             ? $invoice->address

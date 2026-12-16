@@ -3,7 +3,7 @@
 namespace App\Mail;
 
 use App\Models\Invoice;
-use Barryvdh\DomPDF\Facade\Pdf;
+use App\Services\InvoiceGenerator;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
@@ -61,12 +61,11 @@ class InvoiceMail extends Mailable
 
     public function attachments(): array
     {
-        $pdf = Pdf::loadView($this->invoice->templateView(), ['invoice' => $this->invoice])
-            ->setPaper('a4', 'portrait');
+        $pdfOutput = app(InvoiceGenerator::class)->storedOrRenderedPdf($this->invoice);
 
         return [
             Attachment::fromData(
-                fn () => $pdf->output(),
+                fn () => $pdfOutput,
                 "{$this->invoice->invoice_number}.pdf"
             )->withMime('application/pdf'),
         ];

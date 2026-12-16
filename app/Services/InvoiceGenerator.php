@@ -7,6 +7,7 @@ use App\Models\Draft;
 use App\Models\Invoice;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Exception;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -25,11 +26,13 @@ class InvoiceGenerator
     /**
      * Generate an Invoice from an eligible Draft.
      *
+     * @param  array{bill_to?: ?array<string, mixed>, dealers?: Collection<int, Dealer>, used_invoice_numbers?: array<string, bool>}  $preloaded
+     *
      * @throws Exception
      */
-    public function generate(Draft $draft, ?string $billTo = null): Invoice
+    public function generate(Draft $draft, ?string $billTo = null, bool $renderPdf = true, array $preloaded = []): Invoice
     {
-        return DB::transaction(function () use ($draft, $billTo) {
+        return DB::transaction(function () use ($draft, $billTo, $renderPdf, $preloaded) {
             // Lock draft row for update to prevent concurrent duplicate generation
             $lockedDraft = Draft::where('id', $draft->id)->lockForUpdate()->firstOrFail();
 
@@ -63,15 +66,22 @@ class InvoiceGenerator
             if ($invoiceNumber === '') {
                 throw new Exception('No CN belum diisi. Nomor invoice diambil dari No CN di file draft.');
             }
-            if (Invoice::withoutGlobalScopes(['area', 'brand'])->where('invoice_number', $invoiceNumber)->exists()) {
+            $usedInvoiceNumbers = $preloaded['used_invoice_numbers'] ?? null;
+            $invoiceNumberTaken = is_array($usedInvoiceNumbers)
+                ? isset($usedInvoiceNumbers[$invoiceNumber])
+                : Invoice::withoutGlobalScopes(['area', 'brand'])->where('invoice_number', $invoiceNumber)->exists();
+            if ($invoiceNumberTaken) {
                 throw new Exception("No CN {$invoiceNumber} sudah dipakai invoice lain. Periksa lagi No CN di file draft.");
             }
 
-            // Customer lookup for Bill To information
-            if (! app(CompanyContext::class)->isLegacy() && ! CustomerLookupService::getBillTo($billTo)) {
+            // Customer lookup for Bill To information (resolved once when provided by batch caller)
+            $selectedBillTo = array_key_exists('bill_to', $preloaded)
+                ? $preloaded['bill_to']
+                : CustomerLookupService::getBillTo($billTo);
+            if (! app(CompanyContext::class)->isLegacy() && ! $selectedBillTo) {
                 throw new Exception('Pilih Bill To dari Master Badan Usaha perusahaan ini terlebih dahulu.');
             }
-            if (! empty($billTo) && ($selectedBillTo = CustomerLookupService::getBillTo($billTo))) {
+            if (! empty($billTo) && $selectedBillTo) {
                 $customerName = $selectedBillTo['name'];
                 $customerAddress = ! empty($selectedBillTo['address']) && $selectedBillTo['address'] !== '-'
                     ? $selectedBillTo['address']
@@ -98,13 +108,7 @@ class InvoiceGenerator
 
             $dsaName = $lockedDraft->dsa;
             if (empty($dsaName)) {
-                $dealer = Dealer::withoutGlobalScope('brand')
-                    ->when(! app(CompanyContext::class)->isLegacy() && filled($lockedDraft->brand), fn ($q) => $q->where('brand', $lockedDraft->brand))
-                    ->where(function ($q) use ($lockedDraft): void {
-                        $q->where('kode_bt', $lockedDraft->kode_bt)
-                            ->orWhere('id_realme', $lockedDraft->dealer_code);
-                    })
-                    ->first();
+                $dealer = $this->resolveDealerForDraft($lockedDraft, $preloaded['dealers'] ?? null);
                 $dsaName = $dealer?->sales_person;
             }
 
@@ -141,20 +145,52 @@ class InvoiceGenerator
                 'program_name' => $lockedDraft->program_name,
                 'program_period' => $lockedDraft->program_period,
                 'cn_number' => $lockedDraft->cn_number,
+                'no_ref' => $lockedDraft->no_ref,
                 'invoice_date' => $lockedDraft->invoice_date ?: date('d/m/Y'),
                 'ref_note' => $lockedDraft->ref_note,
                 'status' => 'generated',
             ]);
 
-            // 6. Generate PDF file
-            $pdfPath = $this->renderAndSavePdf($invoice);
-            $invoice->update(['pdf_path' => $pdfPath]);
+            // 6. Generate PDF file synchronously unless deferred to background batch job
+            if ($renderPdf) {
+                $pdfPath = $this->renderAndSavePdf($invoice);
+                $invoice->update(['pdf_path' => $pdfPath]);
+            }
 
             // 7. Update draft status
             $lockedDraft->update(['status' => 'invoiced']);
 
             return $invoice;
         });
+    }
+
+    /**
+     * Resolve Master Dealer for a draft using preloaded batch records when available.
+     *
+     * @param  Collection<int, Dealer>|null  $preloadedDealers
+     */
+    private function resolveDealerForDraft(Draft $draft, ?Collection $preloadedDealers = null): ?Dealer
+    {
+        $isLegacy = app(CompanyContext::class)->isLegacy();
+
+        if ($preloadedDealers !== null) {
+            return $preloadedDealers->first(function (Dealer $dealer) use ($draft, $isLegacy): bool {
+                if (! $isLegacy && filled($draft->brand) && $dealer->brand !== $draft->brand) {
+                    return false;
+                }
+
+                return (filled($draft->kode_bt) && $dealer->kode_bt === $draft->kode_bt)
+                    || (filled($draft->dealer_code) && $dealer->id_realme === $draft->dealer_code);
+            });
+        }
+
+        return Dealer::withoutGlobalScope('brand')
+            ->when(! $isLegacy && filled($draft->brand), fn ($q) => $q->where('brand', $draft->brand))
+            ->where(function ($q) use ($draft): void {
+                $q->where('kode_bt', $draft->kode_bt)
+                    ->orWhere('id_realme', $draft->dealer_code);
+            })
+            ->first();
     }
 
     /**
@@ -265,15 +301,24 @@ class InvoiceGenerator
     }
 
     /**
-     * The invoice's PDF saved when it was generated, or a fresh render when that file is missing.
+     * The invoice's PDF saved when it was generated, or render and cache it on demand when missing.
      */
-    private function storedOrRenderedPdf(Invoice $invoice): string
+    public function storedOrRenderedPdf(Invoice $invoice): string
     {
         $disk = Storage::disk('public');
 
-        return $invoice->pdf_path && $disk->exists($invoice->pdf_path)
-            ? $disk->get($invoice->pdf_path)
-            : $this->renderPdf($invoice);
+        if ($invoice->pdf_path && $disk->exists($invoice->pdf_path)) {
+            return $disk->get($invoice->pdf_path);
+        }
+
+        $pdf = $this->renderPdf($invoice);
+        $filename = "invoices/{$invoice->company_id}/{$invoice->id}.pdf";
+        $disk->put($filename, $pdf);
+        if ($invoice->pdf_path !== $filename) {
+            $invoice->forceFill(['pdf_path' => $filename])->saveQuietly();
+        }
+
+        return $pdf;
     }
 
     /**
@@ -294,7 +339,7 @@ class InvoiceGenerator
             ->setPaper('a4', 'portrait')
             ->setOptions([
                 'isHtml5ParserEnabled' => true,
-                'isRemoteEnabled' => true,
+                'isRemoteEnabled' => false,
                 'defaultFont' => 'sans-serif',
             ])
             ->output();

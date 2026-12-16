@@ -643,4 +643,73 @@ class DraftImportTest extends TestCase
             ->assertJsonPath('total', 1)
             ->assertJsonPath('data.0.dealer_name', 'TOKO TOP');
     }
+
+    public function test_msi_import_reads_no_ref_column_with_blank_and_filled_rows_and_searches_by_no_ref(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        $spreadsheet = new Spreadsheet;
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Lembar1');
+
+        $headers = [
+            null, 'Shop Code', 'Shop Name', 'Sales', 'ASM', 'UFP', 'Region Code',
+            'DPP', 'Remark', 'Remark I', 'Remark II', 'No. CN', 'No. ref', 'TANGGAL INVOICE', 'ALAMAT',
+        ];
+        $sheet->fromArray([$headers], null, 'A4');
+
+        // BONUS row: No. ref kosong
+        $sheet->fromArray([[
+            1, '004.046', 'BSC PONSEL', 'ANGGA FRANSISKA', 'JOHAN ARIF', 100000, 'JAMBI',
+            100000, 'Reword Bonus Key Model Sell Through Program', 'Key Model Sell Through Program - October 2026', 'BONUS',
+            '2612000418', '', '2026-12-14', 'JL IR.H.JUANDA',
+        ]], null, 'A5');
+
+        // NON PKP row: No. ref terisi
+        $sheet->fromArray([[
+            2, '317.284', 'GOLDEN CELL', 'WANDITO', 'A DESWAN FIRNANDO', 120000, 'BENGKULU',
+            108108.11, 'MARKETING SERVICE FEE Key Model Sell Through Program', 'Key Model Sell Through Program - October 2026', 'NON PKP',
+            '2612000060', '2612000090', '2026-12-14', 'JL FLAMBOYAN RAYA 9',
+        ]], null, 'A6');
+
+        $tempPath = @tempnam(sys_get_temp_dir(), 'test_msi_no_ref_').'.xlsx';
+        (new Xlsx($spreadsheet))->save($tempPath);
+
+        $this->postJson('/api/drafts/import', [
+            'file' => new UploadedFile($tempPath, 'msi_no_ref.xlsx', null, null, true),
+            'invoice_type' => 'REGULAR',
+            'preview' => '1',
+        ], ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('data.rows.0.cn_number', '2612000418')
+            ->assertJsonPath('data.rows.0.no_ref', null)
+            ->assertJsonPath('data.rows.1.cn_number', '2612000060')
+            ->assertJsonPath('data.rows.1.no_ref', '2612000090');
+
+        $this->postJson('/api/drafts/import', [
+            'file' => new UploadedFile($tempPath, 'msi_no_ref.xlsx', null, null, true),
+            'invoice_type' => 'REGULAR',
+        ], ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('data.total_rows', 2)
+            ->assertJsonPath('data.success', 2)
+            ->assertJsonPath('data.failed', 0);
+
+        $bonusDraft = Draft::withoutGlobalScopes()->where('company_id', $msi->id)->where('cn_number', '2612000418')->firstOrFail();
+        $nonPkpDraft = Draft::withoutGlobalScopes()->where('company_id', $msi->id)->where('cn_number', '2612000060')->firstOrFail();
+
+        $this->assertNull($bonusDraft->no_ref);
+        $this->assertSame('2612000090', $nonPkpDraft->no_ref);
+
+        $this->getJson('/api/drafts?search=2612000090', ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('total', 1)
+            ->assertJsonPath('data.0.cn_number', '2612000060')
+            ->assertJsonPath('data.0.no_ref', '2612000090');
+
+        @unlink($tempPath);
+    }
 }

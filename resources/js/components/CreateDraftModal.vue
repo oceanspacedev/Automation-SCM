@@ -307,6 +307,19 @@
                   />
                 </div>
 
+                <!-- No. ref (MSI) -->
+                <div v-if="isMsi">
+                  <label class="block font-medium text-gray-700 mb-1">
+                    No. ref
+                  </label>
+                  <input
+                    v-model="form.no_ref"
+                    type="text"
+                    placeholder="Opsional (otomatis ke No Transaksi)"
+                    class="w-full h-8.5 px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900 transition"
+                  />
+                </div>
+
                 <!-- RSM -->
                 <div>
                   <label class="block font-medium text-gray-700 mb-1">
@@ -618,6 +631,7 @@ const form = reactive({
   invoice_type: isMsi ? 'REGULAR' : 'NPS FL',
   invoice_date: new Date().toISOString().split('T')[0],
   cn_number: '',
+  no_ref: '',
   support_amount: 0,
   pph_type: 'BADAN',
   npwp_type: 'BADAN',
@@ -793,6 +807,7 @@ function resetForm() {
   form.area = area.value.value;
   form.invoice_date = new Date().toISOString().split('T')[0],
   form.cn_number = '';
+  form.no_ref = '';
   form.support_amount = 0;
   form.pph_type = 'BADAN';
   form.npwp_type = 'BADAN';

@@ -411,10 +411,24 @@ class DataProgramController extends Controller
             return;
         }
 
-        $dealers = Dealer::withoutGlobalScope('brand')
-            ->whereIn('kode_bt', $rows->pluck('kode_bt')->filter())
-            ->get(['area', 'brand', 'kode_bt', 'asm'])
-            ->keyBy(fn (Dealer $dealer): string => $dealer->area.'|'.$dealer->brand.'|'.$dealer->kode_bt);
+        $kodeBts = $rows->pluck('kode_bt')->filter()->unique()->values();
+        $idGsList = $rows->pluck('id_gs')->filter()->unique()->values();
+
+        $dealers = ($kodeBts->isNotEmpty() || $idGsList->isNotEmpty())
+            ? Dealer::withoutGlobalScope('brand')
+                ->where(function ($query) use ($kodeBts, $idGsList): void {
+                    if ($kodeBts->isNotEmpty()) {
+                        $query->whereIn('kode_bt', $kodeBts);
+                    }
+                    if ($idGsList->isNotEmpty()) {
+                        $kodeBts->isNotEmpty()
+                            ? $query->orWhereIn('id_realme', $idGsList)
+                            : $query->whereIn('id_realme', $idGsList);
+                    }
+                })
+                ->get(['area', 'brand', 'kode_bt', 'id_realme', 'asm', 'reffnote'])
+            : collect();
+        $dealersByKey = $dealers->keyBy(fn (Dealer $dealer): string => $dealer->area.'|'.$dealer->brand.'|'.$dealer->kode_bt);
         $drafts = Draft::withoutGlobalScopes(['area', 'brand', 'company'])
             ->whereIn('id', $rows->pluck('draft_id')->filter())
             ->get(['id', 'cn_number', 'item_name', 'program_name', 'invoice_date'])
@@ -423,8 +437,14 @@ class DataProgramController extends Controller
         foreach ($rows as $row) {
             $draft = $drafts->get($row->draft_id);
             $dealerKey = $row->area.'|'.(filled($row->brand) ? $row->brand : '').'|'.$row->kode_bt;
-            $row->asm = $dealers->get($dealerKey)?->asm
-                ?? $dealers->first(fn (Dealer $d): bool => $d->area === $row->area && $d->kode_bt === $row->kode_bt)?->asm;
+            $matchedDealer = $dealersByKey->get($dealerKey)
+                ?? $dealers->first(fn (Dealer $d): bool => $d->area === $row->area && $d->kode_bt === $row->kode_bt)
+                ?? (filled($row->brand) ? $dealers->first(fn (Dealer $d): bool => $d->brand === $row->brand && $d->kode_bt === $row->kode_bt) : null)
+                ?? (filled($row->id_gs) ? $dealers->first(fn (Dealer $d): bool => (! filled($row->brand) || $d->brand === $row->brand) && strcasecmp((string) $d->id_realme, (string) $row->id_gs) === 0) : null);
+            $row->asm = $matchedDealer?->asm;
+            if (DataProgram::isBlankReference($row->noted) && filled($matchedDealer?->reffnote)) {
+                $row->noted = trim((string) $matchedDealer->reffnote);
+            }
             $row->invoice_number = $draft?->cn_number;
             $row->msi_remark = filled($draft?->item_name)
                 ? $draft->item_name
@@ -469,7 +489,7 @@ class DataProgramController extends Controller
                 'NO REFERENSI CN', 'KETERANGAN POTONG CN', 'INVOICE', 'FAKTUR PAJAK',
                 'STATUS BY PURCHASE', 'KET TGL STATUS', 'PO / SJ', 'NO TRANSAKSI',
                 'PO (WO)', 'NO BILL (WO)', 'LINK INVOICE', 'LINK FAKTUR PAJAK', 'KTP',
-                'BANK', 'NO REKENING', 'NAMA PEMILIK BANK', 'CEK PAJAK', 'CEK', 'CEK', 'R-NOTE', 'PROGRAM HQ',
+                'BANK', 'NO REKENING', 'NAMA PEMILIK BANK', 'NO UID', 'CEK PAJAK', 'CEK', 'R-NOTE', 'PROGRAM HQ',
                 'PRIODE PROGRAM', 'DAY',
             ];
         }
@@ -552,9 +572,9 @@ class DataProgramController extends Controller
                 $r->bank,
                 $r->norek,
                 $r->namrek,
+                $r->no_uid,
                 $r->cek_pajak_tarif,
                 $r->msi_cek_1,
-                $r->msi_cek_2,
                 $r->noted,
                 $r->program_name,
                 $r->periode,

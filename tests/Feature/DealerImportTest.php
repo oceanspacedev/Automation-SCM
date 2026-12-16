@@ -735,4 +735,84 @@ CSV;
             $this->assertDatabaseHas('dealers', ['company_id' => $msi->id, 'brand' => 'itel', 'kode_bt' => '010.001']);
         });
     }
+
+    public function test_msi_master_customer_workbook_with_row_six_header_and_extra_sheet_imports_and_backfills_r_note(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        $existingDp = app(CompanyContext::class)->run($msi->id, fn (): DataProgram => DataProgram::create([
+            'row_hash' => 'existing_msi_before_import',
+            'area' => 'jabar',
+            'brand' => 'tecno',
+            'kode_bt' => '001.185',
+            'id_gs' => 'ID4019675',
+            'dealer_name' => 'CV ATHENS CELULLAR',
+            'program_name' => 'Key Model',
+            'noted' => null,
+        ]));
+
+        $spreadsheet = new Spreadsheet;
+        $infoSheet = $spreadsheet->getActiveSheet();
+        $infoSheet->setTitle('DATA INFORMASI');
+        $infoSheet->fromArray([
+            ['TELEMARKETING', 'NO TELEMARKETING'],
+            ['TRIA LESTARI', '081224290502'],
+        ]);
+
+        $masterSheet = $spreadsheet->createSheet();
+        $masterSheet->setTitle('MASTER CUSTOMER');
+        $masterSheet->fromArray([
+            [],
+            [],
+            [],
+            [],
+            ['', '', '', '', '', '', '', '', '', '', '', '', '', '', 'CODE PRINCIPAL'],
+            ['NO', 'KODE CUST', 'ALIAS NAME', 'SALES', 'ASM', 'REGION', 'STATUS', 'KATEGORI DEALER', 'PROMOTOR', 'NON PROMOTOR', 'NPWP', ' DEALER NAME ', ' KOTA ', 'DAERAH', ' IDE DCR ', ' DEALER NAME  ', ' R NOTE ', ' TELEMARKETING ', 'ALAMAT', 'DEALER TYPE', 'No. Tlp Telemarketing', 'No. Tlp Rebate'],
+            [1, '001.185', 'ATHENS CELL', 'ANDRY', 'RENDY', 'SUMSEL', 'DEALER AKTIF', 'SILVER', '0', '1', '0814552002306000', 'CV. ATHENS CELLULAR', 'PALEMBANG', 'SUMSEL', 'ID4019675', 'ATHENS DCR', 'T-PALEMBANG', 'TRIA', 'JL VETERAN NO 12', 'PKP', '081234567890', '089999999'],
+        ]);
+
+        $path = tempnam(sys_get_temp_dir(), 'msi_row6_master').'.xlsx';
+        (new Xlsx($spreadsheet))->save($path);
+
+        try {
+            $response = $this->post('/api/dealers/import', [
+                'file' => new UploadedFile($path, 'MASTER DATA CUST (4).xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true),
+                'replace_existing' => '1',
+                'brand' => 'tecno',
+                'type' => 'dealers',
+            ], ['Accept' => 'application/json', 'X-Company' => 'msi', 'X-Brand' => 'tecno'])
+                ->assertAccepted();
+
+            $this->assertSame('done', $response->json('status.state'), json_encode($response->json('status')));
+            $response->assertJsonPath('status.result.imported', 1)
+                ->assertJsonPath('status.result.skipped', []);
+
+            $this->assertDatabaseHas('dealers', [
+                'company_id' => $msi->id,
+                'brand' => 'tecno',
+                'kode_bt' => '001.185',
+                'id_realme' => 'ID4019675',
+                'dealer_name' => 'CV. ATHENS CELLULAR',
+                'gs_name' => 'ATHENS DCR',
+                'npwp' => '0814552002306000',
+                'npwp_type' => 'PKP',
+                'reffnote' => 'T-PALEMBANG',
+                'address' => 'JL VETERAN NO 12',
+                'telemarketing_phone' => '081234567890',
+                'region' => 'SUMATERA SELATAN',
+            ]);
+
+            $this->assertSame('T-PALEMBANG', $existingDp->fresh()->noted);
+
+            $this->getJson('/api/dealers?search=T-PALEMBANG', ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+                ->assertOk()
+                ->assertJsonPath('data.data.0.kode_bt', '001.185')
+                ->assertJsonPath('data.data.0.reffnote', 'T-PALEMBANG');
+        } finally {
+            @unlink($path);
+        }
+    }
 }
