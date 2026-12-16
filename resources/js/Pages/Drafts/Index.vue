@@ -274,7 +274,7 @@
                   <router-link :to="`/drafts/${draft.id}`" class="min-w-0">
                     <p class="text-sm font-medium text-gray-900 truncate">{{ draft.dealer_name || '-' }}</p>
                     <p v-if="isMsi" class="mt-0.5 text-gray-500">{{ draft.kode_bt || draft.dealer_code || '-' }} · {{ draft.cn_number || '-' }}</p>
-                    <p v-else class="mt-0.5 text-gray-500">{{ draft.dealer_code || '-' }} · {{ draft.invoice_type || '-' }}</p>
+                    <p v-else class="mt-0.5 text-gray-500">{{ draft.dealer_code || '-' }} · {{ draft.invoice_type || '-' }} · {{ draft.npwp_type || '-' }}</p>
                   </router-link>
                   <div class="text-right shrink-0">
                     <span class="inline-flex items-center gap-1.5 text-gray-900">
@@ -302,7 +302,7 @@
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
                     <button
-                      v-if="canEdit && isMsi"
+                      v-if="canEdit"
                       type="button"
                       @click="openEditModal(draft)"
                       class="h-8 px-2.5 rounded-lg border border-gray-300 bg-white text-gray-700 font-medium cursor-pointer"
@@ -316,7 +316,7 @@
                       :disabled="generatingId === draft.id"
                       class="h-8 px-2.5 rounded-lg border border-gray-300 bg-white text-gray-700 font-medium cursor-pointer disabled:opacity-50"
                     >
-                      {{ generatingId === draft.id ? 'Proses...' : 'Generate' }}
+                      {{ generatingId === draft.id ? 'Proses...' : (draft.invoice ? 'Generate Ulang' : 'Generate') }}
                     </button>
                     <button
                       v-else-if="canEdit && draft.status === 'error'"
@@ -344,8 +344,8 @@
                     </button>
                     <button
                       v-if="canDelete"
-                      :disabled="draft.status === 'invoiced'"
-                      :title="draft.status === 'invoiced' ? 'Hapus invoice terkait terlebih dahulu' : 'Hapus draft ini'"
+                      :disabled="draft.status === 'invoiced' || !!draft.invoice"
+                      :title="draft.status === 'invoiced' || draft.invoice ? 'Hapus invoice terkait terlebih dahulu' : 'Hapus draft ini'"
                       type="button"
                       @click="askDeleteDraft(draft)"
                       class="h-8 px-2.5 rounded-lg border border-gray-300 bg-white text-red-600 font-medium cursor-pointer"
@@ -417,6 +417,7 @@
               </th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Customer</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Tipe</th>
+              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Jenis NPWP</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Status</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">
                 <span class="inline-flex items-center gap-1.5 select-none cursor-pointer">
@@ -443,7 +444,7 @@
 
           <tbody class="divide-y divide-gray-200 bg-white">
             <tr v-if="loading">
-              <td :colspan="isMsi ? (canEdit ? msiDraftColumns.length + 4 : msiDraftColumns.length + 3) : (canEdit ? 10 : 9)" class="py-8 text-center text-gray-500">
+              <td :colspan="isMsi ? (canEdit ? msiDraftColumns.length + 4 : msiDraftColumns.length + 3) : (canEdit ? 11 : 10)" class="py-8 text-center text-gray-500">
                 <div class="inline-flex items-center gap-2">
                   <span class="inline-block w-4 h-4 border-2 border-gray-300 border-t-gray-900 rounded-full animate-spin"></span>
                   <span>Memuat data draft...</span>
@@ -452,7 +453,7 @@
             </tr>
 
             <tr v-else-if="drafts.length === 0">
-              <td :colspan="isMsi ? (canEdit ? msiDraftColumns.length + 4 : msiDraftColumns.length + 3) : (canEdit ? 10 : 9)" class="py-8 text-center text-gray-500">
+              <td :colspan="isMsi ? (canEdit ? msiDraftColumns.length + 4 : msiDraftColumns.length + 3) : (canEdit ? 11 : 10)" class="py-8 text-center text-gray-500">
                 Belum ada data draft.<template v-if="canEdit"> Silakan klik tombol <strong>Import Excel</strong>.</template>
               </td>
             </tr>
@@ -548,6 +549,11 @@
                 {{ draft.invoice_type || '-' }}
               </td>
 
+              <!-- Jenis NPWP -->
+              <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap text-gray-700 font-medium">
+                {{ draft.npwp_type || '-' }}
+              </td>
+
               <!-- Status -->
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap">
                 <div class="flex items-center gap-1.5">
@@ -599,13 +605,13 @@
                     <EyeIcon class="w-3.5 h-3.5 text-gray-600" />
                   </router-link>
 
-                  <!-- 1b. Edit Button (khusus MSI) -->
+                  <!-- 1b. Edit Button -->
                   <button
-                    v-if="canEdit && isMsi"
+                    v-if="canEdit"
                     type="button"
                     @click="openEditModal(draft)"
                     class="h-7 w-7.5 inline-flex items-center justify-center text-gray-500 hover:text-gray-900 hover:bg-gray-50 transition cursor-pointer"
-                    title="Edit Draft / Ganti Pajak (PKP, BONUS, dll.)"
+                    :title="isMsi ? 'Edit Draft / Ganti Pajak (PKP, BONUS, dll.)' : 'Edit Draft (Jenis NPWP, Pajak, Detail)'"
                   >
                     <PencilIcon class="w-3.5 h-3.5 text-gray-600" />
                   </button>
@@ -617,7 +623,7 @@
                     @click="askGenerateSingle(draft)"
                     :disabled="generatingId === draft.id"
                     class="h-7 w-7.5 inline-flex items-center justify-center text-gray-500 hover:text-gray-900 hover:bg-gray-50 transition cursor-pointer disabled:opacity-50"
-                    title="Generate Invoice"
+                    :title="draft.invoice ? 'Generate Ulang Invoice' : 'Generate Invoice'"
                   >
                     <span v-if="generatingId === draft.id" class="inline-block w-3.5 h-3.5 border-2 border-gray-400 border-t-gray-900 rounded-full animate-spin shrink-0"></span>
                     <CheckSquareIcon v-else class="w-3.5 h-3.5 text-gray-600" />
@@ -660,8 +666,8 @@
                   <!-- 6. Delete Action (Draft not yet invoiced) -->
                   <button
                     v-if="canDelete"
-                    :disabled="draft.status === 'invoiced'"
-                    :title="draft.status === 'invoiced' ? 'Hapus invoice terkait terlebih dahulu' : 'Hapus draft ini'"
+                    :disabled="draft.status === 'invoiced' || !!draft.invoice"
+                    :title="draft.status === 'invoiced' || draft.invoice ? 'Hapus invoice terkait terlebih dahulu' : 'Hapus draft ini'"
                     type="button"
                     @click="askDeleteDraft(draft)"
                     class="h-7 w-7.5 inline-flex items-center justify-center text-gray-500 hover:text-red-600 hover:bg-red-50 transition cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
@@ -689,7 +695,7 @@
               <td class="py-2.5 px-3 sticky right-0 z-10 bg-gray-50 border-l border-gray-200 shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.06)]"></td>
             </tr>
             <tr v-else>
-              <td :colspan="canEdit ? 7 : 6" class="py-2.5 px-3 text-xs font-semibold text-gray-900 border-r border-gray-200">
+              <td :colspan="canEdit ? 8 : 7" class="py-2.5 px-3 text-xs font-semibold text-gray-900 border-r border-gray-200">
                 Total
               </td>
               <td class="py-2.5 px-3 text-right whitespace-nowrap text-xs text-gray-800 border-r border-gray-200 font-medium">
@@ -731,9 +737,16 @@
 
     <!-- Edit Draft Modal -->
     <EditInvoiceModal
+      v-if="isMsi"
       v-model="showEditModal"
       :invoice="editingDraft"
       resource-type="draft"
+      @updated="onDraftUpdated"
+    />
+    <EditDraftModal
+      v-else
+      v-model="showEditModal"
+      :draft="editingDraft"
       @updated="onDraftUpdated"
     />
 
@@ -778,9 +791,9 @@ import {
   Filter as FilterIcon,
   RefreshCw as RefreshCwIcon,
   FileText as FileTextIcon,
+  Pencil as PencilIcon,
   Trash2 as Trash2Icon,
   Table as TableIcon,
-  Pencil as PencilIcon,
 } from '@lucide/vue';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -792,6 +805,7 @@ import { companySlug } from '@/composables/useCompany';
 import ImportModal from '@/components/ImportModal.vue';
 import CreateDraftModal from '@/components/CreateDraftModal.vue';
 import EditInvoiceModal from '@/components/EditInvoiceModal.vue';
+import EditDraftModal from '@/components/EditDraftModal.vue';
 import ConfirmModal from '@/components/ConfirmModal.vue';
 import GenerateInvoiceModal from '@/components/GenerateInvoiceModal.vue';
 import FilamentPagination from '@/components/ui/FilamentPagination.vue';
@@ -1219,26 +1233,26 @@ const askPushSelectedToDataProgram = () => {
   confirmState.show = true;
 };
 
-const onDraftCreated = (newDraft) => {
-  alertMessage.value = `Draft invoice #${newDraft.no || newDraft.id} (${newDraft.dealer_name}) berhasil ditambahkan secara manual.`;
-  alertSuccess.value = true;
-  fetchDrafts(1);
-};
-
 const openEditModal = (draft) => {
   if (!canEdit.value || !draft) return;
   editingDraft.value = draft;
   showEditModal.value = true;
 };
 
-const onDraftUpdated = (updated) => {
-  if (!updated?.id) return;
-  const idx = drafts.value.findIndex((d) => d.id === updated.id);
-  if (idx !== -1) {
-    drafts.value[idx] = { ...drafts.value[idx], ...updated };
-  }
-  alertMessage.value = `Draft ${updated.cn_number ? `CN ${updated.cn_number}` : `#${updated.id}`} (${updated.dealer_name}) berhasil diperbarui.`;
+const onDraftUpdated = (updatedDraft) => {
+  if (!updatedDraft) return;
+  const label = updatedDraft.cn_number ? `CN ${updatedDraft.cn_number}` : `#${updatedDraft.no || updatedDraft.id || ''}`;
+  alertMessage.value = updatedDraft.invoice
+    ? `Draft ${label} (${updatedDraft.dealer_name || ''}) diperbarui & status dikembalikan ke Ready. Silakan klik Generate Invoice untuk menerbitkan ulang PDF.`
+    : `Draft ${label} (${updatedDraft.dealer_name || ''}) berhasil diperbarui.`;
   alertSuccess.value = true;
+  fetchDrafts(pagination.current_page);
+};
+
+const onDraftCreated = (newDraft) => {
+  alertMessage.value = `Draft invoice #${newDraft.no || newDraft.id} (${newDraft.dealer_name}) berhasil ditambahkan secara manual.`;
+  alertSuccess.value = true;
+  fetchDrafts(1);
 };
 
 const askDeleteDraft = (draft) => {

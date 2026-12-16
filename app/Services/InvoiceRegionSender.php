@@ -6,6 +6,7 @@ use App\Models\Dealer;
 use App\Models\Invoice;
 use App\Models\TelemarketingContact;
 use App\Models\WhatsAppLog;
+use Closure;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -25,13 +26,14 @@ class InvoiceRegionSender
      * Send the invoices per region & telemarketing number.
      *
      * @param  Collection<int, Invoice>  $invoices
+     * @param  (Closure(string, string, Collection<int, Invoice>, array{success: bool, message: string, provider_id: ?string}, int, int): void)|null  $onGroupSent
      * @return array{
      *     sent: array<int, string>,
      *     files: list<array{region: string, phone: string, count: int, success: bool, message: string}>,
      *     without_phone: list<string>
      * }
      */
-    public function send(Collection $invoices): array
+    public function send(Collection $invoices, ?Closure $onGroupSent = null): array
     {
         $groups = [];
         $withoutPhone = [];
@@ -59,14 +61,21 @@ class InvoiceRegionSender
 
         $sent = [];
         $files = [];
+        $totalGroups = count($groups);
+        $doneGroups = 0;
 
         foreach ($groups as $group) {
             $result = $this->sendGroup($group['region'], $group['phone'], $group['name'], $group['invoices']);
+            $doneGroups++;
 
             if ($result['success']) {
                 foreach ($group['invoices'] as $invoice) {
                     $sent[$invoice->id] = $group['phone'];
                 }
+            }
+
+            if ($onGroupSent !== null) {
+                $onGroupSent($group['region'], $group['phone'], $group['invoices'], $result, $doneGroups, $totalGroups);
             }
 
             $files[] = [

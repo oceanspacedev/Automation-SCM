@@ -36,10 +36,12 @@ class InvoiceGenerator
             // Lock draft row for update to prevent concurrent duplicate generation
             $lockedDraft = Draft::where('id', $draft->id)->lockForUpdate()->firstOrFail();
 
-            // 1. Check if already invoiced or duplicate invoice exists
-            if ($lockedDraft->status === 'invoiced' || $lockedDraft->invoice()->exists()) {
+            // 1. Check if already invoiced (draft yang diedit kembali ke 'ready' diizinkan generate ulang menimpa invoice lama)
+            if ($lockedDraft->status === 'invoiced') {
                 throw new Exception("Draft #{$lockedDraft->id} sudah pernah di-generate menjadi invoice.");
             }
+
+            $existingInvoice = $lockedDraft->invoice()->first();
 
             // 2. Validate invoice type (DSA / NPS FL / REGULAR)
             $invoiceType = strtoupper(trim((string) $lockedDraft->invoice_type));
@@ -68,8 +70,11 @@ class InvoiceGenerator
             }
             $usedInvoiceNumbers = $preloaded['used_invoice_numbers'] ?? null;
             $invoiceNumberTaken = is_array($usedInvoiceNumbers)
-                ? isset($usedInvoiceNumbers[$invoiceNumber])
-                : Invoice::withoutGlobalScopes(['area', 'brand'])->where('invoice_number', $invoiceNumber)->exists();
+                ? (isset($usedInvoiceNumbers[$invoiceNumber]) && ($existingInvoice?->invoice_number !== $invoiceNumber))
+                : Invoice::withoutGlobalScopes(['area', 'brand'])
+                    ->where('invoice_number', $invoiceNumber)
+                    ->when($existingInvoice, fn ($q) => $q->where('id', '!=', $existingInvoice->id))
+                    ->exists();
             if ($invoiceNumberTaken) {
                 throw new Exception("No CN {$invoiceNumber} sudah dipakai invoice lain. Periksa lagi No CN di file draft.");
             }
@@ -112,8 +117,8 @@ class InvoiceGenerator
                 $dsaName = $dealer?->sales_person;
             }
 
-            // 5. Create Invoice record
-            $invoice = Invoice::create([
+            // 5. Create or regenerate Invoice record in-place (preserving invoice_id, logs, and DataProgram link)
+            $invoiceAttributes = [
                 'area' => $lockedDraft->areaEnum()->value,
                 'brand' => $lockedDraft->brand,
                 'invoice_number' => $invoiceNumber,
@@ -149,7 +154,18 @@ class InvoiceGenerator
                 'invoice_date' => $lockedDraft->invoice_date ?: date('d/m/Y'),
                 'ref_note' => $lockedDraft->ref_note,
                 'status' => 'generated',
-            ]);
+            ];
+
+            if ($existingInvoice) {
+                $existingInvoice->update([
+                    ...$invoiceAttributes,
+                    'email_sent_at' => null,
+                    'whatsapp_sent_at' => null,
+                ]);
+                $invoice = $existingInvoice->fresh();
+            } else {
+                $invoice = Invoice::create($invoiceAttributes);
+            }
 
             // 6. Generate PDF file synchronously unless deferred to background batch job
             if ($renderPdf) {
