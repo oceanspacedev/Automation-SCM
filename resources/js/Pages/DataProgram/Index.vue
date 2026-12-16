@@ -105,7 +105,7 @@
     <div class="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
       <!-- Toolbar (Search & Filter like Filament); daftar tetap diperbarui otomatis tanpa kontrol yang tampil -->
       <div class="p-3 sm:px-4 sm:py-3.5 border-b border-gray-100 grid grid-cols-[1fr_auto] items-center sm:flex sm:flex-row sm:justify-end gap-2">
-        <!-- Region Filter (tampil langsung di luar agar mudah terlihat) -->
+        <!-- Region & Program Filters (tampil langsung di luar agar mudah terlihat) -->
         <div class="col-span-2 sm:col-span-1 relative sm:w-44">
           <select
             v-model="filters.region"
@@ -117,6 +117,19 @@
             <option v-for="reg in filterOptions.regions" :key="reg" :value="reg">{{ reg }}</option>
           </select>
           <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+        </div>
+        <div class="col-span-2 sm:col-span-1 sm:w-56">
+          <SearchableFilterSelect
+            v-model="filters.program"
+            :options="filterOptions.programs"
+            label="Nama Program"
+            all-label="Semua Program"
+            search-placeholder="Cari program..."
+            empty-text="Tidak ada program yang cocok"
+            popover
+            align="end"
+            @change="fetchData(1)"
+          />
         </div>
 
         <!-- Search Box & Filter Popover -->
@@ -169,16 +182,7 @@
                 </button>
               </div>
 
-              <!-- Program & Dealer Filter (pilihan yang bisa dicari) -->
-              <SearchableFilterSelect
-                v-model="filters.program"
-                :options="filterOptions.programs"
-                label="Nama Program"
-                all-label="Semua Program"
-                search-placeholder="Cari program..."
-                empty-text="Tidak ada program yang cocok"
-                @change="fetchData(1)"
-              />
+              <!-- Dealer Filter (pilihan yang bisa dicari) -->
               <SearchableFilterSelect
                 v-model="filters.dealer"
                 :options="filterOptions.dealers"
@@ -1467,7 +1471,6 @@ const isFilterOpen = ref(false);
 
 const activeFilterCount = computed(() => {
   let count = 0;
-  if (filters.program) count++;
   if (filters.dealer) count++;
   if (filters.status_purchase) count++;
   if (filters.status_ar) count++;

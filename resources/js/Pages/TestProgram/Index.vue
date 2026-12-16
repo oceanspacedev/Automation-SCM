@@ -68,6 +68,21 @@
             <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
           </div>
 
+          <!-- Program Filter -->
+          <div class="w-full sm:w-56 order-2 sm:order-none">
+            <SearchableFilterSelect
+              v-model="selectedProgram"
+              :options="programOptions"
+              label="Nama Program"
+              all-label="Semua Program"
+              search-placeholder="Cari program..."
+              empty-text="Tidak ada program yang cocok"
+              popover
+              align="end"
+              @change="applyFilters"
+            />
+          </div>
+
           <!-- Search Input -->
           <div class="relative w-full sm:w-64">
             <SearchIcon class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
@@ -75,7 +90,7 @@
               type="text"
               v-model="searchQuery"
               @input="handleSearchDebounced"
-              placeholder="Cari dealer, ID Realme, sales..."
+              placeholder="Cari dealer, ID, program, sales..."
               class="h-9 w-full rounded-lg border border-gray-300 bg-white pl-8 pr-3 text-xs text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-900 shadow-2xs"
             />
             <button
@@ -560,6 +575,7 @@ import { ref, reactive, onMounted } from 'vue';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import AreaTabs from '@/components/AreaTabs.vue';
+import SearchableFilterSelect from '@/components/SearchableFilterSelect.vue';
 import {
   ChevronRight as ChevronRightIcon,
   ChevronLeft as ChevronLeftIcon,
@@ -685,6 +701,8 @@ const isLoading = ref(false);
 const searchQuery = ref('');
 const selectedRegion = ref('');
 const regionOptions = ref([]);
+const selectedProgram = ref('');
+const programOptions = ref([]);
 
 const pagination = reactive({
   currentPage: 1,
@@ -753,6 +771,9 @@ async function fetchSubmissions(isSilent = false) {
     if (selectedRegion.value) {
       params.region = selectedRegion.value;
     }
+    if (selectedProgram.value) {
+      params.program = selectedProgram.value;
+    }
 
     const res = await axios.get('/api/program-submissions', { params });
     if (!isLatest()) return;
@@ -767,6 +788,9 @@ async function fetchSubmissions(isSilent = false) {
 
       if (Array.isArray(res.data.regions)) {
         regionOptions.value = res.data.regions;
+      }
+      if (Array.isArray(res.data.programs)) {
+        programOptions.value = res.data.programs;
       }
 
       // Otomatis jalankan analisis AI jika ada data baru/pending yang belum dianalisis

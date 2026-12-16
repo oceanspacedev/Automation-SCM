@@ -233,22 +233,38 @@
           </div>
         </div>
 
-        <!-- Right: Search Box & Filter Popover -->
-        <div class="flex items-center gap-2 self-end sm:self-auto w-full sm:w-auto">
-          <!-- Search box with Magnifying glass -->
-          <div class="relative flex-1 sm:w-64">
-            <SearchIcon class="w-4 h-4 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
-            <input
-              v-model="filters.search"
-              @input="debounceFetch"
-              type="text"
-              placeholder="Search"
-              class="h-9 w-full pl-9 pr-3 text-xs text-gray-900 bg-white border border-gray-300 rounded-lg placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-950 focus:border-gray-950 transition"
+        <!-- Right: Program Filter, Search Box & Filter Popover -->
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 self-end sm:self-auto w-full sm:w-auto">
+          <!-- Filter Nama Program (tampil langsung di toolbar agar mudah dicari) -->
+          <div class="w-full sm:w-56">
+            <SearchableFilterSelect
+              v-model="filters.program"
+              :options="programOptions"
+              label="Nama Program"
+              all-label="Semua Program"
+              search-placeholder="Cari program..."
+              empty-text="Tidak ada program yang cocok"
+              popover
+              align="end"
+              @change="fetchInvoices(1)"
             />
           </div>
 
-          <!-- Filter Popover with Active Badge Count (like photo: funnel with badge) -->
-          <Popover v-model:open="isFilterOpen">
+          <div class="flex items-center gap-2 w-full sm:w-auto">
+            <!-- Search box with Magnifying glass -->
+            <div class="relative flex-1 sm:w-64">
+              <SearchIcon class="w-4 h-4 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
+              <input
+                v-model="filters.search"
+                @input="debounceFetch"
+                type="text"
+                placeholder="Cari invoice, dealer, program..."
+                class="h-9 w-full pl-9 pr-3 text-xs text-gray-900 bg-white border border-gray-300 rounded-lg placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-950 focus:border-gray-950 transition"
+              />
+            </div>
+
+            <!-- Filter Popover with Active Badge Count (like photo: funnel with badge) -->
+            <Popover v-model:open="isFilterOpen">
             <PopoverTrigger as-child>
               <button
                 type="button"
@@ -340,6 +356,7 @@
               </div>
             </PopoverContent>
           </Popover>
+          </div>
         </div>
       </div>
 
@@ -385,6 +402,9 @@
                 </div>
 
                 <p class="text-gray-800 truncate">{{ dealerDisplayCode(inv) }} - {{ inv.dealer_name }}</p>
+                <p v-if="invoiceProgramName(inv)" class="text-xs text-gray-700 font-medium break-words">
+                  {{ invoiceProgramName(inv) }}<span v-if="invoiceProgramPeriod(inv)" class="font-normal text-gray-500"> · {{ invoiceProgramPeriod(inv) }}</span>
+                </p>
                 <p class="text-gray-500 truncate">{{ inv.customer_name || '-' }}</p>
 
                 <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -502,6 +522,7 @@
                   <ChevronDownIcon class="w-3.5 h-3.5 text-gray-400" />
                 </span>
               </th>
+              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Program</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Customer</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Tipe</th>
               <th scope="col" class="py-2.5 px-3 text-center border-r border-gray-200">Status</th>
@@ -523,7 +544,7 @@
 
           <tbody class="divide-y divide-gray-200 bg-white">
             <tr v-if="loading">
-              <td :colspan="canEdit || canDelete ? 9 : 8" class="py-8 text-center text-gray-500">
+              <td :colspan="canEdit || canDelete ? 10 : 9" class="py-8 text-center text-gray-500">
                 <div class="inline-flex items-center gap-2">
                   <span class="inline-block w-4 h-4 border-2 border-gray-300 border-t-gray-900 rounded-full animate-spin"></span>
                   <span>Memuat data invoice...</span>
@@ -532,7 +553,7 @@
             </tr>
 
             <tr v-else-if="invoices.length === 0">
-              <td :colspan="canEdit || canDelete ? 9 : 8" class="py-8 text-center text-gray-400 text-xs">
+              <td :colspan="canEdit || canDelete ? 10 : 9" class="py-8 text-center text-gray-400 text-xs">
                 Belum ada invoice yang dibuat. Silakan generate invoice dari menu <strong>Draft</strong>.
               </td>
             </tr>
@@ -567,6 +588,14 @@
               <!-- Dealer Tujuan -->
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap max-w-[200px] truncate text-gray-800" :title="`${dealerDisplayCode(inv)} - ${inv.dealer_name}`">
                 {{ dealerDisplayCode(inv) }} - {{ inv.dealer_name }}
+              </td>
+
+              <!-- Program -->
+              <td class="py-2.5 px-3 border-r border-gray-100 max-w-[220px]" :title="invoiceProgramTitle(inv)">
+                <div class="truncate text-gray-800 font-medium">{{ invoiceProgramName(inv) || '-' }}</div>
+                <div v-if="invoiceProgramPeriod(inv)" class="truncate text-[10px] text-gray-500">
+                  {{ invoiceProgramPeriod(inv) }}
+                </div>
               </td>
 
               <!-- Customer -->
@@ -680,7 +709,7 @@
           <!-- Semantic Table Footer -->
           <tfoot v-if="invoices.length > 0" class="border-t-2 border-gray-300 bg-gray-50/80 font-semibold text-gray-900">
             <tr>
-              <td :colspan="canEdit || canDelete ? 7 : 6" class="py-2.5 px-3 text-xs text-gray-700 border-r border-gray-200">
+              <td :colspan="canEdit || canDelete ? 8 : 7" class="py-2.5 px-3 text-xs text-gray-700 border-r border-gray-200">
                 Total Netpay (Halaman ini)
               </td>
               <td class="py-2.5 px-3 text-right whitespace-nowrap text-xs font-bold text-gray-950 border-r border-gray-200">
@@ -781,6 +810,7 @@ import { useAutoRefresh, createRequestTracker } from '@/composables/useAutoRefre
 import { useAuth } from '@/composables/useAuth';
 import SendEmailModal from '@/components/SendEmailModal.vue';
 import ConfirmModal from '@/components/ConfirmModal.vue';
+import SearchableFilterSelect from '@/components/SearchableFilterSelect.vue';
 import FilamentPagination from '@/components/ui/FilamentPagination.vue';
 
 // Tombol header: tanpa ikon, satu gaya untuk semua aksi
@@ -791,6 +821,9 @@ const { area } = useArea();
 const { brand } = useBrands();
 const { canEdit, canDelete } = useAuth();
 const dealerDisplayCode = (inv) => (companySlug === 'msi' ? (inv?.draft?.kode_bt || inv?.dealer_code || '-') : (inv?.dealer_code || '-'));
+const invoiceProgramName = (inv) => inv?.program_name || inv?.draft?.program_name || '';
+const invoiceProgramPeriod = (inv) => inv?.program_period || inv?.draft?.program_period || '';
+const invoiceProgramTitle = (inv) => [invoiceProgramName(inv), invoiceProgramPeriod(inv)].filter(Boolean).join(' · ');
 const deleteRecord = (record) => {
   if (!canDelete.value) return;
   confirmState.title = 'Hapus Invoice';
@@ -1245,11 +1278,14 @@ const executeSendAll = async () => {
 
 const filters = reactive({
   search: '',
+  program: '',
   invoice_type: '',
   status: '',
   upload_status: '',
   date: '',
 });
+
+const programOptions = ref([]);
 
 const activeFilterCount = computed(() => {
   let count = 0;
@@ -1317,6 +1353,9 @@ const fetchInvoices = async (page = 1, { silent = false } = {}) => {
     const res = await axios.get('/api/invoices', { params });
     if (!isLatest()) return;
     invoices.value = res.data.data;
+    if (Array.isArray(res.data?.filter_options?.programs)) {
+      programOptions.value = res.data.filter_options.programs;
+    }
     pagination.current_page = res.data.current_page;
     pagination.last_page = res.data.last_page;
     pagination.per_page = res.data.per_page;
@@ -1386,6 +1425,7 @@ useAutoRefresh(() => fetchInvoices(pagination.current_page, { silent: true }), {
 
 const resetFilters = () => {
   filters.search = '';
+  filters.program = '';
   filters.invoice_type = '';
   filters.status = '';
   filters.upload_status = '';

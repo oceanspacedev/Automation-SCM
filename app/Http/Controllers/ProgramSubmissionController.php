@@ -128,21 +128,35 @@ class ProgramSubmissionController extends Controller
                 ->all();
         });
 
-        // Cache programs dropdown as plain array
-        $programs = Cache::remember($this->areaCacheKey('program_submissions_programs_list_v2'), 300, function () {
-            return ProgramSubmission::whereNotNull('program_name')
+        // Cache programs dropdown as plain array; untuk halaman Hasil Input Form (web_form) ambil langsung agar program baru langsung muncul
+        $programs = $source === 'web_form'
+            ? ProgramSubmission::where('raw_data->source', 'web_form')
+                ->whereNotNull('program_name')
                 ->where('program_name', '!=', '')
                 ->distinct()
                 ->orderBy('program_name')
                 ->pluck('program_name')
-                ->filter(function ($p) {
+                ->filter(function ($p): bool {
                     $trimmed = trim((string) $p);
 
                     return $trimmed !== '' && $trimmed !== '.' && $trimmed !== '-';
                 })
                 ->values()
-                ->all();
-        });
+                ->all()
+            : Cache::remember($this->areaCacheKey('program_submissions_programs_list_v2'), 300, function () {
+                return ProgramSubmission::whereNotNull('program_name')
+                    ->where('program_name', '!=', '')
+                    ->distinct()
+                    ->orderBy('program_name')
+                    ->pluck('program_name')
+                    ->filter(function ($p) {
+                        $trimmed = trim((string) $p);
+
+                        return $trimmed !== '' && $trimmed !== '.' && $trimmed !== '-';
+                    })
+                    ->values()
+                    ->all();
+            });
 
         if ($regions instanceof Collection) {
             $regions = $regions->values()->all();

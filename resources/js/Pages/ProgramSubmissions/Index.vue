@@ -168,22 +168,38 @@
           </span>
         </div>
 
-        <!-- Right: Search Box & Filter Popover -->
-        <div class="flex items-center gap-2 self-end sm:self-auto w-full sm:w-auto">
-          <!-- Search box with Magnifying glass -->
-          <div class="relative flex-1 sm:w-72">
-            <SearchIcon class="w-4 h-4 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
-            <input
-              v-model="filters.search"
-              @input="debounceFetch"
-              type="text"
-              placeholder="Search dealer, ID, program, sales..."
-              class="h-9 w-full pl-9 pr-3 text-xs text-gray-900 bg-white border border-gray-300 rounded-lg placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-950 focus:border-gray-950 transition"
+        <!-- Right: Program Filter, Search Box & Filter Popover -->
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 self-end sm:self-auto w-full sm:w-auto">
+          <!-- Filter Nama Program (tampil langsung di toolbar agar mudah dicari) -->
+          <div class="w-full sm:w-56">
+            <SearchableFilterSelect
+              v-model="filters.program"
+              :options="programOptions"
+              label="Nama Program"
+              all-label="Semua Program"
+              search-placeholder="Cari program..."
+              empty-text="Tidak ada program yang cocok"
+              popover
+              align="end"
+              @change="fetchSubmissions(1)"
             />
           </div>
 
-          <!-- Filter Popover with Active Badge Count (funnel with badge) -->
-          <Popover v-model:open="isFilterOpen">
+          <div class="flex items-center gap-2 w-full sm:w-auto">
+            <!-- Search box with Magnifying glass -->
+            <div class="relative flex-1 sm:w-72">
+              <SearchIcon class="w-4 h-4 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
+              <input
+                v-model="filters.search"
+                @input="debounceFetch"
+                type="text"
+                placeholder="Search dealer, ID, program, sales..."
+                class="h-9 w-full pl-9 pr-3 text-xs text-gray-900 bg-white border border-gray-300 rounded-lg placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-950 focus:border-gray-950 transition"
+              />
+            </div>
+
+            <!-- Filter Popover with Active Badge Count (funnel with badge) -->
+            <Popover v-model:open="isFilterOpen">
             <PopoverTrigger as-child>
               <button
                 type="button"
@@ -230,87 +246,9 @@
                   <option v-for="reg in regionOptions" :key="reg" :value="reg">{{ reg }}</option>
                 </select>
               </div>
-
-              <!-- Program Filter -->
-              <div class="space-y-1">
-                <label class="text-[11px] font-medium text-gray-700">Nama Program</label>
-                <div class="relative" ref="programDropdownRef">
-                  <button
-                    type="button"
-                    @click="toggleProgramDropdown"
-                    class="h-8 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs flex items-center justify-between gap-2 hover:border-gray-300 focus:outline-none focus:ring-1 focus:ring-black transition cursor-pointer"
-                    :class="filters.program ? 'border-gray-900 text-gray-900 font-medium bg-gray-50/60' : 'text-gray-700'"
-                    :title="filters.program || 'Filter berdasarkan Nama Program'"
-                  >
-                    <span class="truncate text-left">{{ filters.program || 'Semua Program' }}</span>
-                    <div class="flex items-center gap-1 shrink-0">
-                      <span
-                        v-if="filters.program"
-                        @click.stop="clearProgramFilter"
-                        class="text-gray-400 hover:text-gray-700 p-0.5 rounded cursor-pointer"
-                        title="Hapus filter program"
-                      >
-                        <XIcon class="w-3 h-3" />
-                      </span>
-                      <ChevronDownIcon
-                        class="w-3.5 h-3.5 text-gray-400 transition-transform duration-150"
-                        :class="showProgramDropdown && 'rotate-180'"
-                      />
-                    </div>
-                  </button>
-
-                  <!-- Program Popover Inside Filter -->
-                  <div
-                    v-if="showProgramDropdown"
-                    class="absolute top-full left-0 mt-1 w-full bg-white border border-gray-200 rounded-lg shadow-xl z-50 overflow-hidden text-xs"
-                  >
-                    <div class="p-2 border-b border-gray-100 bg-gray-50/70 flex items-center gap-2">
-                      <SearchIcon class="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                      <input
-                        ref="programSearchInput"
-                        v-model="programSearchQuery"
-                        type="text"
-                        placeholder="Cari program..."
-                        class="w-full bg-transparent border-none text-xs text-gray-900 placeholder-gray-400 focus:outline-none"
-                        @click.stop
-                        @keydown.esc="showProgramDropdown = false"
-                      />
-                      <button
-                        v-if="programSearchQuery"
-                        @click.stop="programSearchQuery = ''"
-                        type="button"
-                        class="text-gray-400 hover:text-gray-600 cursor-pointer"
-                      >
-                        <XIcon class="w-3 h-3" />
-                      </button>
-                    </div>
-                    <div class="max-h-48 overflow-y-auto py-1 divide-y divide-gray-50">
-                      <button
-                        type="button"
-                        @click="selectProgram('')"
-                        class="w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-gray-50 transition cursor-pointer text-xs"
-                        :class="!filters.program ? 'bg-gray-50 font-medium text-gray-900' : 'text-gray-600'"
-                      >
-                        <span>Semua Program</span>
-                        <CheckIcon v-if="!filters.program" class="w-3.5 h-3.5 text-gray-900 shrink-0" />
-                      </button>
-                      <button
-                        v-for="prog in filteredProgramOptions"
-                        :key="prog"
-                        type="button"
-                        @click="selectProgram(prog)"
-                        class="w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-gray-50 transition cursor-pointer text-xs"
-                        :class="filters.program === prog ? 'bg-gray-50 font-semibold text-gray-900' : 'text-gray-700'"
-                      >
-                        <span class="truncate pr-2" :title="prog">{{ prog }}</span>
-                        <CheckIcon v-if="filters.program === prog" class="w-3.5 h-3.5 text-gray-900 shrink-0" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
             </PopoverContent>
           </Popover>
+          </div>
         </div>
       </div>
 
@@ -1727,6 +1665,7 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import axios from 'axios';
 import TelemarketingSelectModal from '@/components/TelemarketingSelectModal.vue';
+import SearchableFilterSelect from '@/components/SearchableFilterSelect.vue';
 import {
   Search as SearchIcon,
   RefreshCw as RefreshCwIcon,
