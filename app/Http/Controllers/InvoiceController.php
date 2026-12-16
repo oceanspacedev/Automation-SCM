@@ -185,7 +185,20 @@ class InvoiceController extends Controller
         // Email tujuan untuk dialog kirim: email draft, atau email toko di Master Dealer bila draft kosong
         $invoices->getCollection()->each->append('recipient_email');
 
-        return response()->json($invoices);
+        $programOptions = Invoice::query()
+            ->whereNotNull('program_name')
+            ->where('program_name', '!=', '')
+            ->distinct()
+            ->orderBy('program_name')
+            ->pluck('program_name')
+            ->values();
+
+        return response()->json([
+            ...$invoices->toArray(),
+            'filter_options' => [
+                'programs' => $programOptions,
+            ],
+        ]);
     }
 
     /**
@@ -538,7 +551,15 @@ class InvoiceController extends Controller
                     ->orWhere('dealer_name', 'like', "%{$search}%")
                     ->orWhere('customer_name', 'like', "%{$search}%")
                     ->orWhere('cn_number', 'like', "%{$search}%")
-                    ->orWhereHas('draft', fn ($d) => $d->where('kode_bt', 'like', "%{$search}%"));
+                    ->orWhere('program_name', 'like', "%{$search}%")
+                    ->orWhereHas('draft', fn ($d) => $d->where('kode_bt', 'like', "%{$search}%")->orWhere('program_name', 'like', "%{$search}%"));
+            });
+        }
+
+        if ($program = trim((string) $request->input('program'))) {
+            $query->where(function ($q) use ($program): void {
+                $q->where('program_name', $program)
+                    ->orWhereHas('draft', fn ($d) => $d->where('program_name', $program));
             });
         }
 

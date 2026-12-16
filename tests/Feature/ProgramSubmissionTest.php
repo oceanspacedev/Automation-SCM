@@ -2952,4 +2952,54 @@ TEXT;
         $this->assertSame('merged', $result['doc_validation']['cn']['actual_type']);
         $this->assertStringStartsWith('DOKUMEN DIGABUNG', $result['cek_dokumen']);
     }
+
+    public function test_web_form_submissions_index_returns_web_form_programs_and_filters_by_program(): void
+    {
+        $user = User::factory()->create();
+
+        ProgramSubmission::create([
+            'submission_timestamp' => '10/12/2026 09:57:54',
+            'region' => 'SUMATERA SELATAN',
+            'id_real' => 'ID403680',
+            'dealer_name' => 'ATHEN CELLULAR',
+            'program_name' => 'AUGUST 2026 KEY MODEL SELL THROUGH PROGRAM',
+            'row_hash' => 'web_form_prog_1',
+            'raw_data' => ['source' => 'web_form'],
+        ]);
+
+        ProgramSubmission::create([
+            'submission_timestamp' => '10/12/2026 09:57:54',
+            'region' => 'SUMATERA SELATAN',
+            'id_real' => 'ID403680',
+            'dealer_name' => 'ATHEN CELLULAR',
+            'program_name' => 'JULY 2026 KEY MODEL SELL OUT PROGRAM',
+            'row_hash' => 'web_form_prog_2',
+            'raw_data' => ['source' => 'web_form'],
+        ]);
+
+        ProgramSubmission::create([
+            'submission_timestamp' => '10/12/2026 09:57:54',
+            'region' => 'SUMATERA SELATAN',
+            'id_real' => 'ID403680',
+            'dealer_name' => 'ATHEN CELLULAR',
+            'program_name' => 'SPREADSHEET ONLY PROGRAM',
+            'row_hash' => 'sheet_only_prog_3',
+            'raw_data' => ['source' => 'spreadsheet'],
+        ]);
+
+        $this->actingAs($user)
+            ->getJson('/api/program-submissions?source=web_form')
+            ->assertOk()
+            ->assertJsonCount(2, 'submissions.data')
+            ->assertJsonPath('programs', [
+                'AUGUST 2026 KEY MODEL SELL THROUGH PROGRAM',
+                'JULY 2026 KEY MODEL SELL OUT PROGRAM',
+            ]);
+
+        $this->actingAs($user)
+            ->getJson('/api/program-submissions?source=web_form&program='.urlencode('JULY 2026 KEY MODEL SELL OUT PROGRAM'))
+            ->assertOk()
+            ->assertJsonCount(1, 'submissions.data')
+            ->assertJsonPath('submissions.data.0.program_name', 'JULY 2026 KEY MODEL SELL OUT PROGRAM');
+    }
 }

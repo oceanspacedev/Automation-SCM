@@ -794,4 +794,99 @@ class InvoiceGeneratorTest extends TestCase
         $this->assertNotNull($inv2->pdf_path);
         Storage::disk('public')->assertExists($inv2->pdf_path);
     }
+
+    public function test_invoices_index_returns_program_options_and_filters_by_program_name(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            $draft1 = Draft::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'cn_number' => 'INV-PROG-001',
+                'kode_bt' => '001.101',
+                'dealer_code' => '001.101',
+                'dealer_name' => 'TOKO ALPHA',
+                'program_name' => 'Key Model Sell Through October 2026',
+                'program_period' => 'Oktober 2026',
+                'support_amount' => 100000,
+                'invoice_type' => 'REGULAR',
+                'status' => 'invoiced',
+            ]);
+
+            $draft2 = Draft::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'cn_number' => 'INV-PROG-002',
+                'kode_bt' => '001.102',
+                'dealer_code' => '001.102',
+                'dealer_name' => 'TOKO BETA',
+                'program_name' => 'Bonus Sell Out November 2026',
+                'program_period' => 'November 2026',
+                'support_amount' => 150000,
+                'invoice_type' => 'REGULAR',
+                'status' => 'invoiced',
+            ]);
+
+            Invoice::create([
+                'draft_id' => $draft1->id,
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'invoice_number' => 'INV-PROG-001',
+                'cn_number' => 'INV-PROG-001',
+                'invoice_date' => '2026-12-16',
+                'invoice_type' => 'REGULAR',
+                'dealer_name' => 'TOKO ALPHA',
+                'dealer_code' => '001.101',
+                'customer_name' => 'PT MEDIA SELULAR INDONESIA',
+                'program_name' => 'Key Model Sell Through October 2026',
+                'program_period' => 'Oktober 2026',
+                'support_amount' => 100000,
+                'netpay' => 98000,
+                'status' => 'generated',
+            ]);
+
+            Invoice::create([
+                'draft_id' => $draft2->id,
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'invoice_number' => 'INV-PROG-002',
+                'cn_number' => 'INV-PROG-002',
+                'invoice_date' => '2026-12-16',
+                'invoice_type' => 'REGULAR',
+                'dealer_name' => 'TOKO BETA',
+                'dealer_code' => '001.102',
+                'customer_name' => 'PT MEDIA SELULAR INDONESIA',
+                'program_name' => 'Bonus Sell Out November 2026',
+                'program_period' => 'November 2026',
+                'support_amount' => 150000,
+                'netpay' => 147000,
+                'status' => 'generated',
+            ]);
+        });
+
+        $headers = ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'];
+
+        $this->getJson('/api/invoices', $headers)
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('filter_options.programs', [
+                'Bonus Sell Out November 2026',
+                'Key Model Sell Through October 2026',
+            ]);
+
+        $this->getJson('/api/invoices?program='.urlencode('Key Model Sell Through October 2026'), $headers)
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.invoice_number', 'INV-PROG-001')
+            ->assertJsonPath('data.0.program_name', 'Key Model Sell Through October 2026');
+
+        $this->getJson('/api/invoices?search=November', $headers)
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.invoice_number', 'INV-PROG-002');
+    }
 }
