@@ -77,7 +77,7 @@
         </div>
 
         <p v-if="isAgreement" class="text-gray-500">Kolom: Kode BT dan AGREMENT. Isi tiap agreement dicek AI, jadi bisa butuh beberapa menit.</p>
-        <p v-else-if="isMsi" class="text-gray-500">Kolom wajib: KODE CUST. Kolom ALIAS NAME, DEALER NAME, DEALER NAME DCR, IDE DCR, REGION/AREA, R NOTE, SALES, ASM, TELEMARKETING, dan DEALER TYPE otomatis dipetakan.</p>
+        <p v-else-if="isMsi" class="text-gray-500">Kolom wajib: KODE CUST. Seluruh kolom Master Customer MSI (ALIAS NAME, SALES, ASM, REGION, STATUS, KATEGORI DEALER, PROMOTOR, NON PROMOTOR, NPWP, DEALER NAME, KOTA, DAERAH, CODE PRINCIPAL: IDE DCR &amp; DEALER NAME, R NOTE, TELEMARKETING, ALAMAT, DEALER TYPE, No. Tlp Telemarketing, No. Tlp Rebate) otomatis dipetakan.</p>
         <p v-else class="text-gray-500">Kolom wajib: ID Customer (kode BT), Nama Customer, dan Big Area atau Reffnote. Area tiap toko diambil dari Big Area / Reffnote.</p>
 
         <fieldset v-if="!isAgreement" class="space-y-2">

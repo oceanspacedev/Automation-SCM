@@ -245,7 +245,9 @@
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <p class="text-sm font-medium text-gray-900 break-words">{{ d.kode_bt || '-' }} · {{ d.dealer_name || '-' }}</p>
-                <p class="mt-0.5 text-gray-500 break-words">{{ d.region || '-' }} · NPWP {{ d.npwp_type || '-' }}</p>
+                <p class="mt-0.5 text-gray-500 break-words">
+                  {{ d.region || '-' }}<template v-if="isMsi && (d.city || d.daerah)"> · {{ [d.city, d.daerah].filter(Boolean).join(' / ') }}</template> · {{ isMsi ? 'Tipe' : 'NPWP' }} {{ d.npwp_type || '-' }}
+                </p>
               </div>
               <button
                 v-if="canEdit"
@@ -254,14 +256,20 @@
                 class="text-xs hover:underline cursor-pointer shrink-0"
                 :class="d.is_active ? 'text-gray-700' : 'text-gray-400'"
               >
-                {{ d.is_active ? 'Aktif' : 'Nonaktif' }}
+                {{ isMsi ? (d.dealer_status || (d.is_active ? 'ACTIVE' : 'INACTIVE')) : (d.is_active ? 'Aktif' : 'Nonaktif') }}
               </button>
               <span v-else class="text-xs shrink-0" :class="d.is_active ? 'text-gray-700' : 'text-gray-400'">
-                {{ d.is_active ? 'Aktif' : 'Nonaktif' }}
+                {{ isMsi ? (d.dealer_status || (d.is_active ? 'ACTIVE' : 'INACTIVE')) : (d.is_active ? 'Aktif' : 'Nonaktif') }}
               </span>
             </div>
             <p class="text-gray-500 break-words">{{ isMsi ? 'IDE DCR' : 'ID Realme' }} {{ d.id_realme || '-' }}<template v-if="d.gs_name"> · {{ d.gs_name }}</template></p>
-            <p v-if="isMsi" class="text-gray-500 break-words">R Note {{ d.reffnote || '-' }} · Sales Area {{ d.sales_person || '-' }} · ASM {{ d.asm || '-' }}</p>
+            <p v-if="isMsi" class="text-gray-500 break-words">
+              Kategori {{ d.dealer_category || '-' }} · Promotor {{ d.promotor || '-' }} · Non Promotor {{ d.non_promotor || '-' }}
+            </p>
+            <p v-if="isMsi" class="text-gray-500 break-words">R Note {{ d.reffnote || '-' }} · Sales {{ d.sales_person || '-' }} · ASM {{ d.asm || '-' }}</p>
+            <p v-if="isMsi && (d.npwp || d.rebate_phone)" class="text-gray-500 break-words">
+              NPWP {{ d.npwp || '-' }} · Tlp Rebate {{ d.rebate_phone || '-' }}
+            </p>
             <p class="text-gray-500 break-words">Email <template v-if="d.email">{{ emailParts(d.email)[0] }}<wbr>{{ emailParts(d.email)[1] }}</template><template v-else>belum ada</template></p>
             <p class="text-gray-500">
               Agreement
@@ -293,22 +301,220 @@
         </ul>
       </div>
 
-      <!-- Plain Ordinary Table (Responsive Fit across Zoom/Window Widths) -->
+      <!-- Plain Ordinary Table: PT MSI menampilkan seluruh kolom template Excel tanpa diringkas; CV TOP tetap ringkas -->
       <div class="hidden md:block overflow-x-auto">
-        <table class="w-full text-left text-[11px] xl:text-xs text-gray-900 border-collapse">
+        <table v-if="isMsi" class="w-full text-left text-xs text-gray-900 border-collapse">
+          <thead>
+            <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold whitespace-nowrap">
+              <th scope="col" rowspan="2" class="py-2 px-2.5 text-center border-r border-gray-200">NO</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">KODE CUST</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">ALIAS NAME</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">SALES</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">ASM</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">REGION</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 text-center border-r border-gray-200">STATUS</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">KATEGORI DEALER</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">PROMOTOR</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 text-center border-r border-gray-200">NON PROMOTOR</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">NPWP</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">DEALER NAME</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">KOTA</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">DAERAH</th>
+              <th scope="colgroup" colspan="2" class="py-1.5 px-3 text-center border-r border-b border-gray-200 text-[11px] tracking-wide">CODE PRINCIPAL</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">R NOTE</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">TELEMARKETING</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">ALAMAT</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">DEALER TYPE</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">No. Tlp Telemarketing</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">No. Tlp Rebate</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">Email</th>
+              <th scope="col" rowspan="2" class="py-2 px-3 border-r border-gray-200">Agreement</th>
+              <th
+                v-if="canEdit || canDelete"
+                scope="col"
+                rowspan="2"
+                class="py-2 px-3 text-center bg-gray-50 border-l border-gray-200 sticky right-0 z-20 shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.06)]"
+              >
+                Aksi
+              </th>
+            </tr>
+            <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold whitespace-nowrap">
+              <th scope="col" class="py-1.5 px-3 border-r border-gray-200">IDE DCR</th>
+              <th scope="col" class="py-1.5 px-3 border-r border-gray-200">DEALER NAME</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-200 bg-white">
+            <tr v-if="isLoading">
+              <td :colspan="24 + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
+                Memuat data...
+              </td>
+            </tr>
+            <tr v-else-if="dealers.length === 0">
+              <td :colspan="24 + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
+                Tidak ada data dealer yang ditemukan.
+              </td>
+            </tr>
+            <tr
+              v-else
+              v-for="(d, idx) in dealers"
+              :key="d.id"
+              class="group hover:bg-gray-50/70 text-gray-700 font-normal"
+            >
+              <!-- 1. NO -->
+              <td class="py-2 px-2.5 text-center border-r border-gray-100 whitespace-nowrap tabular-nums text-gray-600">
+                {{ (currentPage - 1) * perPage + idx + 1 }}
+              </td>
+              <!-- 2. KODE CUST -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap text-gray-900 font-medium tabular-nums">
+                {{ d.kode_bt || '-' }}
+              </td>
+              <!-- 3. ALIAS NAME -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap max-w-[240px] truncate" :title="d.alias || ''">
+                {{ d.alias || '-' }}
+              </td>
+              <!-- 4. SALES -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ d.sales_person || '-' }}
+              </td>
+              <!-- 5. ASM -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ d.asm || '-' }}
+              </td>
+              <!-- 6. REGION -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ d.region || '-' }}
+              </td>
+              <!-- 7. STATUS -->
+              <td class="py-2 px-3 text-center border-r border-gray-100 whitespace-nowrap">
+                <button
+                  v-if="canEdit"
+                  type="button"
+                  @click="toggleDealerStatus(d)"
+                  class="text-xs hover:underline cursor-pointer"
+                  :class="d.is_active ? 'text-gray-800' : 'text-gray-400'"
+                  title="Klik untuk ubah status aktif/nonaktif"
+                >
+                  {{ d.dealer_status || (d.is_active ? 'ACTIVE' : 'INACTIVE') }}
+                </button>
+                <span v-else class="text-xs" :class="d.is_active ? 'text-gray-800' : 'text-gray-400'">
+                  {{ d.dealer_status || (d.is_active ? 'ACTIVE' : 'INACTIVE') }}
+                </span>
+              </td>
+              <!-- 8. KATEGORI DEALER -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ d.dealer_category || '-' }}
+              </td>
+              <!-- 9. PROMOTOR -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ d.promotor || '-' }}
+              </td>
+              <!-- 10. NON PROMOTOR -->
+              <td class="py-2 px-3 text-center border-r border-gray-100 whitespace-nowrap tabular-nums">
+                {{ d.non_promotor || '-' }}
+              </td>
+              <!-- 11. NPWP -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap tabular-nums">
+                {{ d.npwp || '-' }}
+              </td>
+              <!-- 12. DEALER NAME -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap max-w-[240px] truncate text-gray-900" :title="d.dealer_name || ''">
+                {{ d.dealer_name || '-' }}
+              </td>
+              <!-- 13. KOTA -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ d.city || '-' }}
+              </td>
+              <!-- 14. DAERAH -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ d.daerah || '-' }}
+              </td>
+              <!-- 15. CODE PRINCIPAL: IDE DCR -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap tabular-nums">
+                {{ d.id_realme || '-' }}
+              </td>
+              <!-- 16. CODE PRINCIPAL: DEALER NAME -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap max-w-[240px] truncate" :title="d.gs_name || ''">
+                {{ d.gs_name || '-' }}
+              </td>
+              <!-- 17. R NOTE -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ d.reffnote || '-' }}
+              </td>
+              <!-- 18. TELEMARKETING -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ d.telemarketing || '-' }}
+              </td>
+              <!-- 19. ALAMAT -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap max-w-[280px] truncate" :title="d.address || ''">
+                {{ d.address || '-' }}
+              </td>
+              <!-- 20. DEALER TYPE -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                {{ d.npwp_type || '-' }}
+              </td>
+              <!-- 21. No. Tlp Telemarketing -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap tabular-nums">
+                {{ d.telemarketing_phone || '-' }}
+              </td>
+              <!-- 22. No. Tlp Rebate -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap tabular-nums">
+                {{ d.rebate_phone || '-' }}
+              </td>
+              <!-- 23. Email -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap max-w-[220px] truncate" :title="d.email || ''">
+                <span v-if="d.email" class="text-gray-900">{{ d.email }}</span>
+                <span v-else class="text-gray-400">-</span>
+              </td>
+              <!-- 24. Agreement -->
+              <td class="py-2 px-3 border-r border-gray-100 whitespace-nowrap">
+                <template v-if="d.agreement_url">
+                  <a :href="d.agreement_url" target="_blank" rel="noopener" class="text-gray-900 underline">Lihat</a>
+                  <span v-if="d.agreement_updated_at" class="ml-1.5 text-[11px] text-gray-500">{{ formatDate(d.agreement_updated_at) }}</span>
+                </template>
+                <span v-else class="text-gray-400">-</span>
+              </td>
+              <!-- 25. Aksi (Sticky Right) -->
+              <td
+                v-if="canEdit || canDelete"
+                class="py-2 px-2.5 text-center whitespace-nowrap bg-white group-hover:bg-gray-50 border-l border-gray-200 sticky right-0 z-10 shadow-[-3px_0_6px_-2px_rgba(0,0,0,0.06)]"
+              >
+                <div class="inline-flex items-center justify-center gap-1">
+                  <button
+                    v-if="canEdit"
+                    type="button"
+                    @click="openEditModal(d)"
+                    class="h-7 w-7 inline-flex items-center justify-center rounded-md text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition cursor-pointer"
+                    title="Edit Dealer"
+                  >
+                    <PencilIcon class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    v-if="canDelete"
+                    type="button"
+                    @click="confirmDelete(d)"
+                    class="h-7 w-7 inline-flex items-center justify-center rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                    title="Hapus Dealer"
+                  >
+                    <Trash2Icon class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <table v-else class="w-full text-left text-[11px] xl:text-xs text-gray-900 border-collapse">
           <thead>
             <tr class="border-b border-gray-200 bg-gray-50 text-gray-700 font-semibold leading-tight">
               <th scope="col" class="py-2 px-1.5 lg:px-2 text-center w-8 xl:w-10 border-r border-gray-200 whitespace-nowrap">No</th>
-              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200 whitespace-nowrap">{{ isMsi ? 'Kode Cust' : 'Kode BT' }}</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200 whitespace-nowrap">Kode BT</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Nama Dealer</th>
-              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">{{ isMsi ? 'IDE DCR / Nama DCR' : 'ID Realme / Nama GS' }}</th>
-              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">{{ isMsi ? 'Tipe Dealer' : 'Jenis NPWP' }}</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">ID Realme / Nama GS</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Jenis NPWP</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Region</th>
-              <th v-if="isMsi" scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200 whitespace-nowrap">R Note</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Email</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Telemarketing</th>
-              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">{{ isMsi ? 'Sales Area' : 'Sales' }}</th>
-              <th v-if="isMsi" scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">ASM</th>
+              <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200">Sales</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-200 whitespace-nowrap">Agreement</th>
               <th scope="col" class="py-2 px-1.5 lg:px-2 text-center border-r border-gray-200 whitespace-nowrap">Status</th>
               <th v-if="canEdit || canDelete" scope="col" class="py-2 px-1.5 lg:px-2 text-right whitespace-nowrap">Aksi</th>
@@ -316,12 +522,12 @@
           </thead>
           <tbody class="divide-y divide-gray-200 bg-white">
             <tr v-if="isLoading">
-              <td :colspan="(isMsi ? 13 : 11) + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
+              <td :colspan="11 + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
                 Memuat data...
               </td>
             </tr>
             <tr v-else-if="dealers.length === 0">
-              <td :colspan="(isMsi ? 13 : 11) + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
+              <td :colspan="11 + ((canEdit || canDelete) ? 1 : 0)" class="py-8 text-center text-gray-500">
                 Tidak ada data dealer yang ditemukan.
               </td>
             </tr>
@@ -336,7 +542,7 @@
                 {{ (currentPage - 1) * perPage + idx + 1 }}
               </td>
 
-              <!-- 2. Kode BT / Kode Cust -->
+              <!-- 2. Kode BT -->
               <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-nowrap text-gray-900 tabular-nums">
                 {{ d.kode_bt || '-' }}
               </td>
@@ -347,13 +553,13 @@
                 <div v-if="d.alias && d.alias !== d.dealer_name" class="text-[10px] xl:text-[11px] text-gray-500">{{ d.alias }}</div>
               </td>
 
-              <!-- 4. ID Realme / IDE DCR -->
+              <!-- 4. ID Realme -->
               <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal min-w-[90px] xl:min-w-[120px] max-w-[190px] 2xl:max-w-none break-words leading-snug">
                 <div>{{ d.id_realme || '-' }}</div>
                 <div v-if="d.gs_name" class="text-[10px] xl:text-[11px] text-gray-500">{{ d.gs_name }}</div>
               </td>
 
-              <!-- Jenis NPWP / Tipe Dealer -->
+              <!-- Jenis NPWP -->
               <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal lg:whitespace-nowrap leading-snug">
                 {{ d.npwp_type || '-' }}
               </td>
@@ -361,11 +567,6 @@
               <!-- 5. Region -->
               <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal break-words leading-snug max-w-[130px] xl:max-w-[165px] 2xl:max-w-none">
                 {{ d.region || '-' }}
-              </td>
-
-              <!-- R Note (khusus MSI) -->
-              <td v-if="isMsi" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal break-words leading-snug max-w-[125px] xl:max-w-[160px] 2xl:max-w-none">
-                {{ d.reffnote || '-' }}
               </td>
 
               <!-- Email toko -->
@@ -380,14 +581,9 @@
                 <div v-if="d.telemarketing_phone" class="text-[10px] xl:text-[11px] text-gray-500 whitespace-nowrap tabular-nums">{{ d.telemarketing_phone }}</div>
               </td>
 
-              <!-- 7. Sales / Sales Area -->
+              <!-- 7. Sales -->
               <td class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal break-words leading-snug max-w-[115px] xl:max-w-[145px] 2xl:max-w-none">
                 {{ d.sales_person || '-' }}
-              </td>
-
-              <!-- ASM (khusus MSI) -->
-              <td v-if="isMsi" class="py-2 px-1.5 lg:px-2 xl:px-2.5 border-r border-gray-100 whitespace-normal break-words leading-snug max-w-[115px] xl:max-w-[145px] 2xl:max-w-none">
-                {{ d.asm || '-' }}
               </td>
 
               <!-- Agreement toko -->
@@ -578,6 +774,73 @@
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
               />
             </div>
+            <div v-if="isMsi">
+              <label class="block font-medium text-gray-900 mb-1">Kota</label>
+              <input
+                type="text"
+                v-model="formData.city"
+                placeholder="cth: PALEMBANG"
+                class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
+              />
+            </div>
+            <div v-if="isMsi">
+              <label class="block font-medium text-gray-900 mb-1">Daerah</label>
+              <input
+                type="text"
+                v-model="formData.daerah"
+                placeholder="cth: SUMATERA SELATAN"
+                class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
+              />
+            </div>
+            <div v-if="isMsi">
+              <label class="block font-medium text-gray-900 mb-1">Status Dealer</label>
+              <input
+                type="text"
+                v-model="formData.dealer_status"
+                @input="syncActiveFromMsiStatus"
+                list="msi-status-datalist"
+                placeholder="cth: ACTIVE / IDLE / PASSIVE"
+                class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900 uppercase"
+              />
+              <datalist id="msi-status-datalist">
+                <option v-for="s in ['ACTIVE', 'IDLE', 'PASSIVE', 'INACTIVE', 'PROSPECT', 'NOO VILLAON', 'DEALER NOO']" :key="s" :value="s" />
+              </datalist>
+            </div>
+            <div v-if="isMsi">
+              <label class="block font-medium text-gray-900 mb-1">Kategori Dealer</label>
+              <input
+                type="text"
+                v-model="formData.dealer_category"
+                list="msi-category-datalist"
+                placeholder="cth: RKA / GOLDEN DEALER / IR DEALER"
+                class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
+              />
+              <datalist id="msi-category-datalist">
+                <option v-for="c in ['RKA', 'GOLDEN DEALER', 'IR DEALER', 'NOO VILLAON']" :key="c" :value="c" />
+              </datalist>
+            </div>
+            <div v-if="isMsi">
+              <label class="block font-medium text-gray-900 mb-1">Promotor</label>
+              <input
+                type="text"
+                v-model="formData.promotor"
+                list="msi-promotor-datalist"
+                placeholder="cth: PROMOTOR"
+                class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
+              />
+              <datalist id="msi-promotor-datalist">
+                <option value="PROMOTOR" />
+              </datalist>
+            </div>
+            <div v-if="isMsi">
+              <label class="block font-medium text-gray-900 mb-1">Non Promotor</label>
+              <input
+                type="text"
+                v-model="formData.non_promotor"
+                placeholder="cth: 2"
+                class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
+              />
+            </div>
             <div class="sm:col-span-2">
               <label for="dealer-agreement-url" class="block font-medium text-gray-900 mb-1">Link Agreement</label>
               <input
@@ -637,11 +900,20 @@
               />
             </div>
             <div>
-              <label class="block font-medium text-gray-900 mb-1">No. WA Telemarketing</label>
+              <label class="block font-medium text-gray-900 mb-1">{{ isMsi ? 'No. Tlp Telemarketing' : 'No. WA Telemarketing' }}</label>
               <input
                 type="text"
                 v-model="formData.telemarketing_phone"
                 placeholder="08xxxxxxxxxx"
+                class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
+              />
+            </div>
+            <div v-if="isMsi">
+              <label class="block font-medium text-gray-900 mb-1">No. Tlp Rebate</label>
+              <input
+                type="text"
+                v-model="formData.rebate_phone"
+                placeholder="+62 8xx-xxxx-xxxx"
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900"
               />
             </div>
@@ -875,9 +1147,16 @@ const formData = reactive({
   reffnote: '',
   telemarketing: '',
   telemarketing_phone: '',
+  rebate_phone: '',
   sales_person: '',
   asm: '',
   region: '',
+  city: '',
+  daerah: '',
+  dealer_status: '',
+  dealer_category: '',
+  promotor: '',
+  non_promotor: '',
   address: '',
   whatsapp: '',
   email: '',
@@ -957,9 +1236,16 @@ function openCreateModal() {
     reffnote: '',
     telemarketing: '',
     telemarketing_phone: '',
+    rebate_phone: '',
     sales_person: '',
     asm: '',
     region: filterRegion.value !== 'all' ? filterRegion.value : '',
+    city: '',
+    daerah: '',
+    dealer_status: isMsi ? 'ACTIVE' : '',
+    dealer_category: '',
+    promotor: '',
+    non_promotor: '',
     address: '',
     whatsapp: '',
     email: '',
@@ -985,9 +1271,16 @@ function openEditModal(d) {
     reffnote: d.reffnote || '',
     telemarketing: d.telemarketing || '',
     telemarketing_phone: d.telemarketing_phone || '',
+    rebate_phone: d.rebate_phone || '',
     sales_person: d.sales_person || '',
     asm: d.asm || '',
     region: d.region || '',
+    city: d.city || '',
+    daerah: d.daerah || '',
+    dealer_status: d.dealer_status || '',
+    dealer_category: d.dealer_category || '',
+    promotor: d.promotor || '',
+    non_promotor: d.non_promotor || '',
     address: d.address || '',
     whatsapp: d.whatsapp || '',
     email: d.email || '',
@@ -1020,12 +1313,22 @@ async function submitForm() {
   }
 }
 
+function syncActiveFromMsiStatus() {
+  if (!isMsi) return;
+  const status = String(formData.dealer_status || '').trim().toUpperCase();
+  if (!status) return;
+  formData.is_active = !['DISABLED', 'NONAKTIF', 'NON AKTIF', 'INACTIVE', 'TUTUP'].includes(status);
+}
+
 async function toggleDealerStatus(d) {
   if (!canEdit.value) return;
   try {
     const res = await axios.patch(`/api/dealers/${d.id}/toggle-status`);
     if (res.data?.success) {
       d.is_active = res.data.data.is_active;
+      if (isMsi) {
+        d.dealer_status = res.data.data.dealer_status;
+      }
     }
   } catch (e) {
     notify.error(e.response?.data?.message || e.message, { title: 'Gagal mengubah status' });
