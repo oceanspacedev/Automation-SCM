@@ -1250,9 +1250,11 @@ class WhatsAppService
      */
     public function sendDataProgramCutInfoToManagerScm(DataProgram $dp, ?string $overridePhone = null): array
     {
+        $actionWord = $dp->isTransfer() ? 'ditransfer' : 'dipotong';
+
         return $this->sendToTeam($dp, TeamContact::SCM_MANAGER, 'Manager SCM', $overridePhone, "DP-SCM-MGR-CUT-{$dp->id}",
             fn (?string $name) => $this->buildDataProgramCutInfoScmMessage($dp, $name ?: 'Manager SCM'),
-            "Info klaim sudah dipotong {$dp->dealer_name}");
+            "Info klaim sudah {$actionWord} {$dp->dealer_name}");
     }
 
     /**
@@ -1555,16 +1557,22 @@ class WhatsAppService
     {
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
         $pph = $this->formatDataProgramPph($dp);
+        $transfer = $dp->isTransfer();
         $isMsi = (int) $dp->company_id !== 1;
-        $refNumber = $isMsi ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
+        $refNumber = ($isMsi && ! $transfer) ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
         $alreadyTaxChecked = $dp->tax_checked_at !== null || ! in_array(trim((string) $dp->cek_pajak_tarif), ['', '-'], true);
+        $refLabel = $transfer
+            ? '*Tgl Transfer / No. Referensi:* '
+            : ($isMsi ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ');
 
         $lines = [
-            '*INFO KLAIM SUDAH DIPOTONG AR (DATA PROGRAM)*',
+            $transfer ? '*INFO KLAIM SUDAH DITRANSFER SCM (DATA PROGRAM)*' : '*INFO KLAIM SUDAH DIPOTONG AR (DATA PROGRAM)*',
             '',
-            ($isMsi || $alreadyTaxChecked)
-                ? 'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR*:'
-                : 'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR* dan saat ini diteruskan ke Tim Pajak untuk cek PPh:',
+            $transfer
+                ? 'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DITRANSFER oleh Tim SCM*:'
+                : (($isMsi || $alreadyTaxChecked)
+                    ? 'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR*:'
+                    : 'Halo '.($scmTeamName ?: 'Tim SCM').', sebagai informasi, klaim program berikut sudah *DIPOTONG oleh AR* dan saat ini diteruskan ke Tim Pajak untuk cek PPh:'),
             '',
             '*Kode BT / ID Real:* '.($dp->kode_bt ?: '-'),
             '*Dealer:* '.($dp->dealer_name ?: '-'),
@@ -1574,7 +1582,7 @@ class WhatsAppService
             '*PPN:* '.$rupiah($dp->ppn),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '*Net Pay:* '.$rupiah($dp->net_pay),
-            ($isMsi ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ').($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
+            $refLabel.($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
             '',
             '_Pesan otomatis dari Sistem SCM_',
         ];
@@ -1590,7 +1598,11 @@ class WhatsAppService
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
         $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
-        $refNumber = $transfer ? $dp->no_pembayaran : ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran);
+        $isMsiCut = (int) $dp->company_id !== 1 && ! $transfer;
+        $refNumber = $isMsiCut ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
+        $refLabel = $transfer
+            ? '*Tgl Transfer / No. Referensi:* '
+            : ($isMsiCut ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ');
 
         $lines = [
             $transfer ? '*INFO KLAIM SUDAH DITRANSFER SCM (DATA PROGRAM)*' : '*INFO KLAIM SUDAH DIPOTONG AR (DATA PROGRAM)*',
@@ -1605,7 +1617,7 @@ class WhatsAppService
             '*PPN:* '.$rupiah($dp->ppn),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '*Net Pay:* '.$rupiah($dp->net_pay),
-            ($transfer ? '*Tgl Transfer / No. Referensi:* ' : '*Tgl Potong / No. Referensi CN:* ').($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
+            $refLabel.($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
             '',
             '_Pesan otomatis dari Sistem SCM_',
         ];

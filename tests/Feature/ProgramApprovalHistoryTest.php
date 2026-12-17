@@ -94,6 +94,7 @@ class ProgramApprovalHistoryTest extends TestCase
         ArContact::factory()->create(['area' => 'jabar', 'name' => 'SITI AMINAH', 'whatsapp' => '081300000002']);
         $this->postJson('/api/team-contacts', ['team' => 'tax', 'name' => 'TIM PAJAK JABAR', 'whatsapp' => '081300000009'], self::HEADERS)->assertCreated();
         $this->postJson('/api/team-contacts', ['team' => 'scm', 'name' => 'TIM SCM JABAR', 'whatsapp' => '081300000008'], self::HEADERS)->assertCreated();
+        $this->postJson('/api/team-contacts', ['team' => 'manager_scm', 'name' => 'MANAGER SCM JABAR', 'whatsapp' => '081300000007'], self::HEADERS)->assertCreated();
         $this->postJson('/api/team-contacts', ['team' => 'ap', 'name' => 'Widiya', 'whatsapp' => '081223430503'], self::HEADERS)->assertCreated();
         $row = $this->dataProgram(['nilai_pph' => 15000]);
 
@@ -106,9 +107,9 @@ class ProgramApprovalHistoryTest extends TestCase
         $this->history()
             ->assertJsonPath('data.0.stage', 'waiting_tax')
             ->assertJsonPath('data.0.stage_label', 'Menunggu Tim Pajak')
-            ->assertJsonPath('data.0.steps.*.key', ['ready', 'tax', 'tax_check', 'telemarketing', 'approval', 'ar', 'cut', 'scm_cut', 'ap'])
-            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting'])
-            ->assertJsonPath('data.0.steps.*.person', ['Dokumen lengkap', 'TIM PAJAK JABAR', 'TIM PAJAK JABAR', 'SALSABILA', 'SALSABILA', 'SITI AMINAH', 'SITI AMINAH', 'TIM SCM JABAR', 'Widiya']);
+            ->assertJsonPath('data.0.steps.*.key', ['ready', 'tax', 'tax_check', 'telemarketing', 'approval', 'ar', 'cut', 'scm_cut', 'scm_manager_cut', 'telemarketing_cut', 'ap'])
+            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting'])
+            ->assertJsonPath('data.0.steps.*.person', ['Dokumen lengkap', 'TIM PAJAK JABAR', 'TIM PAJAK JABAR', 'SALSABILA', 'SALSABILA', 'SITI AMINAH', 'SITI AMINAH', 'TIM SCM JABAR', 'MANAGER SCM JABAR', 'SALSABILA', 'Widiya']);
 
         // Hanya link Tim Pajak yang bisa mengisi cek pajak
         $this->confirm($row, 'ar', ['action' => 'cek_pajak', 'cek_pajak_tarif' => '1'])->assertForbidden();
@@ -134,7 +135,7 @@ class ProgramApprovalHistoryTest extends TestCase
 
         $this->history()
             ->assertJsonPath('data.0.stage', 'waiting_approval')
-            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting'])
+            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting'])
             ->assertJsonPath('data.0.steps.3.actor', 'Otomatis');
 
         // 3. Telemarketing menyetujui lewat link; WA ke AR terkirim otomatis
@@ -146,13 +147,22 @@ class ProgramApprovalHistoryTest extends TestCase
             ->assertJsonPath('data.0.steps.5.actor', 'Otomatis')
             ->assertJsonPath('data.0.steps.6.state', 'current');
 
-        // 4. AR memotong lewat link; bercabang otomatis: info sudah potong ke Tim SCM + hasil ke Tim AP (karena sudah dicek Tim Pajak)
+        // 4. AR memotong lewat link; bercabang otomatis: info sudah potong ke Tim SCM + Manager SCM + Telemarketing + hasil ke Tim AP (karena sudah dicek Tim Pajak)
         $this->confirm($row, 'ar', ['action' => 'potong', 'no_pembayaran' => 'PAY/2026/10/0001'])
             ->assertOk()
             ->assertSee('Info potong terkirim ke WhatsApp Tim SCM')
+            ->assertSee('Info potong terkirim ke WhatsApp Manager SCM')
+            ->assertSee('Info potong terkirim ke WhatsApp Telemarketing')
             ->assertSee('Hasil cek pajak terkirim ke WhatsApp Tim AP');
         Http::assertSent(fn (Request $request) => ($request['recipient']['value'] ?? null) === '6281300000008'
             && str_contains($request['message']['text'], 'INFO KLAIM SUDAH DIPOTONG AR')
+            && str_contains($request['message']['text'], 'PAY/2026/10/0001'));
+        Http::assertSent(fn (Request $request) => ($request['recipient']['value'] ?? null) === '6281300000007'
+            && str_contains($request['message']['text'], 'INFO KLAIM SUDAH DIPOTONG AR')
+            && str_contains($request['message']['text'], 'Halo MANAGER SCM JABAR'));
+        Http::assertSent(fn (Request $request) => ($request['recipient']['value'] ?? null) === '6281200000001'
+            && str_contains($request['message']['text'], 'INFO KLAIM SUDAH DIPOTONG AR')
+            && str_contains($request['message']['text'], '*Tgl Potong / No. Pembayaran:*')
             && str_contains($request['message']['text'], 'PAY/2026/10/0001'));
         Http::assertSent(fn (Request $request) => ($request['recipient']['value'] ?? null) === '6281223430503'
             && str_contains($request['message']['text'], 'HASIL CEK PAJAK KLAIM')
@@ -162,16 +172,18 @@ class ProgramApprovalHistoryTest extends TestCase
         $this->getJson("/api/data-program/{$row->id}/approval-history", self::HEADERS)
             ->assertOk()
             ->assertJsonPath('data.stage', 'tax_checked')
-            ->assertJsonPath('data.steps.*.state', ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'])
+            ->assertJsonPath('data.steps.*.state', ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'])
             ->assertJsonPath('data.steps.2.note', 'Cek Pajak: 16.500 · Selisih: -1.500 · Note PPh: Kurang potong')
             ->assertJsonPath('data.steps.6.note', 'No. Pembayaran: PAY/2026/10/0001')
-            ->assertJsonPath('data.timeline.*.event', ['tax_notified', 'tax_checked', 'telemarketing_notified', 'approved', 'ar_notified', 'cut', 'scm_cut_notified', 'ap_notified'])
+            ->assertJsonPath('data.timeline.*.event', ['tax_notified', 'tax_checked', 'telemarketing_notified', 'approved', 'ar_notified', 'cut', 'scm_cut_notified', 'scm_manager_cut_notified', 'telemarketing_cut_notified', 'ap_notified'])
             ->assertJsonPath('data.timeline.0.recipient', 'TIM PAJAK JABAR 081300000009')
             ->assertJsonPath('data.timeline.1.actor', 'Tim Pajak (link WA)')
             ->assertJsonPath('data.timeline.4.recipient', 'SITI AMINAH 081300000002')
             ->assertJsonPath('data.timeline.5.actor', 'AR (link WA)')
             ->assertJsonPath('data.timeline.6.recipient', 'TIM SCM JABAR 081300000008')
-            ->assertJsonPath('data.timeline.7.recipient', 'Widiya 081223430503')
+            ->assertJsonPath('data.timeline.7.recipient', 'MANAGER SCM JABAR 081300000007')
+            ->assertJsonPath('data.timeline.8.recipient', 'SALSABILA 081200000001')
+            ->assertJsonPath('data.timeline.9.recipient', 'Widiya 081223430503')
             ->assertJsonPath('data.settlement', 'Sudah potong');
     }
 
@@ -180,6 +192,7 @@ class ProgramApprovalHistoryTest extends TestCase
         ArContact::factory()->create(['area' => 'jabar', 'name' => 'SITI AMINAH', 'whatsapp' => '081300000002']);
         $this->postJson('/api/team-contacts', ['team' => 'tax', 'name' => 'TIM PAJAK JABAR', 'whatsapp' => '081300000009'], self::HEADERS)->assertCreated();
         $this->postJson('/api/team-contacts', ['team' => 'scm', 'name' => 'TIM SCM JABAR', 'whatsapp' => '081300000008'], self::HEADERS)->assertCreated();
+        $this->postJson('/api/team-contacts', ['team' => 'manager_scm', 'name' => 'MANAGER SCM JABAR', 'whatsapp' => '081300000007'], self::HEADERS)->assertCreated();
         $this->postJson('/api/team-contacts', ['team' => 'ap', 'name' => 'Widiya', 'whatsapp' => '081223430503'], self::HEADERS)->assertCreated();
         $row = $this->dataProgram(['nilai_pph' => 15000, 'telemarketing_notified_at' => now()]);
         $link = fn (string $role) => URL::temporarySignedRoute('data-programs.confirm', now()->addDay(), ['id' => $row->id, 'role' => $role]);
@@ -207,8 +220,8 @@ class ProgramApprovalHistoryTest extends TestCase
         $this->assertCount(1, Storage::disk('public')->files('program_documents'));
         $this->history(['stage' => 'awaiting_transfer'])
             ->assertJsonPath('data.0.stage_label', 'Menunggu transfer SCM')
-            ->assertJsonPath('data.0.steps.*.key', ['ready', 'telemarketing', 'approval', 'scm_transfer', 'transferred', 'tax', 'tax_check', 'ap'])
-            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting'])
+            ->assertJsonPath('data.0.steps.*.key', ['ready', 'telemarketing', 'approval', 'scm_transfer', 'transferred', 'scm_manager_cut', 'telemarketing_cut', 'tax', 'tax_check', 'ap'])
+            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting'])
             ->assertJsonPath('data.0.steps.4.person', 'TIM SCM JABAR');
 
         // Hanya link Tim SCM yang bisa mengonfirmasi transfer
@@ -216,13 +229,21 @@ class ProgramApprovalHistoryTest extends TestCase
         $this->confirm($row, 'scm', ['action' => 'setuju'])->assertForbidden();
         $this->get($link('scm'))->assertOk()->assertSee('Konfirmasi transfer klaim')->assertSee('1234567890')->assertSee('KTP / NPWP')->assertSee($row->cek_evidance, false);
 
-        // SCM mentransfer dengan bukti transfer; WA ke Tim Pajak terkirim otomatis
+        // SCM mentransfer dengan bukti transfer; otomatis info ke Manager SCM, Telemarketing & WA ke Tim Pajak
         $this->confirm($row, 'scm', ['action' => 'transfer', 'no_pembayaran' => 'TRF/2026/11/0001'])
             ->assertSessionHasErrors('bukti_transfer');
         $this->confirm($row, 'scm', ['action' => 'transfer', 'no_pembayaran' => 'TRF/2026/11/0001', 'bukti_transfer' => UploadedFile::fake()->create('bukti-transfer.pdf', 30, 'application/pdf')])
             ->assertOk()
             ->assertSee('Transfer selesai dicatat')
+            ->assertSee('Info transfer terkirim ke WhatsApp Manager SCM')
+            ->assertSee('Info transfer terkirim ke WhatsApp Telemarketing')
             ->assertSee('WhatsApp terkirim ke Tim Pajak');
+        Http::assertSent(fn (Request $request) => ($request['recipient']['value'] ?? null) === '6281300000007'
+            && str_contains($request['message']['text'], 'INFO KLAIM SUDAH DITRANSFER SCM')
+            && str_contains($request['message']['text'], 'TRF/2026/11/0001'));
+        Http::assertSent(fn (Request $request) => ($request['recipient']['value'] ?? null) === '6281200000001'
+            && str_contains($request['message']['text'], 'INFO KLAIM SUDAH DITRANSFER SCM')
+            && str_contains($request['message']['text'], 'TRF/2026/11/0001'));
         Http::assertSent(fn (Request $request) => ($request['recipient']['value'] ?? null) === '6281300000009'
             && str_contains($request['message']['text'], 'CEK PAJAK KLAIM SUDAH DITRANSFER')
             && str_contains($request['message']['text'], '*Tgl Transfer / No. Referensi:*'));
@@ -233,8 +254,10 @@ class ProgramApprovalHistoryTest extends TestCase
         $this->assertStringContainsString('/storage/program_documents/', (string) $row->program_2);
         $this->get($link('pajak'))->assertOk()->assertSee('Cek pajak klaim yang sudah ditransfer')->assertSee('Bukti transfer')->assertSee($row->program_2, false);
 
-        // Tim Pajak cek, hasilnya langsung ke Tim AP
-        $this->confirm($row, 'pajak', ['action' => 'cek_pajak', 'cek_pajak_tarif' => '15.000'])->assertOk();
+        // Tim Pajak cek, terakhir hasilnya dikirim ke Tim AP
+        $this->confirm($row, 'pajak', ['action' => 'cek_pajak', 'cek_pajak_tarif' => '15.000'])
+            ->assertOk()
+            ->assertSee('Hasil terkirim ke WhatsApp Tim AP');
         Http::assertSent(fn (Request $request) => ($request['recipient']['value'] ?? null) === '6281223430503'
             && str_contains($request['message']['text'], 'HASIL CEK PAJAK KLAIM')
             && str_contains($request['message']['text'], 'klaim yang sudah ditransfer berikut'));
@@ -242,12 +265,32 @@ class ProgramApprovalHistoryTest extends TestCase
         $this->getJson("/api/data-program/{$row->id}/approval-history", self::HEADERS)
             ->assertOk()
             ->assertJsonPath('data.stage', 'tax_checked')
-            ->assertJsonPath('data.steps.*.state', ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'])
+            ->assertJsonPath('data.steps.*.state', ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'])
             ->assertJsonPath('data.steps.4.note', 'No. Referensi: TRF/2026/11/0001')
-            ->assertJsonPath('data.timeline.*.event', ['transfer_approved', 'scm_transfer_notified', 'transferred', 'tax_notified', 'tax_checked', 'ap_notified'])
+            ->assertJsonPath('data.timeline.*.event', ['transfer_approved', 'scm_transfer_notified', 'transferred', 'scm_manager_cut_notified', 'telemarketing_cut_notified', 'tax_notified', 'tax_checked', 'ap_notified'])
             ->assertJsonPath('data.timeline.2.actor', 'Tim SCM (link WA)')
+            ->assertJsonPath('data.timeline.3.label', 'Info sudah transfer ke Manager SCM')
+            ->assertJsonPath('data.timeline.4.label', 'Info sudah transfer ke Telemarketing')
             ->assertJsonPath('data.settlement', 'Done transfer');
         $this->history()->assertJsonPath('data.0.settlement', 'Done transfer');
+
+        // Alur baru CV TOP (Tim Pajak di awal -> Telemarketing -> SCM transfer -> Info Manager SCM -> Info Telemarketing -> Info ke AP)
+        $taxFirstRow = $this->dataProgram(['nilai_pph' => 20000, 'tf_status' => 'TF'], 'row_transfer_tax_first');
+        $this->postJson("/api/data-program/{$taxFirstRow->id}/send-wa-tax", [], self::HEADERS)->assertOk();
+        $this->confirm($taxFirstRow, 'pajak', ['action' => 'cek_pajak', 'cek_pajak_tarif' => '20.000', 'selisih' => '0', 'note_pph' => 'OK'])->assertOk();
+        $this->confirm($taxFirstRow, 'telemarketing', ['action' => 'setuju_transfer', 'bank' => 'BCA', 'norek' => '9876543210', 'namrek' => 'CV BARU', 'ktp_npwp' => UploadedFile::fake()->image('ktp2.jpg')])->assertOk();
+        $this->confirm($taxFirstRow, 'scm', ['action' => 'transfer', 'no_pembayaran' => 'TRF/2026/12/0099', 'bukti_transfer' => UploadedFile::fake()->create('bukti2.pdf', 20, 'application/pdf')])
+            ->assertOk()
+            ->assertSee('Info transfer terkirim ke WhatsApp Manager SCM')
+            ->assertSee('Info transfer terkirim ke WhatsApp Telemarketing')
+            ->assertSee('Hasil cek pajak terkirim ke WhatsApp Tim AP');
+
+        $this->getJson("/api/data-program/{$taxFirstRow->id}/approval-history", self::HEADERS)
+            ->assertOk()
+            ->assertJsonPath('data.stage', 'tax_checked')
+            ->assertJsonPath('data.steps.*.key', ['ready', 'tax', 'tax_check', 'telemarketing', 'approval', 'scm_transfer', 'transferred', 'scm_manager_cut', 'telemarketing_cut', 'ap'])
+            ->assertJsonPath('data.steps.*.state', ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'])
+            ->assertJsonPath('data.timeline.*.event', ['tax_notified', 'tax_checked', 'telemarketing_notified', 'transfer_approved', 'scm_transfer_notified', 'transferred', 'scm_manager_cut_notified', 'telemarketing_cut_notified', 'ap_notified']);
     }
 
     public function test_old_links_cannot_settle_a_claim_twice_or_switch_it_to_the_other_path(): void
@@ -299,7 +342,7 @@ class ProgramApprovalHistoryTest extends TestCase
         $old = $this->dataProgram(['status_potong_purchase' => DataProgram::DONE_TRANSFER, 'status_potong_ar' => DataProgram::DONE_TRANSFER, 'tgl_potong_tf' => '10/1/2026'], 'row_9');
         $this->getJson("/api/data-program/{$old->id}/approval-history", self::HEADERS)
             ->assertJsonPath('data.stage', 'cut')
-            ->assertJsonPath('data.steps.*.key', ['ready', 'telemarketing', 'approval', 'scm_transfer', 'transferred', 'tax', 'tax_check', 'ap'])
+            ->assertJsonPath('data.steps.*.key', ['ready', 'telemarketing', 'approval', 'scm_transfer', 'transferred', 'scm_manager_cut', 'telemarketing_cut', 'tax', 'tax_check', 'ap'])
             ->assertJsonPath('data.steps.4.state', 'done');
         $this->postJson("/api/data-program/{$old->id}/send-wa-scm-transfer", [], self::HEADERS)->assertStatus(422);
 
@@ -348,13 +391,18 @@ class ProgramApprovalHistoryTest extends TestCase
         $this->confirm($row, 'pajak', ['action' => 'cek_pajak', 'cek_pajak_tarif' => '15.000', 'selisih' => '0', 'note_pph' => 'OK'])
             ->assertOk()
             ->assertSee('WhatsApp ke Tim AP gagal terkirim');
-        $this->history(['stage' => 'tax_checked'])->assertJsonPath('data.0.steps.8.state', 'failed');
+        $this->history(['stage' => 'tax_checked'])->assertJsonPath('data.0.steps.10.state', 'failed');
 
         $this->postJson('/api/team-contacts', ['team' => 'ap', 'name' => 'Widiya', 'whatsapp' => '081223430503'], self::HEADERS)->assertCreated();
+        $this->postJson('/api/team-contacts', ['team' => 'manager_scm', 'name' => 'MANAGER SCM', 'whatsapp' => '081300000007'], self::HEADERS)->assertCreated();
         $this->postJson("/api/data-program/{$row->id}/send-wa-ap", [], self::HEADERS)->assertOk();
         $this->history(['stage' => 'tax_checked'])
-            ->assertJsonPath('data.0.steps.8.state', 'done')
-            ->assertJsonPath('data.0.steps.8.actor', 'admin@contoh.test');
+            ->assertJsonPath('data.0.steps.10.state', 'done')
+            ->assertJsonPath('data.0.steps.10.actor', 'admin@contoh.test');
+
+        // Kirim ulang info potong ke Manager SCM & Telemarketing juga dapat dipicu dari Riwayat Approval CV TOP
+        $this->postJson("/api/data-program/{$row->id}/send-wa-scm-manager", [], self::HEADERS)->assertOk();
+        $this->postJson("/api/data-program/{$row->id}/send-wa-telemarketing-cut", [], self::HEADERS)->assertOk();
 
         // Baris yang belum dicek Tim Pajak belum punya hasil untuk Tim AP
         $notChecked = $this->dataProgram(['status_potong_purchase' => 'SUDAH POTONG', 'status_potong_ar' => 'DONE'], 'dp_not_checked');
@@ -365,30 +413,37 @@ class ProgramApprovalHistoryTest extends TestCase
     {
         $row = $this->dataProgram(['status_potong_ar' => 'DEALER SETUJU (PROSES AR)', 'telemarketing_notified_at' => now()]);
 
-        // Nomor Tim SCM & Tim Pajak belum diisi: potong tetap tersimpan, kedua cabang WA tercatat gagal
+        // Nomor Tim SCM, Manager SCM & Tim Pajak belum diisi: potong tetap tersimpan, cabang WA SCM/Manager SCM/Pajak gagal, info ke Telemarketing terkirim
         $this->confirm($row, 'ar', ['action' => 'potong', 'no_pembayaran' => 'PAY-2'])
             ->assertOk()
             ->assertSee('Info potong ke Tim SCM gagal terkirim')
+            ->assertSee('Info potong ke Manager SCM gagal terkirim')
+            ->assertSee('Info potong terkirim ke WhatsApp Telemarketing')
             ->assertSee('WhatsApp ke Tim Pajak gagal terkirim');
-        $this->history(['stage' => 'cut'])->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'done', 'done', 'failed', 'failed', 'waiting', 'waiting']);
+        $this->history(['stage' => 'cut'])->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'done', 'done', 'failed', 'failed', 'done', 'failed', 'waiting', 'waiting']);
 
         $this->postJson('/api/team-contacts', ['team' => 'tax', 'name' => 'Tim Pajak', 'whatsapp' => 'bukan nomor'], self::HEADERS)
             ->assertStatus(422)
             ->assertJsonValidationErrors(['whatsapp']);
         $this->postJson('/api/team-contacts', ['team' => 'tax', 'name' => 'Tim Pajak', 'whatsapp' => '081300000009'], self::HEADERS)->assertCreated();
         $this->postJson('/api/team-contacts', ['team' => 'scm', 'name' => 'Tim SCM', 'whatsapp' => '081300000008'], self::HEADERS)->assertCreated();
+        $this->postJson('/api/team-contacts', ['team' => 'manager_scm', 'name' => 'Manager SCM', 'whatsapp' => '081300000007'], self::HEADERS)->assertCreated();
         // Satu Tim Pajak untuk semua area
         $this->getJson('/api/team-contacts', ['X-Area' => 'jateng'])->assertJsonPath('data.0.whatsapp', '081300000009');
 
-        // Kirim ulang cabang info potong ke Tim SCM & cabang cek PPh ke Tim Pajak
+        // Kirim ulang cabang info potong ke Tim SCM, Manager SCM & cabang cek PPh ke Tim Pajak
         $this->postJson("/api/data-program/{$row->id}/send-wa-scm", [], self::HEADERS)->assertOk();
+        $this->postJson("/api/data-program/{$row->id}/send-wa-scm-manager", [], self::HEADERS)->assertOk();
         $this->postJson("/api/data-program/{$row->id}/send-wa-tax", [], self::HEADERS)->assertOk();
         $this->history(['stage' => 'cut'])
             ->assertJsonPath('data.0.steps.5.state', 'done')
             ->assertJsonPath('data.0.steps.5.actor', 'admin@contoh.test')
             ->assertJsonPath('data.0.steps.6.state', 'done')
             ->assertJsonPath('data.0.steps.6.actor', 'admin@contoh.test')
-            ->assertJsonPath('data.0.steps.7.state', 'current');
+            ->assertJsonPath('data.0.steps.7.state', 'done')
+            ->assertJsonPath('data.0.steps.8.state', 'done')
+            ->assertJsonPath('data.0.steps.8.actor', 'admin@contoh.test')
+            ->assertJsonPath('data.0.steps.9.state', 'current');
 
         // Baris yang BELUM BISA POTONG tidak bisa dikirim ke Tim SCM maupun Tim Pajak
         $notReady = $this->dataProgram(['status_potong_purchase' => 'BELUM BISA POTONG'], 'dp_not_ready');
@@ -424,19 +479,19 @@ class ProgramApprovalHistoryTest extends TestCase
         $this->history(['stage' => 'approved'])
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', $approved->id)
-            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting']);
+            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
         $this->history(['stage' => 'postponed'])
-            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'postponed', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting'])
+            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'postponed', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting'])
             // Region tanpa AR di Master AR: WA ke nomor AR default
             ->assertJsonPath('data.0.steps.3.person', 'Nomor AR default');
-        $this->history(['stage' => 'waiting_tax'])->assertJsonPath('data.0.steps.*.state', ['done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
-        $this->history(['stage' => 'waiting_telemarketing'])->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
+        $this->history(['stage' => 'waiting_tax'])->assertJsonPath('data.0.steps.*.state', ['done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
+        $this->history(['stage' => 'waiting_telemarketing'])->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
         $cutRow = collect($this->history(['stage' => 'cut'])->assertJsonCount(2, 'data')->json('data'))->firstWhere('id', $cut->id);
         $this->assertSame('10/20/2026', $cutRow['steps'][4]['date']);
         $this->assertSame('No. Pembayaran: PAY-1', $cutRow['steps'][4]['note']);
-        $this->assertSame('current', $cutRow['steps'][6]['state']);
+        $this->assertSame('current', $cutRow['steps'][8]['state']);
         // Dicek di spreadsheet (bukan lewat link Tim Pajak): tidak ada WA hasil ke AP yang ditunggu
-        $this->history(['stage' => 'tax_checked'])->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done']);
+        $this->history(['stage' => 'tax_checked'])->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done']);
         $this->history(['search' => 'tidak ada'])->assertJsonCount(0, 'data');
     }
 
@@ -447,7 +502,7 @@ class ProgramApprovalHistoryTest extends TestCase
 
         $this->confirm($row, 'telemarketing', ['action' => 'setuju'])->assertOk();
         $this->history(['stage' => 'approved'])
-            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'failed', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting'])
+            ->assertJsonPath('data.0.steps.*.state', ['done', 'done', 'done', 'failed', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting'])
             ->assertJsonPath('data.0.steps.3.actor', 'Otomatis');
 
         // Dikirim ulang manual dari halaman Data Program
@@ -504,7 +559,7 @@ class ProgramApprovalHistoryTest extends TestCase
         $response->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.stage', 'approved')
-            ->assertJsonPath('data.steps.*.state', ['done', 'done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting']);
+            ->assertJsonPath('data.steps.*.state', ['done', 'done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
 
         $row->refresh();
         $this->assertSame('BISA DI POTONG', $row->status_potong_purchase);
@@ -578,7 +633,7 @@ class ProgramApprovalHistoryTest extends TestCase
         ], self::HEADERS)
             ->assertOk()
             ->assertJsonPath('data.stage', 'waiting_telemarketing')
-            ->assertJsonPath('data.steps.*.state', ['done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
+            ->assertJsonPath('data.steps.*.state', ['done', 'done', 'done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
 
         $row->refresh();
         $this->assertSame('BELUM POTONG', $row->status_potong_ar);
@@ -592,7 +647,7 @@ class ProgramApprovalHistoryTest extends TestCase
         ], self::HEADERS)
             ->assertOk()
             ->assertJsonPath('data.stage', 'waiting_tax')
-            ->assertJsonPath('data.steps.*.state', ['done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
+            ->assertJsonPath('data.steps.*.state', ['done', 'current', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
 
         $row->refresh();
         $this->assertSame('BELUM POTONG', $row->status_potong_ar);

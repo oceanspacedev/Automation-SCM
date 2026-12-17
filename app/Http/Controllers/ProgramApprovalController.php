@@ -121,7 +121,11 @@ class ProgramApprovalController extends Controller
                 'timeline' => $row->approvalLogs->map(fn (ProgramApprovalLog $log) => [
                     'id' => $log->id,
                     'event' => $log->event,
-                    'label' => self::EVENT_LABELS[$log->event] ?? $log->event,
+                    'label' => match (true) {
+                        $log->event === ProgramApprovalLog::SCM_MANAGER_CUT_NOTIFIED && $row->isTransfer() => 'Info sudah transfer ke Manager SCM',
+                        $log->event === ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED && $row->isTransfer() => 'Info sudah transfer ke Telemarketing',
+                        default => self::EVENT_LABELS[$log->event] ?? $log->event,
+                    },
                     'success' => $log->success,
                     'actor' => $log->actor,
                     'recipient' => $log->recipient,
@@ -340,7 +344,11 @@ class ProgramApprovalController extends Controller
                 'timeline' => $row->approvalLogs->map(fn (ProgramApprovalLog $log) => [
                     'id' => $log->id,
                     'event' => $log->event,
-                    'label' => self::EVENT_LABELS[$log->event] ?? $log->event,
+                    'label' => match (true) {
+                        $log->event === ProgramApprovalLog::SCM_MANAGER_CUT_NOTIFIED && $row->isTransfer() => 'Info sudah transfer ke Manager SCM',
+                        $log->event === ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED && $row->isTransfer() => 'Info sudah transfer ke Telemarketing',
+                        default => self::EVENT_LABELS[$log->event] ?? $log->event,
+                    },
                     'success' => $log->success,
                     'actor' => $log->actor,
                     'recipient' => $log->recipient,

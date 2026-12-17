@@ -1590,10 +1590,10 @@ class DataProgramController extends Controller
         $dp = DataProgram::findOrFail($id);
         $phone = $request->input('phone');
 
-        if ((int) $dp->company_id === 1 || ! in_array($flow->stage($dp), ['cut', 'tax_checked'], true) || $dp->isTransfer()) {
+        if (! in_array($flow->stage($dp), ['cut', 'tax_checked'], true) || ((int) $dp->company_id !== 1 && $dp->isTransfer())) {
             return response()->json([
                 'success' => false,
-                'message' => 'Baris ini belum dipotong AR di MSI, jadi belum perlu info ke Manager SCM.',
+                'message' => 'Baris ini belum dipotong AR atau ditransfer SCM, jadi belum perlu info ke Manager SCM.',
             ], 422);
         }
 
@@ -1623,10 +1623,10 @@ class DataProgramController extends Controller
         $dp = DataProgram::findOrFail($id);
         $phone = $request->input('phone');
 
-        if ((int) $dp->company_id === 1 || ! in_array($flow->stage($dp), ['cut', 'tax_checked'], true)) {
+        if (! in_array($flow->stage($dp), ['cut', 'tax_checked'], true)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Baris ini belum dipotong AR atau ditransfer SCM di MSI, jadi belum perlu info ke Telemarketing.',
+                'message' => 'Baris ini belum dipotong AR atau ditransfer SCM, jadi belum perlu info ke Telemarketing.',
             ], 422);
         }
 
