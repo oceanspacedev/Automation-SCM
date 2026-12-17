@@ -17,7 +17,7 @@ class TeamContactController extends Controller
         return response()->json([
             'success' => true,
             'data' => TeamContact::query()
-                ->orderByRaw("CASE team WHEN 'tax' THEN 1 WHEN 'scm' THEN 2 WHEN 'ap' THEN 3 ELSE 4 END")
+                ->orderByRaw("CASE team WHEN 'tax' THEN 1 WHEN 'scm' THEN 2 WHEN 'manager_scm' THEN 3 WHEN 'ap' THEN 4 ELSE 5 END")
                 ->orderBy('name')
                 ->get(),
         ]);

@@ -140,6 +140,8 @@ class ProgramClaimConfirmationController extends Controller
                 }
                 ProgramApprovalLog::record($matchingDp, ProgramApprovalLog::CUT, actor: $this->linkActor($role), submission: $submission);
                 $scmCutNotification = $matchingDp ? $this->notifyScmCut($matchingDp) : null;
+                $scmManagerCutNotification = $matchingDp ? $this->notifyManagerScmCut($matchingDp) : null;
+                $telemarketingCutNotification = $matchingDp ? $this->notifyTelemarketingCut($matchingDp) : null;
                 $taxNotification = $matchingDp ? $this->notifyTaxTeam($matchingDp) : null;
             } elseif ($action === 'tunda') {
                 $submission->update([
@@ -160,6 +162,7 @@ class ProgramClaimConfirmationController extends Controller
                 'role' => $role,
                 'arNotification' => $arNotification,
                 'scmCutNotification' => $scmCutNotification,
+                'scmManagerCutNotification' => $scmManagerCutNotification,
                 'telemarketingCutNotification' => $telemarketingCutNotification,
                 'taxNotification' => $taxNotification,
             ]);
@@ -286,12 +289,20 @@ class ProgramClaimConfirmationController extends Controller
 
                 $this->pushDpToSpreadsheet($dp);
 
-                // Alur baru: jika sudah dicek Tim Pajak sebelumnya, teruskan langsung ke Tim AP (+ info ke Telemarketing khusus MSI); jika belum, ke Tim Pajak dulu
-                if ($alreadyTaxChecked) {
-                    $apNotification = $this->notifyApTeam($dp);
-                    if ((int) $dp->company_id !== 1) {
-                        $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
+                // Alur setelah SCM transfer:
+                // - CV TOP: info ke Manager SCM & Telemarketing, lalu terakhir hasil cek pajak ke Tim AP (atau ke Tim Pajak dulu bila belum dicek)
+                // - MSI: tetap ke Tim AP & info ke Telemarketing (atau ke Tim Pajak dulu bila belum dicek)
+                if ((int) $dp->company_id === 1) {
+                    $scmManagerCutNotification = $this->notifyManagerScmCut($dp);
+                    $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
+                    if ($alreadyTaxChecked) {
+                        $apNotification = $this->notifyApTeam($dp);
+                    } else {
+                        $taxNotification = $this->notifyTaxTeam($dp);
                     }
+                } elseif ($alreadyTaxChecked) {
+                    $apNotification = $this->notifyApTeam($dp);
+                    $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
                 } else {
                     $taxNotification = $this->notifyTaxTeam($dp);
                 }
@@ -363,15 +374,13 @@ class ProgramClaimConfirmationController extends Controller
 
                 // Estafet otomatis setelah AR memotong:
                 // 1) Info sudah potong ke Tim SCM (untuk CV TOP, atau MSI baris lama yang belum cek pajak di awal; di MSI alur baru sudah diinfokan setelah cek pajak)
-                // 2) Khusus MSI: info sudah potong ke Manager SCM & Telemarketing
+                // 2) Info sudah potong ke Manager SCM & Telemarketing (CV TOP & MSI)
                 // 3) Hasil cek pajak ke Tim AP bila sudah dicek Tim Pajak sebelumnya, atau ke Tim Pajak bila belum
                 if (! $isMsi || ! $alreadyTaxChecked) {
                     $scmCutNotification = $this->notifyScmCut($dp);
                 }
-                if ($isMsi) {
-                    $scmManagerCutNotification = $this->notifyManagerScmCut($dp);
-                    $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
-                }
+                $scmManagerCutNotification = $this->notifyManagerScmCut($dp);
+                $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
                 if ($alreadyTaxChecked) {
                     $apNotification = $this->notifyApTeam($dp);
                 } else {
@@ -467,9 +476,9 @@ class ProgramClaimConfirmationController extends Controller
                     $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
 
                     if ($wasSettledBeforeTaxCheck) {
-                        // Baris sudah dipotong/ditransfer sebelum dicek pajak: hasil dikirim ke WA Tim AP (+ Telemarketing bila transfer MSI)
+                        // Baris sudah dipotong/ditransfer sebelum dicek pajak: hasil dikirim ke WA Tim AP (+ info ke Telemarketing bila transfer)
                         $apNotification = $this->notifyApTeam($dp);
-                        if ((int) $dp->company_id !== 1 && $dp->isTransfer() && ! $dp->approvalLogs()->where('event', ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED)->where('success', true)->exists()) {
+                        if ($dp->isTransfer() && ! $dp->approvalLogs()->where('event', ProgramApprovalLog::TELEMARKETING_CUT_NOTIFIED)->where('success', true)->exists()) {
                             $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
                         }
                     } elseif ($dp->telemarketing_notified_at === null) {

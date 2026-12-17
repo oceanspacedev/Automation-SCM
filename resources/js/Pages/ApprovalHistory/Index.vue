@@ -223,7 +223,7 @@
                   <div class="flex items-center justify-between gap-2">
                     <span :class="['font-medium text-xs', stepLabelClass(step.state)]">
                       {{ step.label }}
-                      <span v-if="step.key === 'scm_cut' || step.key === 'telemarketing_cut'" class="ml-1.5 px-1.5 py-0.5 rounded bg-gray-100 dark:bg-slate-800 text-[10px] font-normal text-gray-500 dark:text-slate-400">Cabang info</span>
+                      <span v-if="step.key === 'scm_cut' || step.key === 'scm_manager_cut' || step.key === 'telemarketing_cut'" class="ml-1.5 px-1.5 py-0.5 rounded bg-gray-100 dark:bg-slate-800 text-[10px] font-normal text-gray-500 dark:text-slate-400">Cabang info</span>
                     </span>
                     <span :class="['text-[10px] px-2 py-0.5 rounded-full font-medium', stepBadgeClass(step.state)]">
                       {{ stepStateLabel(step) }}
@@ -579,7 +579,10 @@ const resendActions = computed(() => {
   }
   const scmManagerStep = detail.value?.steps?.find((step) => step.key === 'scm_manager_cut');
   if (['cut', 'tax_checked'].includes(detail.value?.stage) && scmManagerStep && scmManagerStep.state !== 'done') {
-    actions.push({ endpoint: 'send-wa-scm-manager', label: 'Kirim info potong ke Manager SCM' });
+    actions.push({
+      endpoint: 'send-wa-scm-manager',
+      label: detail.value?.settlement === 'Done transfer' ? 'Kirim info transfer ke Manager SCM' : 'Kirim info potong ke Manager SCM',
+    });
   }
   const tmCutStep = detail.value?.steps?.find((step) => step.key === 'telemarketing_cut');
   if (['cut', 'tax_checked'].includes(detail.value?.stage) && tmCutStep && tmCutStep.state !== 'done') {
