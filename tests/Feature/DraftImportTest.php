@@ -886,4 +886,72 @@ class DraftImportTest extends TestCase
             ]);
         $this->assertCount(1, $filteredRes->json('ready_ids'));
     }
+
+    public function test_msi_can_batch_delete_selected_drafts_without_deleting_invoiced_or_allowing_cv_top(): void
+    {
+        // CV TOP tidak diizinkan menggunakan hapus massal draft (khusus MSI)
+        $topDraft = Draft::create([
+            'cn_number' => 'CN-TOP-DEL-1',
+            'dealer_name' => 'TOKO TOP',
+            'support_amount' => 100000,
+            'invoice_type' => 'DSA',
+            'status' => 'ready',
+        ]);
+        $this->postJson('/api/drafts/delete-batch', ['ids' => [$topDraft->id]])
+            ->assertForbidden();
+        $this->assertDatabaseHas('drafts', ['id' => $topDraft->id]);
+
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        [$d1, $d2, $invoicedDraft] = app(CompanyContext::class)->run($msi->id, function (): array {
+            $first = Draft::create([
+                'cn_number' => '2612900001',
+                'dealer_name' => 'TOKO MSI 1',
+                'support_amount' => 100000,
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+            $second = Draft::create([
+                'cn_number' => '2612900002',
+                'dealer_name' => 'TOKO MSI 2',
+                'support_amount' => 200000,
+                'invoice_type' => 'REGULAR',
+                'status' => 'ready',
+            ]);
+            $third = Draft::create([
+                'cn_number' => '2612900003',
+                'dealer_name' => 'TOKO MSI 3',
+                'support_amount' => 300000,
+                'invoice_type' => 'REGULAR',
+                'status' => 'invoiced',
+            ]);
+            Invoice::create([
+                'draft_id' => $third->id,
+                'invoice_number' => '2612900003',
+                'cn_number' => '2612900003',
+                'invoice_type' => 'REGULAR',
+                'dealer_name' => 'TOKO MSI 3',
+                'support_amount' => 300000,
+                'status' => 'generated',
+            ]);
+
+            return [$first, $second, $third];
+        });
+
+        // Hapus 3 draft terpilih: 2 draft ready terhapus, 1 draft yang sudah punya invoice dilewati
+        $this->postJson('/api/drafts/delete-batch', [
+            'ids' => [$d1->id, $d2->id, $invoicedDraft->id],
+        ], ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('deleted_count', 2)
+            ->assertJsonPath('skipped_count', 1);
+
+        $this->assertDatabaseMissing('drafts', ['id' => $d1->id]);
+        $this->assertDatabaseMissing('drafts', ['id' => $d2->id]);
+        $this->assertDatabaseHas('drafts', ['id' => $invoicedDraft->id]);
+    }
 }

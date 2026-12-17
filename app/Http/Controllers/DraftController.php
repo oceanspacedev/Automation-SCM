@@ -540,6 +540,46 @@ class DraftController extends Controller
     }
 
     /**
+     * Delete multiple draft invoices at once (MSI only). Drafts that already have a linked invoice are skipped.
+     */
+    public function destroyBatch(Request $request): JsonResponse
+    {
+        abort_if(app(CompanyContext::class)->isLegacy(), 403, 'Fitur hapus massal draft hanya tersedia untuk PT Media Selular Indonesia (MSI).');
+
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => ['integer', Rule::exists('drafts', 'id')->where('company_id', app(CompanyContext::class)->id())],
+        ]);
+
+        $drafts = Draft::with('invoice')->whereIn('id', $validated['ids'])->get();
+        $deletableIds = $drafts->filter(fn (Draft $draft): bool => $draft->invoice === null)->pluck('id')->all();
+        $skippedCount = $drafts->count() - count($deletableIds);
+
+        if ($deletableIds === []) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tidak ada draft terpilih yang dapat dihapus karena semua sudah diterbitkan menjadi invoice.',
+            ], 422);
+        }
+
+        DB::transaction(function () use ($deletableIds): void {
+            Draft::whereIn('id', $deletableIds)->delete();
+        });
+
+        $deletedCount = count($deletableIds);
+        $message = $skippedCount > 0
+            ? "{$deletedCount} draft invoice berhasil dihapus ({$skippedCount} dilewati karena sudah memiliki invoice)."
+            : "{$deletedCount} draft invoice berhasil dihapus.";
+
+        return response()->json([
+            'success' => true,
+            'deleted_count' => $deletedCount,
+            'skipped_count' => $skippedCount,
+            'message' => $message,
+        ]);
+    }
+
+    /**
      * Push a single draft to Data Program & Google Spreadsheet.
      */
     public function pushToDataProgram(int $id): JsonResponse

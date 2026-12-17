@@ -201,6 +201,8 @@ Route::prefix('api')->middleware([SetCompanyContext::class, SetAreaContext::clas
         Route::get('/drafts/import/template', [DraftImportController::class, 'template']);
         Route::get('/drafts', [DraftController::class, 'index']);
         Route::post('/drafts', [DraftController::class, 'store']);
+        Route::post('/drafts/delete-batch', [DraftController::class, 'destroyBatch']);
+        Route::delete('/drafts/batch', [DraftController::class, 'destroyBatch']);
         Route::post('/drafts/push-batch-to-data-program', [DraftController::class, 'pushBatchToDataProgram']);
         Route::get('/drafts/{id}', [DraftController::class, 'show']);
         Route::put('/drafts/{id}', [DraftController::class, 'update']);
