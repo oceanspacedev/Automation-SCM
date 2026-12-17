@@ -225,7 +225,7 @@ class ProgramApprovalFlow
         $taxChecked = $this->taxChecked($row);
         // Dicek lewat link Tim Pajak (bukan Cek Pajak yang sudah terisi di spreadsheet): hasilnya dikirim ke Tim AP
         $checkedThroughLink = $taxChecked && $row->tax_checked_at !== null;
-        if ($telemarketingName === null && $isMsiTaxFirst) {
+        if ($telemarketingName === null) {
             $telemarketingName = $row->resolvedTelemarketingContact()['name'];
         }
         $taxCheckNote = $taxChecked
@@ -332,15 +332,36 @@ class ProgramApprovalFlow
                 ? $this->transferSteps($row, $latest, $stage, $isCut, $scmName)
                 : $this->cutSteps($row, $latest, $stage, $isCut, $arName);
 
-            // Cabang info ke Tim SCM setelah AR memotong
-            $scmCutSteps = ! $isTransfer ? [
-                $this->step('scm_cut', 'Info sudah potong ke Tim SCM', $isCut && ($scmCut !== null || $scmCutAttempt === null),
-                    log: $isCut ? ($scmCut ?? ($scmCutAttempt?->success === false ? $scmCutAttempt : null)) : null,
-                    failed: $isCut && $scmCut === null && $scmCutAttempt?->success === false,
-                    person: $scmName, role: 'SCM'),
-            ] : [];
+            // Cabang info pasca penyelesaian:
+            // - Potong AR: Info ke SCM -> Info Manager SCM -> Info Telemarketing -> (terakhir) Info ke AP
+            // - Transfer SCM: Info Manager SCM -> Info Telemarketing -> (terakhir) Info ke AP
+            $postSettlementInfoSteps = $isTransfer
+                ? [
+                    $this->step('scm_manager_cut', 'Info sudah transfer ke Manager SCM', $isCut && ($scmManagerCut !== null || $scmManagerCutAttempt === null),
+                        log: $isCut ? ($scmManagerCut ?? ($scmManagerCutAttempt?->success === false ? $scmManagerCutAttempt : null)) : null,
+                        failed: $isCut && $scmManagerCut === null && $scmManagerCutAttempt?->success === false,
+                        person: $scmManagerName, role: 'Manager SCM'),
+                    $this->step('telemarketing_cut', 'Info sudah transfer ke Telemarketing', $isCut && ($telemarketingCut !== null || $telemarketingCutAttempt === null),
+                        log: $isCut ? ($telemarketingCut ?? ($telemarketingCutAttempt?->success === false ? $telemarketingCutAttempt : null)) : null,
+                        failed: $isCut && $telemarketingCut === null && $telemarketingCutAttempt?->success === false,
+                        person: $telemarketingName, role: 'Telemarketing'),
+                ]
+                : [
+                    $this->step('scm_cut', 'Info sudah potong ke Tim SCM', $isCut && ($scmCut !== null || $scmCutAttempt === null),
+                        log: $isCut ? ($scmCut ?? ($scmCutAttempt?->success === false ? $scmCutAttempt : null)) : null,
+                        failed: $isCut && $scmCut === null && $scmCutAttempt?->success === false,
+                        person: $scmName, role: 'SCM'),
+                    $this->step('scm_manager_cut', 'Info sudah potong ke Manager SCM', $isCut && ($scmManagerCut !== null || $scmManagerCutAttempt === null),
+                        log: $isCut ? ($scmManagerCut ?? ($scmManagerCutAttempt?->success === false ? $scmManagerCutAttempt : null)) : null,
+                        failed: $isCut && $scmManagerCut === null && $scmManagerCutAttempt?->success === false,
+                        person: $scmManagerName, role: 'Manager SCM'),
+                    $this->step('telemarketing_cut', 'Info sudah potong ke Telemarketing', $isCut && ($telemarketingCut !== null || $telemarketingCutAttempt === null),
+                        log: $isCut ? ($telemarketingCut ?? ($telemarketingCutAttempt?->success === false ? $telemarketingCutAttempt : null)) : null,
+                        failed: $isCut && $telemarketingCut === null && $telemarketingCutAttempt?->success === false,
+                        person: $telemarketingName, role: 'Telemarketing'),
+                ];
 
-            // Hasil cek pajak dikirim otomatis ke Tim AP setelah AR potong / SCM transfer; baris lama dari spreadsheet dianggap selesai
+            // Hasil cek pajak dikirim otomatis ke Tim AP sebagai langkah terakhir setelah penyelesaian & info
             $apReady = $isCut && $taxChecked;
             $apStep = $this->step('ap', 'Notifikasi WhatsApp ke Tim AP', $apReady && ($ap !== null || $legacyScm !== null || ! $checkedThroughLink),
                 log: $apReady ? ($ap ?? ($apAttempt?->success === false ? $apAttempt : $legacyScm)) : null,
@@ -348,8 +369,8 @@ class ProgramApprovalFlow
                 person: $apName, role: 'AP');
 
             $steps = $isLegacyPostTaxOrder
-                ? [$readyStep, ...$dealerSteps, ...$settlementSteps, ...$scmCutSteps, $taxStep, $taxCheckStep, $apStep]
-                : [$readyStep, $taxStep, $taxCheckStep, ...$dealerSteps, ...$settlementSteps, ...$scmCutSteps, $apStep];
+                ? [$readyStep, ...$dealerSteps, ...$settlementSteps, ...$postSettlementInfoSteps, $taxStep, $taxCheckStep, $apStep]
+                : [$readyStep, $taxStep, $taxCheckStep, ...$dealerSteps, ...$settlementSteps, ...$postSettlementInfoSteps, $apStep];
         }
 
         // Langkah pertama yang belum selesai adalah posisi baris saat ini.
@@ -362,7 +383,7 @@ class ProgramApprovalFlow
                 continue;
             }
 
-            if (in_array($step['key'], ['scm_cut', 'scm_manager_cut'], true) || ($step['key'] === 'telemarketing_cut' && ! $isTransfer)) {
+            if (in_array($step['key'], ['scm_cut', 'scm_manager_cut', 'telemarketing_cut'], true)) {
                 continue;
             }
 

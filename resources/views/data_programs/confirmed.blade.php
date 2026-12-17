@@ -36,11 +36,13 @@
         'transfer' => [
             'Transfer selesai dicatat',
             ($taxNotification ?? null)
-                ? 'Status klaim menjadi DONE TRANSFER, lalu diteruskan ke Tim Pajak untuk cek PPh.'
+                ? 'Status klaim menjadi DONE TRANSFER'.(($scmManagerCutNotification ?? null) ? ', otomatis diinfokan ke Manager SCM' : '').(($telemarketingCutNotification ?? null) ? ' & Telemarketing,' : ',').' lalu diteruskan ke Tim Pajak untuk cek PPh.'
                 : (($apNotification ?? null)
-                    ? (($telemarketingCutNotification ?? null)
-                        ? 'Status klaim menjadi DONE TRANSFER, info hasil diteruskan ke Tim AP dan Telemarketing.'
-                        : 'Status klaim menjadi DONE TRANSFER, lalu hasil cek pajak diteruskan ke Tim AP.')
+                    ? (($scmManagerCutNotification ?? null)
+                        ? 'Status klaim menjadi DONE TRANSFER, otomatis diinfokan ke Manager SCM, Telemarketing, dan hasil cek pajak diteruskan ke Tim AP.'
+                        : (($telemarketingCutNotification ?? null)
+                            ? 'Status klaim menjadi DONE TRANSFER, info hasil diteruskan ke Tim AP dan Telemarketing.'
+                            : 'Status klaim menjadi DONE TRANSFER, lalu hasil cek pajak diteruskan ke Tim AP.'))
                     : 'Status klaim menjadi DONE TRANSFER.'),
             ['label' => \App\Models\DataProgram::DONE_TRANSFER, 'tone' => 'emerald'],
         ],
@@ -76,8 +78,9 @@
                 : [$taxNotification ?? null, 'WhatsApp terkirim ke Tim Pajak', 'WhatsApp ke Tim Pajak gagal terkirim', 'Status potong tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
         ])),
         'transfer' => [
-            [$apNotification ?? null, $apSuccessTitle, 'WhatsApp ke Tim AP gagal terkirim', 'Status transfer tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
+            [$scmManagerCutNotification ?? null, 'Info transfer terkirim ke WhatsApp Manager SCM', 'Info transfer ke Manager SCM gagal terkirim', 'Status transfer tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
             [$telemarketingCutNotification ?? null, 'Info transfer terkirim ke WhatsApp Telemarketing', 'Info transfer ke Telemarketing gagal terkirim', 'Status transfer tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
+            [$apNotification ?? null, $apSuccessTitle, 'WhatsApp ke Tim AP gagal terkirim', 'Status transfer tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
             [$taxNotification ?? null, 'WhatsApp terkirim ke Tim Pajak', 'WhatsApp ke Tim Pajak gagal terkirim', 'Status transfer tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
         ],
         'cek_pajak' => $forwardedToMsiTeamFromTax
