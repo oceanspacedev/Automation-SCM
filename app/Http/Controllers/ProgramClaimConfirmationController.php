@@ -386,13 +386,20 @@ class ProgramClaimConfirmationController extends Controller
                 // Kirim status PENDING DEALER ke Google Spreadsheet
                 $this->pushDpToSpreadsheet($dp);
             } elseif ($action === 'cek_pajak') {
+                $isMsi = (int) $dp->company_id !== 1;
+                $isCvTopPkp = ! $isMsi && $this->reconciliationService->isPkp($dp);
+
                 $validated = $request->validate([
                     'cek_ppn' => ['nullable', 'string', 'max:100'],
+                    'selisih_ppn' => ['nullable', 'string', 'max:30', 'regex:/^[\s\-()Rp\d.,]*$/i'],
+                    'note_ppn' => ['nullable', 'string', 'max:255'],
                     'cek_pajak_tarif' => ['required', 'string', 'max:100'],
                     'selisih' => ['nullable', 'string', 'max:30', 'regex:/^[\s\-()Rp\d.,]*$/i'],
                     'note_pph' => ['nullable', 'string', 'max:255'],
                 ], [
                     'cek_ppn.max' => 'Cek PPN maksimal 100 karakter.',
+                    'selisih_ppn.regex' => 'Selisih PPN hanya boleh berisi angka, mis. 0 atau -1.500.',
+                    'note_ppn.max' => 'Note PPN maksimal 255 karakter.',
                     'cek_pajak_tarif.required' => 'Cek Pajak wajib diisi.',
                     'cek_pajak_tarif.max' => 'Cek Pajak maksimal 100 karakter.',
                     'selisih.regex' => 'Selisih hanya boleh berisi angka, mis. 0 atau -1.500.',
@@ -400,6 +407,8 @@ class ProgramClaimConfirmationController extends Controller
                 ]);
 
                 $cekPpn = trim((string) ($validated['cek_ppn'] ?? ''));
+                $selisihPpnRaw = trim((string) ($validated['selisih_ppn'] ?? ''));
+                $notePpn = trim((string) ($validated['note_ppn'] ?? ''));
                 $wasSettledBeforeCheck = in_array($stage, ['cut', 'tax_checked'], true);
 
                 $taxUpdate = [
@@ -408,13 +417,26 @@ class ProgramClaimConfirmationController extends Controller
                     'note_pph' => trim((string) ($validated['note_pph'] ?? '')) ?: null,
                     'tax_checked_at' => now(),
                 ];
-                if ($cekPpn !== '') {
-                    $taxUpdate['ket_faktur_pajak'] = $cekPpn;
+
+                if ($isMsi) {
+                    if ($cekPpn !== '') {
+                        $taxUpdate['ket_faktur_pajak'] = $cekPpn;
+                    }
+                } elseif ($isCvTopPkp) {
+                    $taxUpdate['cek_ppn'] = $cekPpn !== '' ? $cekPpn : null;
+                    $taxUpdate['selisih_ppn'] = ($cekPpn !== '' || $selisihPpnRaw !== '')
+                        ? $this->dpSyncService->parseAmount($selisihPpnRaw !== '' ? $selisihPpnRaw : null)
+                        : null;
+                    $taxUpdate['note_ppn'] = $notePpn !== '' ? $notePpn : null;
                 }
+
                 $dp->update($taxUpdate);
 
                 $taxNote = implode(' · ', array_filter([
-                    $cekPpn !== '' ? "Cek PPN: {$cekPpn}" : null,
+                    $isMsi && $cekPpn !== '' ? "Cek PPN: {$cekPpn}" : null,
+                    $isCvTopPkp && filled($dp->cek_ppn) ? "Cek PPN: {$dp->cek_ppn}" : null,
+                    $isCvTopPkp && $dp->selisih_ppn !== null ? 'Selisih PPN: '.number_format((float) $dp->selisih_ppn, 0, ',', '.') : null,
+                    $isCvTopPkp && filled($dp->note_ppn) ? "Note PPN: {$dp->note_ppn}" : null,
                     "Cek PPh: {$dp->cek_pajak_tarif}",
                     'Selisih: '.number_format((float) $dp->selisih, 0, ',', '.'),
                     'Note PPh: '.($dp->note_pph ?: '-'),
@@ -474,6 +496,9 @@ class ProgramClaimConfirmationController extends Controller
                     'cek_pajak_tarif' => null,
                     'selisih' => 0,
                     'note_pph' => null,
+                    'cek_ppn' => null,
+                    'selisih_ppn' => null,
+                    'note_ppn' => null,
                     'tax_notified_at' => null,
                     'scm_notified_at' => null,
                 ]);
@@ -512,6 +537,7 @@ class ProgramClaimConfirmationController extends Controller
             'dp' => $dp,
             'role' => $role,
             'stage' => $stage,
+            'isPkp' => $this->reconciliationService->isPkp($dp),
             'documents' => $this->documentsOf($dp),
         ]);
     }
@@ -811,6 +837,9 @@ class ProgramClaimConfirmationController extends Controller
                     'cek_pajak_tarif' => $dp->cek_pajak_tarif,
                     'selisih' => $dp->selisih,
                     'note_pph' => $dp->note_pph,
+                    'cek_ppn' => $dp->cek_ppn,
+                    'selisih_ppn' => $dp->selisih_ppn,
+                    'note_ppn' => $dp->note_ppn,
                 ] : []),
             ]], null, $dp->areaEnum(), $dp->brand);
         } catch (\Throwable $e) {

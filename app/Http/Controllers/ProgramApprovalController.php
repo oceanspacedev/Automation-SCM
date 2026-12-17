@@ -231,6 +231,9 @@ class ProgramApprovalController extends Controller
                 'cek_pajak_tarif' => null,
                 'selisih' => 0,
                 'note_pph' => null,
+                'cek_ppn' => null,
+                'selisih_ppn' => null,
+                'note_ppn' => null,
                 'tax_notified_at' => null,
             ];
 
@@ -288,6 +291,9 @@ class ProgramApprovalController extends Controller
                 'ket_faktur_pajak' => null,
                 'selisih' => 0,
                 'note_pph' => null,
+                'cek_ppn' => null,
+                'selisih_ppn' => null,
+                'note_ppn' => null,
                 'tax_notified_at' => null,
                 'scm_notified_at' => null,
             ]),
@@ -379,6 +385,9 @@ class ProgramApprovalController extends Controller
                     'cek_pajak_tarif' => $dp->cek_pajak_tarif,
                     'selisih' => $dp->selisih,
                     'note_pph' => $dp->note_pph,
+                    'cek_ppn' => $dp->cek_ppn,
+                    'selisih_ppn' => $dp->selisih_ppn,
+                    'note_ppn' => $dp->note_ppn,
                 ] : []),
             ]], null, $dp->areaEnum(), $dp->brand);
         } catch (\Throwable $e) {
