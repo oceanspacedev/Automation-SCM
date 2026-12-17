@@ -395,6 +395,9 @@
               <th scope="col" class="py-2.5 px-3 text-right border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Cek Pajak</th>
               <th scope="col" class="py-2.5 px-3 text-right border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Selisih</th>
               <th scope="col" class="py-2.5 px-3 text-center border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Note PPh</th>
+              <th scope="col" class="py-2.5 px-3 text-right border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Cek PPN</th>
+              <th scope="col" class="py-2.5 px-3 text-right border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Selisih PPN</th>
+              <th scope="col" class="py-2.5 px-3 text-center border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Note PPN</th>
               <th scope="col" class="py-2.5 px-3 border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">No Faktur</th>
               <th scope="col" class="py-2.5 px-3 border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Tgl FP</th>
               <th scope="col" class="py-2.5 px-3 border-r border-b border-gray-200 bg-gray-50 sticky top-0 z-30 shadow-[0_1px_0_0_#e5e7eb]" style="top: 0px;">Ket Faktur</th>
@@ -442,7 +445,7 @@
           <tbody class="bg-white dark:bg-[#131D2F] [&>tr>td]:border-b [&>tr>td]:border-gray-200" @click="canEdit && onGridClick($event)">
             <!-- Loading State -->
             <tr v-if="isLoading && items.length === 0">
-              <td :colspan="isMsi ? msiColumns.length + 1 : 59" class="py-8 text-center text-gray-500">
+              <td :colspan="isMsi ? msiColumns.length + 1 : 62" class="py-8 text-center text-gray-500">
                 <div class="inline-flex items-center gap-2">
                   <RefreshCwIcon class="w-4 h-4 animate-spin text-gray-400" />
                   <span>Memuat data program...</span>
@@ -452,7 +455,7 @@
 
             <!-- Empty State -->
             <tr v-else-if="items.length === 0">
-              <td :colspan="isMsi ? msiColumns.length + 1 : 59" class="py-8 text-center text-gray-500">
+              <td :colspan="isMsi ? msiColumns.length + 1 : 62" class="py-8 text-center text-gray-500">
                 <div class="max-w-md mx-auto space-y-1.5 text-center">
                   <p class="font-medium text-gray-800 text-xs">Belum ada data program yang tersimpan.</p>
                 </div>
@@ -625,6 +628,27 @@
               <td class="py-2.5 px-3 text-center border-r border-gray-100 whitespace-nowrap text-gray-700">
                 <span v-if="row.note_pph === 'ok'" class="text-emerald-700 font-medium">ok</span>
                 <span v-else-if="row.note_pph" class="text-amber-700">{{ row.note_pph }}</span>
+                <span v-else class="text-gray-300">-</span>
+              </td>
+
+              <!-- 25b. Cek PPN (khusus CV TOP PKP) -->
+              <td class="py-2.5 px-3 text-right border-r border-gray-100 whitespace-nowrap text-gray-800">
+                {{ row.cek_ppn ? formatRupiah(row.cek_ppn) : '-' }}
+              </td>
+
+              <!-- 25c. Selisih PPN -->
+              <td class="py-2.5 px-3 text-right border-r border-gray-100 whitespace-nowrap">
+                <span v-if="row.selisih_ppn === 0 || row.selisih_ppn === '0' || row.selisih_ppn === 0.0" class="text-gray-400">0</span>
+                <span v-else-if="row.selisih_ppn !== null && row.selisih_ppn !== undefined && row.selisih_ppn !== ''" class="font-medium text-rose-600">
+                  {{ formatRupiah(row.selisih_ppn) }}
+                </span>
+                <span v-else class="text-gray-300">-</span>
+              </td>
+
+              <!-- 25d. Note PPN -->
+              <td class="py-2.5 px-3 text-center border-r border-gray-100 whitespace-nowrap text-gray-700">
+                <span v-if="row.note_ppn && row.note_ppn.toLowerCase() === 'ok'" class="text-emerald-700 font-medium">{{ row.note_ppn }}</span>
+                <span v-else-if="row.note_ppn" class="text-amber-700">{{ row.note_ppn }}</span>
                 <span v-else class="text-gray-300">-</span>
               </td>
 

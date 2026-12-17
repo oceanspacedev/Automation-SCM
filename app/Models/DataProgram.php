@@ -38,6 +38,7 @@ class DataProgram extends Model
             'nilai_pph' => 'float',
             'net_pay' => 'float',
             'selisih' => 'float',
+            'selisih_ppn' => 'float',
             'telemarketing_notified_at' => 'datetime',
             'telemarketing_reminder_count' => 'integer',
             'tax_notified_at' => 'datetime',

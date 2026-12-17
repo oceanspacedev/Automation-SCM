@@ -21,6 +21,8 @@
     $stage ??= app(\App\Services\ProgramApprovalFlow::class)->stage($dp);
     $settled = in_array($stage, ['cut', 'tax_checked'], true);
     $isMsi = (int) $dp->company_id !== 1;
+    $isPkp ??= app(\App\Services\ProgramReconciliationService::class)->isPkp($dp);
+    $isCvTopPkp = ! $isMsi && $isPkp;
     $isPreSettlementMsi = $isMsi && ! $settled;
     $taxCanAct = in_array($stage, ['waiting_tax', 'waiting_telemarketing', 'cut', 'tax_checked'], true);
     $canAct = match ($role) {
@@ -111,6 +113,8 @@
             @if($role === 'pajak')
                 @if($isPreSettlementMsi)
                     Verifikasi PPN &amp; PPh klaim terlebih dahulu, lalu simpan untuk diteruskan ke Tim {{ $transfer ? 'SCM' : 'AR' }}
+                @elseif($isCvTopPkp)
+                    Cek PPh &amp; PPN-nya, lalu isi Cek Pajak (PPh), Cek PPN, Selisih, serta Note PPh &amp; Note PPN
                 @else
                     Cek PPh-nya, lalu isi Cek Pajak, Selisih, dan Note PPh
                 @endif
@@ -215,6 +219,45 @@
                     @enderror
                 </div>
 
+                @if($isCvTopPkp)
+                    <div class="pt-3 border-t border-gray-100 space-y-3">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                                <label for="cek_ppn" class="block text-xs font-medium text-gray-700 mb-1">Cek PPN</label>
+                                <input type="text" id="cek_ppn" name="cek_ppn" maxlength="100" autocomplete="off"
+                                       value="{{ old('cek_ppn', $dp->cek_ppn) }}"
+                                       placeholder="mis. {{ number_format((float) ($dp->ppn ?? 0), 0, ',', '.') }}"
+                                       class="{{ $inputClass }} {{ $errors->has('cek_ppn') ? 'border-red-400' : 'border-gray-200' }}">
+                                @error('cek_ppn')
+                                    <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <div>
+                                <label for="selisih_ppn" class="block text-xs font-medium text-gray-700 mb-1">Selisih PPN <span class="font-normal text-gray-400">(otomatis)</span></label>
+                                <input type="text" id="selisih_ppn" name="selisih_ppn" inputmode="decimal" maxlength="30" autocomplete="off"
+                                       value="{{ old('selisih_ppn', $dp->selisih_ppn !== null ? number_format((float) $dp->selisih_ppn, 0, ',', '.') : '') }}"
+                                       placeholder="mis. 0"
+                                       class="{{ $inputClass }} {{ $errors->has('selisih_ppn') ? 'border-red-400' : 'border-gray-200' }}">
+                                @error('selisih_ppn')
+                                    <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                                @enderror
+                            </div>
+                        </div>
+
+                        <div>
+                            <label for="note_ppn" class="block text-xs font-medium text-gray-700 mb-1">Note PPN</label>
+                            <input type="text" id="note_ppn" name="note_ppn" maxlength="255" autocomplete="off"
+                                   value="{{ old('note_ppn', $dp->note_ppn) }}"
+                                   placeholder="mis. OK, faktur sesuai, selisih PPN"
+                                   class="{{ $inputClass }} {{ $errors->has('note_ppn') ? 'border-red-400' : 'border-gray-200' }}">
+                            @error('note_ppn')
+                                <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                            @enderror
+                        </div>
+                    </div>
+                @endif
+
                 <button type="submit" name="action" value="cek_pajak" id="btn-submit-cek-pajak"
                         class="{{ $buttonClass }} bg-[#1769e0] hover:bg-[#1257c2] text-white">
                     {{ $isPreSettlementMsi ? 'Simpan cek pajak & teruskan ke Tim '.($transfer ? 'SCM' : 'AR') : 'Simpan cek pajak' }}
@@ -266,13 +309,8 @@
                     }
                 }
 
-                // Selisih = PPh − Cek Pajak (format Indonesia: titik ribuan, koma desimal), selama belum diubah sendiri
+                // Selisih = PPh − Cek Pajak (dan Selisih PPN = PPN − Cek PPN untuk PKP CV TOP), selama belum diubah sendiri
                 (function () {
-                    const pph = {{ (float) ($dp->nilai_pph ?? 0) }};
-                    const cekPajak = document.getElementById('cek_pajak_tarif');
-                    const selisih = document.getElementById('selisih');
-                    let selisihEdited = selisih.value.trim() !== '';
-
                     const parseAmount = (text) => {
                         const clean = text.replace(/Rp|\s/gi, '');
                         if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(clean)) return Number(clean.replace(/\./g, '').replace(',', '.'));
@@ -280,12 +318,24 @@
                         return NaN;
                     };
 
-                    selisih.addEventListener('input', () => { selisihEdited = selisih.value.trim() !== ''; });
-                    cekPajak.addEventListener('input', () => {
-                        const amount = parseAmount(cekPajak.value);
-                        if (selisihEdited || Number.isNaN(amount)) return;
-                        selisih.value = Math.round(pph - amount).toLocaleString('id-ID');
-                    });
+                    const bindAutoDiff = (baseAmount, inputId, diffId) => {
+                        const input = document.getElementById(inputId);
+                        const diff = document.getElementById(diffId);
+                        if (!input || !diff) return;
+                        let edited = diff.value.trim() !== '';
+
+                        diff.addEventListener('input', () => { edited = diff.value.trim() !== ''; });
+                        input.addEventListener('input', () => {
+                            const amount = parseAmount(input.value);
+                            if (edited || Number.isNaN(amount)) return;
+                            diff.value = Math.round(baseAmount - amount).toLocaleString('id-ID');
+                        });
+                    };
+
+                    bindAutoDiff({{ (float) ($dp->nilai_pph ?? 0) }}, 'cek_pajak_tarif', 'selisih');
+                    @if($isCvTopPkp)
+                        bindAutoDiff({{ (float) ($dp->ppn ?? 0) }}, 'cek_ppn', 'selisih_ppn');
+                    @endif
                 })();
             </script>
         @elseif($role === 'ar')
