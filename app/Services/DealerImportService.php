@@ -84,8 +84,14 @@ class DealerImportService
         'ASM' => 'asm',
         'REGION' => 'region',
         'STATUS' => 'status',
+        'KATEGORI DEALER' => 'dealer_category',
+        'PROMOTOR' => 'promotor',
+        'NON PROMOTOR' => 'non_promotor',
+        'JUMLAH PROMOTOR' => 'non_promotor',
         'NPWP' => 'npwp',
         'DEALER NAME' => 'dealer_name',
+        'KOTA' => 'city',
+        'DAERAH' => 'daerah',
         'AREA' => 'msi_area',
         'IDE DCR' => 'id_realme',
         'ID DCR' => 'id_realme',
@@ -96,6 +102,9 @@ class DealerImportService
         'NO. WA TELEMARKETING' => 'telemarketing_phone',
         'NO. TLP TELEMARKETING' => 'telemarketing_phone',
         'NO TLP TELEMARKETING' => 'telemarketing_phone',
+        'NO. TLP REBATE' => 'rebate_phone',
+        'NO TLP REBATE' => 'rebate_phone',
+        'NO. WA REBATE' => 'rebate_phone',
         'DEALER TYPE' => 'npwp_type',
         'NPWP/NIK' => 'npwp',
         'NAMA NPWP/NIK' => 'npwp_name',
@@ -249,8 +258,10 @@ class DealerImportService
                 }
 
                 $dealerName = $values['dealer_name'] ?? $values['gs_name'] ?? $values['alias'] ?? $kodeBt;
-                $region = $this->resolveMsiRegion($values['region'], $values['msi_area'], $values['reffnote']);
-                $statusUpper = strtoupper((string) ($values['status'] ?? ''));
+                $daerah = $values['daerah'] ?? $values['msi_area'];
+                $region = $this->resolveMsiRegion($values['region'], $daerah, $values['reffnote']);
+                $dealerStatus = $values['status'] !== null ? strtoupper($values['status']) : null;
+                $statusUpper = (string) ($dealerStatus ?? '');
 
                 if (isset($seen[$kodeBt])) {
                     $duplicates[$kodeBt] = ($duplicates[$kodeBt] ?? 1) + 1;
@@ -272,9 +283,16 @@ class DealerImportService
                     'reffnote' => $values['reffnote'],
                     'telemarketing' => $values['telemarketing'],
                     'telemarketing_phone' => $values['telemarketing_phone'],
+                    'rebate_phone' => $values['rebate_phone'],
                     'sales_person' => $values['sales_person'],
                     'asm' => $values['asm'],
                     'region' => $region,
+                    'city' => $values['city'],
+                    'daerah' => $daerah,
+                    'dealer_status' => $dealerStatus,
+                    'dealer_category' => $values['dealer_category'],
+                    'promotor' => $values['promotor'],
+                    'non_promotor' => $values['non_promotor'],
                     'is_active' => ! in_array($statusUpper, ['DISABLED', 'NONAKTIF', 'NON AKTIF', 'INACTIVE', 'TUTUP'], true),
                 ];
             }

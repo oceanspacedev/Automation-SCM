@@ -16,12 +16,23 @@
         <p class="text-xs text-gray-500 mt-0.5">Kelola dan terbitkan draft invoice yang diimpor dari Excel.</p>
       </div>
 
-      <!-- Tombol aksi; di layar kecil tiga tombol sama lebar dengan label pendek -->
-      <div v-if="canEdit || canCreate || canGenerate" class="grid grid-cols-3 sm:flex sm:items-center gap-2">
+      <!-- Tombol aksi; di layar kecil tombol tertata rapi -->
+      <div v-if="canEdit || canCreate || canGenerate || (isMsi && canDelete)" class="grid grid-cols-3 sm:flex sm:items-center gap-2">
         <template v-if="selectedIds.length > 0">
+          <button
+            v-if="isMsi && canDelete"
+            @click="askDeleteSelected"
+            :disabled="deletingBatch || generatingBatch || pushingBatch"
+            :class="headerDangerButtonClass"
+            :title="`Hapus ${selectedIds.length} draft terpilih`"
+          >
+            <Trash2Icon class="w-3.5 h-3.5 mr-1 text-rose-600 dark:text-rose-300 shrink-0" />
+            <span class="sm:hidden">{{ deletingBatch ? 'Menghapus...' : `Hapus (${selectedIds.length})` }}</span>
+            <span class="hidden sm:inline">{{ deletingBatch ? 'Menghapus...' : `Hapus (${selectedIds.length}) Terpilih` }}</span>
+          </button>
           <button v-if="canGenerate"
             @click="askGenerateSelected"
-            :disabled="generatingBatch || pushingBatch"
+            :disabled="generatingBatch || pushingBatch || deletingBatch"
             :class="headerButtonClass"
             :title="`Terbitkan ${selectedIds.length} draft terpilih menjadi invoice`"
           >
@@ -30,14 +41,14 @@
           </button>
           <button v-if="canEdit"
             @click="askPushSelectedToDataProgram"
-            :disabled="pushingBatch || generatingBatch"
+            :disabled="pushingBatch || generatingBatch || deletingBatch"
             :class="headerButtonClass"
             :title="`Kirim ${selectedIds.length} draft terpilih ke Data Program & Google Spreadsheet`"
           >
             <span class="sm:hidden">{{ pushingBatch ? 'Mengirim...' : `Kirim DP (${selectedIds.length})` }}</span>
             <span class="hidden sm:inline">{{ pushingBatch ? 'Mengirim...' : `Kirim ke Data Program (${selectedIds.length})` }}</span>
           </button>
-          <button @click="selectedIds = []" :class="headerButtonClass" title="Batalkan pilihan">
+          <button @click="selectedIds = []" :disabled="deletingBatch" :class="headerButtonClass" title="Batalkan pilihan">
             <span class="sm:hidden">Batal</span><span class="hidden sm:inline">Batal Pilih</span>
           </button>
         </template>
@@ -866,6 +877,7 @@ import FilamentPagination from '@/components/ui/FilamentPagination.vue';
 
 // Tombol header: tanpa ikon, satu gaya untuk semua aksi
 const headerButtonClass = 'h-9 px-2 sm:px-3.5 inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-medium text-gray-700 shadow-2xs disabled:opacity-50 transition cursor-pointer whitespace-nowrap';
+const headerDangerButtonClass = 'h-9 px-2 sm:px-3.5 inline-flex items-center justify-center rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-medium text-rose-700 dark:bg-rose-950/40 dark:border-rose-800/80 dark:text-rose-300 dark:hover:bg-rose-900/60 dark:hover:text-rose-100 shadow-2xs disabled:opacity-50 transition cursor-pointer whitespace-nowrap';
 
 const isMsi = companySlug === 'msi';
 // Kolom tabel Draft khusus PT MEDIA SELULAR INDONESIA agar sesuai template Excel INV TECNO (Lembar1)
@@ -918,6 +930,7 @@ const generatingBatch = ref(false);
 const generatingAll = ref(false);
 const pushingId = ref(null);
 const pushingBatch = ref(false);
+const deletingBatch = ref(false);
 const alertMessage = ref(null);
 const alertSuccess = ref(true);
 
@@ -1098,10 +1111,10 @@ const fetchDrafts = async (page = 1, { silent = false } = {}) => {
   }
 };
 
-// Daftar draft dimuat ulang otomatis; berhenti selama modal terbuka atau generate / kirim ulang berjalan
+// Daftar draft dimuat ulang otomatis; berhenti selama modal terbuka atau generate / kirim ulang / hapus berjalan
 useAutoRefresh(() => fetchDrafts(pagination.current_page, { silent: true }), {
   isPaused: () => loading.value || showImportModal.value || showCreateModal.value || showEditModal.value || confirmState.show || generateModalState.show
-    || generatingId.value !== null || generatingBatch.value || generatingAll.value || pushingId.value !== null || pushingBatch.value,
+    || generatingId.value !== null || generatingBatch.value || generatingAll.value || pushingId.value !== null || pushingBatch.value || deletingBatch.value,
 });
 
 const resetFilters = () => {
@@ -1318,6 +1331,36 @@ const onDraftCreated = (newDraft) => {
   alertMessage.value = `Draft invoice #${newDraft.no || newDraft.id} (${newDraft.dealer_name}) berhasil ditambahkan secara manual.`;
   alertSuccess.value = true;
   fetchDrafts(1);
+};
+
+const askDeleteSelected = () => {
+  if (!isMsi || !canDelete.value || selectedIds.value.length === 0 || deletingBatch.value) return;
+  const count = selectedIds.value.length;
+  confirmState.title = 'Hapus Draft Terpilih';
+  confirmState.message = `Apakah Anda yakin ingin menghapus ${count} draft terpilih? Draft yang sudah memiliki invoice tidak akan dihapus. Tindakan ini tidak dapat dibatalkan.`;
+  confirmState.confirmText = `Ya, Hapus (${count}) Draft`;
+  confirmState.action = async () => {
+    confirmState.loading = true;
+    deletingBatch.value = true;
+    alertMessage.value = null;
+    try {
+      const res = await axios.post('/api/drafts/delete-batch', {
+        ids: selectedIds.value,
+      });
+      alertMessage.value = res.data?.message || `${count} draft berhasil dihapus.`;
+      alertSuccess.value = true;
+      selectedIds.value = [];
+      fetchDrafts(1);
+    } catch (e) {
+      alertMessage.value = e.response?.data?.message || 'Gagal menghapus draft terpilih.';
+      alertSuccess.value = false;
+    } finally {
+      deletingBatch.value = false;
+      confirmState.loading = false;
+      confirmState.show = false;
+    }
+  };
+  confirmState.show = true;
 };
 
 const askDeleteDraft = (draft) => {
