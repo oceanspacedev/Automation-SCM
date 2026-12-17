@@ -30,7 +30,11 @@ class EnsureUserCanEdit
             $action = $request->isMethod('DELETE') ? 'delete' : (in_array($request->method(), ['GET', 'HEAD', 'OPTIONS'], true) ? 'view' : 'edit');
             $controllerAction = $request->route()->getActionMethod();
             if (! in_array($request->method(), ['GET', 'HEAD', 'OPTIONS', 'DELETE'], true)) {
-                $action = in_array($controllerAction, ['store', 'generate', 'generateAll'], true) ? 'create' : 'edit';
+                $action = match (true) {
+                    $controllerAction === 'destroyBatch' => 'delete',
+                    in_array($controllerAction, ['store', 'generate', 'generateAll'], true) => 'create',
+                    default => 'edit',
+                };
                 if (in_array($controllerAction, ['import', 'sync', 'resumeImport'], true)) {
                     abort_unless($request->user()?->canPerform($module, 'create'), 403, 'Anda tidak memiliki izin tambah data.');
                 }
