@@ -143,22 +143,37 @@ class DealerController extends Controller
         $area = $areaContext->resolve();
 
         if (! app(CompanyContext::class)->isLegacy()) {
-            $rows = $this->filteredQuery($request)->orderBy('dealer_name')->lazy()->map(fn (Dealer $dealer) => [
-                $dealer->kode_bt,
-                $dealer->alias,
-                $dealer->sales_person,
-                $dealer->asm,
-                $dealer->region,
-                $dealer->is_active ? 'DEALER AKTIF' : 'NONAKTIF',
-                $dealer->dealer_name,
-                $dealer->id_realme,
-                $dealer->gs_name,
-                $dealer->reffnote,
-                $dealer->telemarketing,
-                $dealer->npwp_type,
-                $dealer->email,
-                $dealer->agreement_url ? SpreadsheetExport::link($dealer->agreement_url, 'Link AGR') : null,
-            ]);
+            $rowNumber = 0;
+            $rows = $this->filteredQuery($request)->orderBy('dealer_name')->lazy()->map(function (Dealer $dealer) use (&$rowNumber): array {
+                $rowNumber++;
+
+                return [
+                    $rowNumber,
+                    $dealer->kode_bt,
+                    $dealer->alias,
+                    $dealer->sales_person,
+                    $dealer->asm,
+                    $dealer->region,
+                    $dealer->dealer_status ?: ($dealer->is_active ? 'ACTIVE' : 'INACTIVE'),
+                    $dealer->dealer_category,
+                    $dealer->promotor,
+                    $dealer->non_promotor,
+                    $dealer->npwp,
+                    $dealer->dealer_name,
+                    $dealer->city,
+                    $dealer->daerah,
+                    $dealer->id_realme,
+                    $dealer->gs_name,
+                    $dealer->reffnote,
+                    $dealer->telemarketing,
+                    $dealer->address,
+                    $dealer->npwp_type,
+                    $dealer->telemarketing_phone,
+                    $dealer->rebate_phone,
+                    $dealer->email,
+                    $dealer->agreement_url ? SpreadsheetExport::link($dealer->agreement_url, 'Link AGR') : null,
+                ];
+            });
 
             $brandSlug = app(BrandContext::class)->current();
             $fileSuffix = $brandSlug ? '_'.$brandSlug : '';
@@ -167,7 +182,32 @@ class DealerController extends Controller
             return $export->download(
                 'master_dealer_msi'.$fileSuffix.'_'.now()->format('Ymd_His').'.xlsx',
                 $sheetTitle,
-                ['KODE CUST', 'ALIAS NAME', 'SALES AREA', 'ASM', 'REGION', 'STATUS', 'DEALER NAME', 'IDE DCR', 'DEALER NAME DCR', 'R NOTE', 'TELEMARKETING', 'DEALER TYPE', 'EMAIL', 'AGREEMENT'],
+                [
+                    'NO',
+                    'KODE CUST',
+                    'ALIAS NAME',
+                    'SALES',
+                    'ASM',
+                    'REGION',
+                    'STATUS',
+                    'KATEGORI DEALER',
+                    'PROMOTOR',
+                    'NON PROMOTOR',
+                    'NPWP',
+                    'DEALER NAME',
+                    'KOTA',
+                    'DAERAH',
+                    'IDE DCR',
+                    'DEALER NAME',
+                    'R NOTE',
+                    'TELEMARKETING',
+                    'ALAMAT',
+                    'DEALER TYPE',
+                    'No. Tlp Telemarketing',
+                    'No. Tlp Rebate',
+                    'EMAIL',
+                    'AGREEMENT',
+                ],
                 $rows
             );
         }
@@ -218,7 +258,17 @@ class DealerController extends Controller
                     ->orWhere('gs_name', 'like', "%{$search}%")
                     ->orWhere('telemarketing', 'like', "%{$search}%")
                     ->orWhere('sales_person', 'like', "%{$search}%")
-                    ->when(! app(CompanyContext::class)->isLegacy(), fn ($sub) => $sub->orWhere('asm', 'like', "%{$search}%")->orWhere('reffnote', 'like', "%{$search}%"))
+                    ->when(! app(CompanyContext::class)->isLegacy(), fn ($sub) => $sub
+                        ->orWhere('asm', 'like', "%{$search}%")
+                        ->orWhere('reffnote', 'like', "%{$search}%")
+                        ->orWhere('city', 'like', "%{$search}%")
+                        ->orWhere('daerah', 'like', "%{$search}%")
+                        ->orWhere('dealer_category', 'like', "%{$search}%")
+                        ->orWhere('dealer_status', 'like', "%{$search}%")
+                        ->orWhere('npwp', 'like', "%{$search}%")
+                        ->orWhere('telemarketing_phone', 'like', "%{$search}%")
+                        ->orWhere('rebate_phone', 'like', "%{$search}%")
+                        ->orWhere('address', 'like', "%{$search}%"))
                     ->orWhere('pic_name', 'like', "%{$search}%")
                     ->orWhere('whatsapp', 'like', "%{$search}%")
                     ->orWhere('email', 'like', "%{$search}%");
@@ -522,6 +572,8 @@ class DealerController extends Controller
             'id_realme' => ['nullable', 'string', 'max:100'],
             'gs_name' => ['nullable', 'string', 'max:255'],
             'region' => ['nullable', 'string', 'max:100'],
+            'city' => ['nullable', 'string', 'max:100'],
+            'daerah' => ['nullable', 'string', 'max:100'],
             'address' => ['nullable', 'string'],
             'npwp' => ['nullable', 'string', 'max:50'],
             'npwp_name' => ['nullable', 'string', 'max:255'],
@@ -529,8 +581,13 @@ class DealerController extends Controller
             'reffnote' => ['nullable', 'string', 'max:255'],
             'telemarketing' => ['nullable', 'string', 'max:255'],
             'telemarketing_phone' => ['nullable', 'string', 'max:50'],
+            'rebate_phone' => ['nullable', 'string', 'max:50'],
             'sales_person' => ['nullable', 'string', 'max:255'],
             'asm' => ['nullable', 'string', 'max:255'],
+            'dealer_status' => ['nullable', 'string', 'max:50'],
+            'dealer_category' => ['nullable', 'string', 'max:100'],
+            'promotor' => ['nullable', 'string', 'max:100'],
+            'non_promotor' => ['nullable', 'string', 'max:50'],
             'whatsapp' => ['nullable', 'string', 'max:50'],
             'email' => [
                 'nullable',
@@ -563,7 +620,7 @@ class DealerController extends Controller
         }
 
         $validated['dealer_name'] = trim($validated['dealer_name']);
-        foreach (['id_realme', 'region', 'npwp_type'] as $field) {
+        foreach (['id_realme', 'region', 'npwp_type', 'dealer_status'] as $field) {
             if (array_key_exists($field, $validated)) {
                 $validated[$field] = $validated[$field] ? strtoupper(trim($validated[$field])) : null;
             }
@@ -598,6 +655,15 @@ class DealerController extends Controller
     {
         $dealer = Dealer::findOrFail($id);
         $dealer->is_active = ! $dealer->is_active;
+
+        if (! app(CompanyContext::class)->isLegacy()) {
+            if (! $dealer->is_active) {
+                $dealer->dealer_status = 'INACTIVE';
+            } elseif (in_array(strtoupper((string) $dealer->dealer_status), ['', 'INACTIVE', 'NONAKTIF', 'NON AKTIF', 'DISABLED', 'TUTUP'], true)) {
+                $dealer->dealer_status = 'ACTIVE';
+            }
+        }
+
         $dealer->save();
 
         return response()->json([

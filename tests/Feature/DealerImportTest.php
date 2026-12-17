@@ -478,11 +478,24 @@ CSV;
             'kode_bt' => '007.002',
             'id_realme' => 'ID4023897',
             'dealer_name' => 'PT ARTHA MULIA ENERGI',
+            'gs_name' => 'PT. ARTHA MULIA ENERGI DCR',
             'alias' => 'PT ARTHA MULIA ENERGI (AK PHONE)',
             'sales_person' => 'AZWAR',
             'asm' => 'EKI HERDIYAN',
             'region' => 'JAMBI',
+            'dealer_status' => 'ACTIVE',
+            'dealer_category' => 'RKA',
+            'promotor' => 'PROMOTOR',
+            'non_promotor' => '4',
+            'npwp' => '0765581111331000',
+            'city' => 'JAMBI',
+            'daerah' => 'JAMBI',
+            'reffnote' => 'T-JAMBI',
+            'telemarketing' => 'TRIA LESTARI',
+            'address' => 'JL KOLONEL ABUNJANI NO.73',
             'npwp_type' => 'PKP',
+            'telemarketing_phone' => '+62 851-1776-3913',
+            'rebate_phone' => '+62 819-3617-2924',
         ]));
 
         $msiRes = $this->get('/api/dealers/export', ['X-Company' => 'msi'])->assertOk();
@@ -498,13 +511,69 @@ CSV;
             $msiHeaders = $msiRows[0];
             $topHeaders = IOFactory::load($topPath)->getActiveSheet()->toArray()[0];
 
-            $this->assertSame('KODE CUST', $msiHeaders[0]);
-            $this->assertSame('SALES AREA', $msiHeaders[2]);
-            $this->assertSame('ASM', $msiHeaders[3]);
-            $this->assertSame('EKI HERDIYAN', $msiRows[1][3]);
-            $this->assertNotContains('KOTA', $msiHeaders);
-            $this->assertContains('IDE DCR', $msiHeaders);
-            $this->assertContains('DEALER TYPE', $msiHeaders);
+            $this->assertSame([
+                'NO',
+                'KODE CUST',
+                'ALIAS NAME',
+                'SALES',
+                'ASM',
+                'REGION',
+                'STATUS',
+                'KATEGORI DEALER',
+                'PROMOTOR',
+                'NON PROMOTOR',
+                'NPWP',
+                'DEALER NAME',
+                'KOTA',
+                'DAERAH',
+                'IDE DCR',
+                'DEALER NAME',
+                'R NOTE',
+                'TELEMARKETING',
+                'ALAMAT',
+                'DEALER TYPE',
+                'No. Tlp Telemarketing',
+                'No. Tlp Rebate',
+                'EMAIL',
+                'AGREEMENT',
+            ], $msiHeaders);
+
+            $this->assertSame('1', (string) $msiRows[1][0]);
+            $this->assertSame('007.002', $msiRows[1][1]);
+            $this->assertSame('EKI HERDIYAN', $msiRows[1][4]);
+            $this->assertSame('ACTIVE', $msiRows[1][6]);
+            $this->assertSame('RKA', $msiRows[1][7]);
+            $this->assertSame('PROMOTOR', $msiRows[1][8]);
+            $this->assertSame('4', (string) $msiRows[1][9]);
+            $this->assertSame('JAMBI', $msiRows[1][12]);
+            $this->assertSame('JAMBI', $msiRows[1][13]);
+            $this->assertSame('ID4023897', $msiRows[1][14]);
+            $this->assertSame('PT. ARTHA MULIA ENERGI DCR', $msiRows[1][15]);
+            $this->assertSame('+62 819-3617-2924', $msiRows[1][21]);
+
+            // File export MSI bisa langsung diimport ulang tanpa kehilangan kolom
+            $this->post('/api/dealers/import', [
+                'file' => new UploadedFile($msiPath, 'master_dealer_msi.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true),
+                'replace_existing' => '1',
+                'type' => 'dealers',
+            ], ['Accept' => 'application/json', 'X-Company' => 'msi'])
+                ->assertAccepted()
+                ->assertJsonPath('status.state', 'done')
+                ->assertJsonPath('status.result.imported', 1);
+
+            $this->assertDatabaseHas('dealers', [
+                'company_id' => 2,
+                'kode_bt' => '007.002',
+                'dealer_name' => 'PT ARTHA MULIA ENERGI',
+                'gs_name' => 'PT. ARTHA MULIA ENERGI DCR',
+                'dealer_status' => 'ACTIVE',
+                'dealer_category' => 'RKA',
+                'promotor' => 'PROMOTOR',
+                'non_promotor' => '4',
+                'city' => 'JAMBI',
+                'daerah' => 'JAMBI',
+                'rebate_phone' => '+62 819-3617-2924',
+            ]);
 
             $this->assertSame('ID Customer', $topHeaders[0]);
             $this->assertNotContains('ASM', $topHeaders);
@@ -797,11 +866,18 @@ CSV;
                 'id_realme' => 'ID4019675',
                 'dealer_name' => 'CV. ATHENS CELLULAR',
                 'gs_name' => 'ATHENS DCR',
+                'dealer_status' => 'DEALER AKTIF',
+                'dealer_category' => 'SILVER',
+                'promotor' => null,
+                'non_promotor' => '1',
                 'npwp' => '0814552002306000',
                 'npwp_type' => 'PKP',
+                'city' => 'PALEMBANG',
+                'daerah' => 'SUMSEL',
                 'reffnote' => 'T-PALEMBANG',
                 'address' => 'JL VETERAN NO 12',
                 'telemarketing_phone' => '081234567890',
+                'rebate_phone' => '089999999',
                 'region' => 'SUMATERA SELATAN',
             ]);
 
