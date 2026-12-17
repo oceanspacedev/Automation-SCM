@@ -354,6 +354,37 @@
                   />
                 </div>
 
+                <div v-if="!isMsi">
+                  <label class="block font-medium text-gray-700 mb-1">Cek PPN</label>
+                  <input
+                    v-model="form.cek_ppn"
+                    type="text"
+                    placeholder="Nominal cek PPN..."
+                    class="w-full h-8.5 px-3 rounded-lg border border-gray-300 text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900 focus:border-gray-900 bg-white transition"
+                  />
+                </div>
+
+                <div v-if="!isMsi">
+                  <label class="block font-medium text-gray-700 mb-1">Selisih PPN (Rp)</label>
+                  <input
+                    v-model.number="form.selisih_ppn"
+                    type="number"
+                    step="any"
+                    placeholder="0"
+                    class="w-full h-8.5 px-3 rounded-lg border border-gray-300 text-xs text-right font-mono text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900 focus:border-gray-900 bg-white transition"
+                  />
+                </div>
+
+                <div v-if="!isMsi">
+                  <label class="block font-medium text-gray-700 mb-1">Note PPN</label>
+                  <input
+                    v-model="form.note_ppn"
+                    type="text"
+                    placeholder="Catatan PPN..."
+                    class="w-full h-8.5 px-3 rounded-lg border border-gray-300 text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900 focus:border-gray-900 bg-white transition"
+                  />
+                </div>
+
                 <div>
                   <label class="block font-medium text-gray-700 mb-1">No Faktur Pajak</label>
                   <input
@@ -830,6 +861,9 @@ const form = reactive({
   cek_pajak_tarif: '',
   selisih: 0,
   note_pph: '',
+  cek_ppn: '',
+  selisih_ppn: null,
+  note_ppn: '',
   no_faktur_pajak: '',
   ket_faktur_pajak: '',
   npwp: '',
@@ -904,6 +938,9 @@ watch(
       form.cek_pajak_tarif = dp.cek_pajak_tarif ?? '';
       form.selisih = dp.selisih ? Number(dp.selisih) : 0;
       form.note_pph = dp.note_pph ?? '';
+      form.cek_ppn = dp.cek_ppn ?? '';
+      form.selisih_ppn = dp.selisih_ppn !== null && dp.selisih_ppn !== undefined && dp.selisih_ppn !== '' ? Number(dp.selisih_ppn) : null;
+      form.note_ppn = dp.note_ppn ?? '';
       form.no_faktur_pajak = dp.no_faktur_pajak ?? '';
       form.ket_faktur_pajak = dp.ket_faktur_pajak ?? '';
       form.npwp = dp.npwp ?? '';

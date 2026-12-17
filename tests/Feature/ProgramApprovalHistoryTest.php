@@ -651,4 +651,81 @@ class ProgramApprovalHistoryTest extends TestCase
             ->assertJsonPath('counts.all', 1)
             ->assertJsonPath('regions', ['BIG BANDUNG', 'BIG CIREBON']);
     }
+
+    public function test_cv_top_pkp_tax_check_shows_and_saves_cek_ppn_selisih_ppn_and_note_ppn_while_non_pkp_hides_them(): void
+    {
+        config(['services.google_sheets.enabled' => true]);
+        Cache::put(DataProgramSyncService::CACHE_KEY_SPREADSHEET_URL, 'https://script.google.com/macros/s/test_token/exec');
+        $this->postJson('/api/team-contacts', ['team' => 'ap', 'name' => 'Widiya', 'whatsapp' => '081223430503'], self::HEADERS)->assertCreated();
+
+        $pkpRow = $this->dataProgram([
+            'row_hash' => 'row_cvtop_pkp',
+            'dealer_name' => 'CV PUTRA AGUNG TASIK',
+            'wajib_pajak' => 'BADAN',
+            'ppn' => 586239,
+            'nilai_pph' => 106589,
+            'ket_faktur_pajak' => 'FP SESUAI',
+            'status_potong_purchase' => 'SUDAH POTONG',
+            'status_potong_ar' => 'DONE',
+            'tgl_potong_tf' => '12/17/2026',
+            'no_pembayaran' => '1226000930',
+        ]);
+
+        $nonPkpRow = $this->dataProgram([
+            'row_hash' => 'row_cvtop_non_pkp',
+            'kode_bt' => 'BT09900',
+            'dealer_name' => 'TOKO PRIBADI NON PKP',
+            'wajib_pajak' => 'PRIBADI',
+            'ppn' => 0,
+            'nilai_pph' => 50000,
+            'status_potong_purchase' => 'SUDAH POTONG',
+            'status_potong_ar' => 'DONE',
+            'tgl_potong_tf' => '12/17/2026',
+            'no_pembayaran' => '1226000931',
+        ]);
+
+        // Dealer PKP CV TOP menampilkan kolom Cek PPN, Selisih PPN, dan Note PPN
+        $this->get(URL::temporarySignedRoute('data-programs.confirm', now()->addDay(), ['id' => $pkpRow->id, 'role' => 'pajak']))
+            ->assertOk()
+            ->assertSee('name="cek_ppn"', false)
+            ->assertSee('name="selisih_ppn"', false)
+            ->assertSee('name="note_ppn"', false);
+
+        // Dealer Non-PKP CV TOP tidak menampilkan kolom Cek PPN / Note PPN
+        $this->get(URL::temporarySignedRoute('data-programs.confirm', now()->addDay(), ['id' => $nonPkpRow->id, 'role' => 'pajak']))
+            ->assertOk()
+            ->assertDontSee('name="cek_ppn"', false)
+            ->assertDontSee('name="note_ppn"', false);
+
+        // Simpan cek pajak pada dealer PKP CV TOP: tersimpan ke cek_ppn, selisih_ppn, note_ppn tanpa menimpa ket_faktur_pajak
+        $this->confirm($pkpRow, 'pajak', [
+            'action' => 'cek_pajak',
+            'cek_pajak_tarif' => '106589',
+            'selisih' => '0',
+            'note_pph' => 'OK',
+            'cek_ppn' => '586239',
+            'selisih_ppn' => '0',
+            'note_ppn' => 'PPN sesuai faktur pajak',
+        ])
+            ->assertOk()
+            ->assertSee('Cek PPN')
+            ->assertSee('586239')
+            ->assertSee('Note PPN')
+            ->assertSee('PPN sesuai faktur pajak');
+
+        $pkpRow->refresh();
+        $this->assertSame('586239', $pkpRow->cek_ppn);
+        $this->assertSame(0.0, $pkpRow->selisih_ppn);
+        $this->assertSame('PPN sesuai faktur pajak', $pkpRow->note_ppn);
+        $this->assertSame('FP SESUAI', $pkpRow->ket_faktur_pajak);
+
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), 'script.google.com')
+            && ($request['rows'][0]['cek_ppn'] ?? null) === '586239'
+            && ($request['rows'][0]['note_ppn'] ?? null) === 'PPN sesuai faktur pajak');
+
+        Http::assertSent(fn (Request $request) => ($request['recipient']['value'] ?? null) === '6281223430503'
+            && str_contains($request['message']['text'], '*Cek PPN:* 586239')
+            && str_contains($request['message']['text'], '*Selisih PPN:* Rp 0')
+            && str_contains($request['message']['text'], '*Note PPN:* PPN sesuai faktur pajak'));
+    }
 }

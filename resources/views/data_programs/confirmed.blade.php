@@ -98,12 +98,23 @@
     };
     $rows = [['label' => 'Program', 'value' => $dp->program_name ?: $dp->program, 'sub' => preg_replace('/^periode\s+/i', '', (string) $dp->periode), 'wide' => true]];
     if ($action === 'cek_pajak') {
-        if (filled($dp->ket_faktur_pajak)) {
+        if ((int) $dp->company_id !== 1 && filled($dp->ket_faktur_pajak)) {
             $rows[] = ['label' => 'Cek PPN', 'value' => $dp->ket_faktur_pajak];
         }
         $rows[] = ['label' => 'Cek Pajak (PPh)', 'value' => $dp->cek_pajak_tarif];
         $rows[] = ['label' => 'Selisih', 'value' => $rupiah($dp->selisih)];
         $rows[] = ['label' => 'Note PPh', 'value' => $dp->note_pph, 'wide' => true];
+        if ((int) $dp->company_id === 1 && (filled($dp->cek_ppn) || $dp->selisih_ppn !== null || filled($dp->note_ppn))) {
+            if (filled($dp->cek_ppn)) {
+                $rows[] = ['label' => 'Cek PPN', 'value' => $dp->cek_ppn];
+            }
+            if ($dp->selisih_ppn !== null) {
+                $rows[] = ['label' => 'Selisih PPN', 'value' => $rupiah($dp->selisih_ppn)];
+            }
+            if (filled($dp->note_ppn)) {
+                $rows[] = ['label' => 'Note PPN', 'value' => $dp->note_ppn, 'wide' => true];
+            }
+        }
     }
     if ($action === 'kembalikan_ke_ar') {
         $rows[] = ['label' => 'Alasan Pengembalian', 'value' => $alasan ?? '-', 'wide' => true];
