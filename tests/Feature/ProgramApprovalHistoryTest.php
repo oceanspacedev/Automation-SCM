@@ -4,7 +4,10 @@ namespace Tests\Feature;
 
 use App\Models\ArContact;
 use App\Models\DataProgram;
+use App\Models\TeamContact;
 use App\Models\User;
+use App\Services\BrandContext;
+use App\Services\CompanyContext;
 use App\Services\DataProgramSyncService;
 use App\Services\WhatsAppService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -77,7 +80,15 @@ class ProgramApprovalHistoryTest extends TestCase
      */
     private function confirm(DataProgram $row, string $role, array $data): TestResponse
     {
-        return $this->post(URL::temporarySignedRoute('data-programs.confirm', now()->addDay(), ['id' => $row->id, 'role' => $role]), $data + ['role' => $role]);
+        app(BrandContext::class)->set(null);
+
+        $params = [
+            'id' => $row->id,
+            'role' => $role,
+            'company' => (int) $row->company_id !== 1 ? 'msi' : 'top',
+        ];
+
+        return $this->post(URL::temporarySignedRoute('data-programs.confirm', now()->addDay(), $params), $data + ['role' => $role]);
     }
 
     /**
@@ -813,11 +824,120 @@ class ProgramApprovalHistoryTest extends TestCase
                 $wa->buildDataProgramTransferRequestMessage($dp, $url, 'Tim SCM'),
                 $wa->buildDataProgramClaimTelemarketingMessage($dp, $url),
                 $wa->buildDataProgramClaimArMessage($dp, $url, 'Tim AR'),
+                $wa->buildDataProgramTaxRejectedMessage($dp, 'Faktur salah', 'Telemarketing'),
             ];
 
             foreach ($messages as $message) {
                 $this->assertStringContainsString("*No. PO/SJ:* {$expectedPoSj}", $message);
             }
         }
+    }
+
+    public function test_msi_keterangan_approval_syncs_with_tax_check_rejection_and_resubmission(): void
+    {
+        $msiHeaders = ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'];
+
+        $row = app(CompanyContext::class)->run(2, function (): DataProgram {
+            TeamContact::create([
+                'team' => TeamContact::TAX,
+                'name' => 'Tim Pajak MSI',
+                'whatsapp' => '081200000099',
+                'is_active' => true,
+            ]);
+            ArContact::create([
+                'area' => 'jabar',
+                'regions' => ['JAWA BARAT'],
+                'name' => 'Staff AR MSI',
+                'whatsapp' => '081200000088',
+                'is_active' => true,
+            ]);
+
+            return DataProgram::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'row_hash' => 'msi_approval_sync_test',
+                'dealer_name' => 'TOKO MSI APPROVAL TEST',
+                'kode_bt' => '320.777',
+                'program_name' => 'PROGRAM TECNO SYNC',
+                'region' => 'JAWA BARAT',
+                'telemarketing' => 'TELE MSI',
+                'telemarketing_phone' => '081200000077',
+                'wajib_pajak' => 'PKP',
+                'incentive' => 1000000,
+                'dpp' => 900901,
+                'ppn' => 99099,
+                'nilai_pph' => 18018,
+                'net_pay' => 981982,
+                'no_po_sj' => 'PO-MSI-777',
+                'cek_dokumen' => 'LENGKAP',
+                'status_potong_purchase' => 'BISA DI POTONG',
+                'status_potong_ar' => 'BELUM POTONG',
+            ]);
+        });
+
+        // 1. Waiting for Tim Pajak -> KETERANGAN APPROVAL = DICEK PAJAK
+        $this->getJson('/api/data-program?status_purchase=DICEK+PAJAK', $msiHeaders)
+            ->assertOk()
+            ->assertJsonCount(1, 'items')
+            ->assertJsonPath('items.0.id', $row->id)
+            ->assertJsonPath('items.0.msi_approval_label', 'DICEK PAJAK');
+
+        // 2. Tim Pajak rejects -> REJECT & AJUKAN ULANG in Data Program & Riwayat Approval
+        $this->confirm($row, 'pajak', [
+            'action' => 'tolak_pajak',
+            'alasan_tolak' => 'Faktur pajak tidak sesuai nominal',
+        ])->assertOk();
+
+        $this->assertSame(DataProgram::TAX_REJECTED, $row->fresh()->status_potong_purchase);
+
+        $this->getJson('/api/data-program?status_purchase=REJECT+%26+AJUKAN+ULANG', $msiHeaders)
+            ->assertOk()
+            ->assertJsonCount(1, 'items')
+            ->assertJsonPath('items.0.msi_approval_label', 'REJECT & AJUKAN ULANG');
+
+        $this->getJson('/api/data-program/approval-history?stage=tax_rejected', $msiHeaders)
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.stage', 'tax_rejected')
+            ->assertJsonPath('data.0.stage_label', 'Reject & Ajukan Ulang')
+            ->assertJsonPath('data.0.steps.3.state', 'failed');
+
+        // CV TOP cannot invoke tolak_pajak
+        $topRow = app(CompanyContext::class)->run(1, fn (): DataProgram => $this->dataProgram(['row_hash' => 'cv_top_no_tax_reject']));
+        $this->confirm($topRow, 'pajak', [
+            'action' => 'tolak_pajak',
+            'alasan_tolak' => 'Harus ditolak di CV TOP',
+        ])->assertForbidden();
+
+        // 3. Resubmit to Tim Pajak -> returns to DICEK PAJAK & waiting_tax
+        $this->postJson("/api/data-program/{$row->id}/send-wa-tax", [], $msiHeaders)
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertSame('BISA DI POTONG', $row->fresh()->status_potong_purchase);
+
+        $this->getJson('/api/data-program?status_purchase=DICEK+PAJAK', $msiHeaders)
+            ->assertOk()
+            ->assertJsonCount(1, 'items')
+            ->assertJsonPath('items.0.msi_approval_label', 'DICEK PAJAK');
+
+        $this->getJson('/api/data-program/approval-history?stage=waiting_tax', $msiHeaders)
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.stage', 'waiting_tax');
+
+        // 4. Tim Pajak approves -> immediately switches to APPROVED
+        $this->confirm($row->fresh(), 'pajak', [
+            'action' => 'cek_pajak',
+            'cek_ppn' => 'OK',
+            'cek_pajak_tarif' => '18018',
+            'selisih' => '0',
+            'note_pph' => 'OK',
+        ])->assertOk();
+
+        $this->getJson('/api/data-program?status_purchase=APPROVED', $msiHeaders)
+            ->assertOk()
+            ->assertJsonCount(1, 'items')
+            ->assertJsonPath('items.0.msi_approval_label', 'APPROVED');
     }
 }

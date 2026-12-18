@@ -1757,6 +1757,7 @@ class ProgramReconciliationService
 
         // Only update status and cek_dokumen if not already locked to 'SUDAH POTONG' or 'DONE TRANSFER'
         $existingStatus = (string) $dataProgram->status_potong_purchase;
+        $wasTaxRejected = strtoupper(trim($existingStatus)) === DataProgram::TAX_REJECTED;
         if (! str_contains($existingStatus, 'SUDAH') && ! str_contains($existingStatus, 'DONE')) {
             if (! empty($submission->status_potong_purchase) && (str_contains((string) $submission->status_potong_purchase, 'SUDAH') || str_contains((string) $submission->status_potong_purchase, 'DONE'))) {
                 $dataProgram->status_potong_purchase = $submission->status_potong_purchase;
@@ -1764,6 +1765,15 @@ class ProgramReconciliationService
                 $dataProgram->status_potong_purchase = 'SUDAH POTONG';
             } else {
                 $dataProgram->status_potong_purchase = $statusPurchase;
+                if ($wasTaxRejected && $statusPurchase === 'BISA DI POTONG') {
+                    $dataProgram->status_potong_ar = null;
+                    $dataProgram->tax_checked_at = null;
+                    $dataProgram->cek_pajak_tarif = null;
+                    $dataProgram->selisih = 0;
+                    $dataProgram->note_pph = null;
+                    $dataProgram->ket_faktur_pajak = null;
+                    $dataProgram->scm_notified_at = null;
+                }
             }
         }
 
@@ -2266,11 +2276,18 @@ class ProgramReconciliationService
             }
         }
 
-        $alreadyTaxNotified = ProgramApprovalLog::query()
+        $latestTaxNotifiedId = ProgramApprovalLog::query()
             ->where('data_program_id', $dp->id)
             ->where('event', ProgramApprovalLog::TAX_NOTIFIED)
             ->where('success', true)
-            ->exists();
+            ->max('id');
+        $latestTaxRejectedId = ProgramApprovalLog::query()
+            ->where('data_program_id', $dp->id)
+            ->where('event', ProgramApprovalLog::TAX_REJECTED)
+            ->max('id');
+
+        $alreadyTaxNotified = $latestTaxNotifiedId !== null
+            && ($latestTaxRejectedId === null || $latestTaxNotifiedId > $latestTaxRejectedId);
 
         if (! $alreadyTaxNotified) {
             try {

@@ -1556,9 +1556,8 @@ class ProgramSubmissionController extends Controller
         $documents = app(ProgramDocumentStorage::class);
         $store = fn (string $field, string $prefix) => $documents->store($request->file($field), $prefix, $formData['dealer_name'], $storeProgramFolder);
 
-        $isMsiPkp = $isMsi && ($formData['is_pkp'] || $formData['is_pkp_master'] === true);
-        $hasMergedPkpCn = $isMsiPkp && $request->hasFile('merged_credit_note_file');
-        $cnStorageField = $hasMergedPkpCn ? 'merged_credit_note_file' : 'credit_note_file';
+        $hasMergedDealerCn = $isMsi && $request->hasFile('merged_credit_note_file');
+        $cnStorageField = $hasMergedDealerCn ? 'merged_credit_note_file' : 'credit_note_file';
 
         $cnUrl = $request->hasFile($cnStorageField)
             ? $store($cnStorageField, 'CN')
@@ -1624,8 +1623,8 @@ class ProgramSubmissionController extends Controller
                 'multi_program_group_id' => $multiProgramGroupId,
                 'multi_program_item_index' => $isMultiProgramSpread ? $idx : null,
                 'cn_items' => $isMultiProgramSpread ? $cnItems : null,
-                'has_dealer_nota_merged' => $hasMergedPkpCn ? true : null,
-                'dealer_credit_notes_count' => $hasMergedPkpCn && $request->filled('dealer_credit_notes_count')
+                'has_dealer_nota_merged' => $hasMergedDealerCn ? true : null,
+                'dealer_credit_notes_count' => $hasMergedDealerCn && $request->filled('dealer_credit_notes_count')
                     ? (int) $request->input('dealer_credit_notes_count')
                     : null,
                 'settlement' => $settlementData,

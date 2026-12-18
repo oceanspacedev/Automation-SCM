@@ -96,9 +96,9 @@ class DataProgramController extends Controller
             $query->where('dealer_name', $dealer);
         }
 
-        // 4. Status Potong Purchase Filter
+        // 4. Status Potong Purchase / MSI Keterangan Approval Filter
         if ($statusPurchase = trim((string) $request->input('status_purchase'))) {
-            $query->where('status_potong_purchase', $statusPurchase);
+            $this->applyStatusPurchaseFilter($query, $statusPurchase);
         }
 
         // 5. Status Potong AR Filter
@@ -178,11 +178,13 @@ class DataProgramController extends Controller
             ->orderBy('dealer_name')
             ->pluck('dealer_name');
 
-        $statusPurchaseOptions = DataProgram::whereNotNull('status_potong_purchase')
-            ->where('status_potong_purchase', '!=', '')
-            ->distinct()
-            ->orderBy('status_potong_purchase')
-            ->pluck('status_potong_purchase');
+        $statusPurchaseOptions = $this->isMsi()
+            ? collect(['DICEK PAJAK', 'APPROVED', 'REJECT & AJUKAN ULANG', 'BELUM BISA POTONG'])
+            : DataProgram::whereNotNull('status_potong_purchase')
+                ->where('status_potong_purchase', '!=', '')
+                ->distinct()
+                ->orderBy('status_potong_purchase')
+                ->pluck('status_potong_purchase');
 
         $statusArOptions = DataProgram::whereNotNull('status_potong_ar')
             ->where('status_potong_ar', '!=', '')
@@ -323,7 +325,7 @@ class DataProgramController extends Controller
         }
 
         if ($statusPurchase = trim((string) $request->input('status_purchase'))) {
-            $query->where('status_potong_purchase', $statusPurchase);
+            $this->applyStatusPurchaseFilter($query, $statusPurchase);
         }
 
         if ($statusAr = trim((string) $request->input('status_ar'))) {
@@ -401,6 +403,43 @@ class DataProgramController extends Controller
     }
 
     /**
+     * Filter by status_potong_purchase (CV TOP) or the derived KETERANGAN APPROVAL status (PT MSI).
+     */
+    private function applyStatusPurchaseFilter($query, string $statusPurchase): void
+    {
+        if (! $this->isMsi()) {
+            $query->where('status_potong_purchase', $statusPurchase);
+
+            return;
+        }
+
+        $upperFilter = strtoupper($statusPurchase);
+        $settledPurchase = ['SUDAH POTONG', DataProgram::DONE_TRANSFER];
+        $approvedAr = ['DEALER SETUJU (PROSES AR)', DataProgram::TRANSFER_APPROVED, 'PENDING DEALER', 'DONE', 'SUDAH POTONG', DataProgram::DONE_TRANSFER];
+        $taxCheckedClause = static function ($q): void {
+            $q->whereNotNull('tax_checked_at')
+                ->orWhere(static fn ($t) => $t->whereNotNull('cek_pajak_tarif')->whereNotIn('cek_pajak_tarif', ['', '-']));
+        };
+
+        if ($upperFilter === 'REJECT & AJUKAN ULANG' || $upperFilter === DataProgram::TAX_REJECTED) {
+            $query->where('status_potong_purchase', DataProgram::TAX_REJECTED);
+        } elseif ($upperFilter === 'APPROVED') {
+            $query->where(static function ($q) use ($settledPurchase, $approvedAr, $taxCheckedClause): void {
+                $q->where($taxCheckedClause)
+                    ->orWhereIn('status_potong_purchase', $settledPurchase)
+                    ->orWhereIn('status_potong_ar', $approvedAr);
+            })->where(static fn ($q) => $q->whereNull('status_potong_purchase')->orWhere('status_potong_purchase', '!=', DataProgram::TAX_REJECTED));
+        } elseif ($upperFilter === 'DICEK PAJAK') {
+            $query->where(static fn ($q) => $q->where('status_potong_purchase', 'BISA DI POTONG')->orWhereNotNull('tax_notified_at'))
+                ->where(static fn ($q) => $q->whereNull('status_potong_purchase')->orWhereNotIn('status_potong_purchase', [DataProgram::TAX_REJECTED, ...$settledPurchase]))
+                ->where(static fn ($q) => $q->whereNull('status_potong_ar')->orWhereNotIn('status_potong_ar', $approvedAr))
+                ->whereNot($taxCheckedClause);
+        } else {
+            $query->where('status_potong_purchase', $statusPurchase);
+        }
+    }
+
+    /**
      * Attach MSI-derived attributes (ASM, invoice number, remark, program date, remark II) to a collection of rows.
      *
      * @param  Collection<int, DataProgram>  $rows
@@ -465,6 +504,7 @@ class DataProgramController extends Controller
 
             $tax = $row->msiTaxBreakdown();
             $row->msi_tax_status = $tax['status'];
+            $row->msi_approval_label = app(ProgramApprovalFlow::class)->msiApprovalLabel($row);
             $row->msi_dpp_display = $tax['dpp'];
             $row->msi_dpp_lain_display = $tax['dpp_lain'];
             $row->msi_ppn_display = $tax['ppn'];
@@ -486,8 +526,8 @@ class DataProgramController extends Controller
                 'CODE SHOP', 'DEALER', 'SALES', 'ASM', 'TELEMARKETING', 'REGION',
                 'REBATE PROGRAM', 'DPP', 'DPP LAINNYA', 'PPN', 'PPH 23 2%', 'PPH 23 15%', 'PPH 21 2,5%', 'NETPAY',
                 'REMARK', 'TANGGAL PROGRAM', 'REMARK II', 'STATUS', 'TANGGAL POTONG CN',
-                'NO REFERENSI CN', 'KETERANGAN POTONG CN', 'INVOICE', 'FAKTUR PAJAK',
-                'STATUS BY PURCHASE', 'KET TGL STATUS', 'PO / SJ', 'NO TRANSAKSI',
+                'NO REFERENSI CN', 'KETERANGAN POTONG CN', 'INVOICE', 'FAKTUR PAJAK', 'TANGGAL FAKTUR PAJAK',
+                'KETERANGAN APPROVAL', 'KET TGL STATUS', 'PO / SJ', 'NO TRANSAKSI',
                 'PO (WO)', 'NO BILL (WO)', 'LINK INVOICE', 'LINK FAKTUR PAJAK', 'KTP',
                 'BANK', 'NO REKENING', 'NAMA PEMILIK BANK', 'NO UID', 'CEK PAJAK', 'CEK', 'R-NOTE', 'PROGRAM HQ',
                 'PRIODE PROGRAM', 'DAY',
@@ -532,9 +572,7 @@ class DataProgramController extends Controller
                     ? 'SUDAH POTONG'
                     : 'BELUM POTONG');
 
-            $statusByPurchase = in_array($purchaseStatus, ['BISA DI POTONG', 'SUDAH POTONG', DataProgram::DONE_TRANSFER], true)
-                ? 'APPROVED'
-                : $r->status_potong_purchase;
+            $statusByPurchase = app(ProgramApprovalFlow::class)->msiApprovalLabel($r);
 
             return [
                 $r->kode_bt,
@@ -554,12 +592,13 @@ class DataProgramController extends Controller
                 $r->msi_remark,
                 $r->msi_tanggal_program,
                 $r->msi_remark_ii,
-                $tax['status'],
+                $tax['status'] === 'PKP PRIBADI' ? 'PRIBADI' : $tax['status'],
                 $r->tgl_potong_tf,
                 $r->msi_no_referensi_cn,
                 $ketPotongCn,
                 $r->invoice_number,
                 $r->no_faktur_pajak,
+                $r->tgl_fp,
                 $statusByPurchase,
                 $r->msi_ket_tgl_status,
                 $r->no_po_sj,
@@ -1505,18 +1544,34 @@ class DataProgramController extends Controller
         $phone = $request->input('phone');
 
         $stage = $flow->stage($dp);
+        $isResubmittingRejected = (int) $dp->company_id !== 1 && $stage === 'tax_rejected';
         $readyForPreTax = $stage === 'waiting_tax' && strtoupper(trim((string) $dp->status_potong_purchase)) === 'BISA DI POTONG';
 
-        if (! $readyForPreTax && ! in_array($stage, ['cut', 'tax_checked'], true)) {
+        if (! $readyForPreTax && ! $isResubmittingRejected && ! in_array($stage, ['cut', 'tax_checked'], true)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Baris ini belum BISA DI POTONG atau belum berada di tahap cek Tim Pajak.',
             ], 422);
         }
 
+        if ($isResubmittingRejected) {
+            $dp->update([
+                'status_potong_purchase' => 'BISA DI POTONG',
+                'status_potong_ar' => null,
+                'tax_checked_at' => null,
+                'cek_pajak_tarif' => null,
+                'selisih' => 0,
+                'note_pph' => null,
+                'ket_faktur_pajak' => null,
+                'scm_notified_at' => null,
+            ]);
+        }
+
         $result = $this->waService->sendDataProgramTaxCheckNotification($dp, $phone);
         ProgramApprovalLog::record($dp, ProgramApprovalLog::TAX_NOTIFIED, $result['success'],
-            actor: $request->user()?->email, recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::TAX, $phone), note: $result['message']);
+            actor: $request->user()?->email,
+            recipient: ProgramApprovalLog::teamRecipient($dp, TeamContact::TAX, $phone),
+            note: $isResubmittingRejected ? 'Pengajuan ulang ke Tim Pajak · '.($result['message'] ?? '') : $result['message']);
 
         if (! $result['success']) {
             return response()->json([

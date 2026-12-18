@@ -47,6 +47,8 @@ class ProgramApprovalLog extends Model
 
     public const TAX_CHECKED = 'tax_checked';
 
+    public const TAX_REJECTED = 'tax_rejected';
+
     public const AP_NOTIFIED = 'ap_notified';
 
     public const SCM_NOTIFIED = 'scm_notified';

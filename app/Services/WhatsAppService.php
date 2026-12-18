@@ -1312,6 +1312,83 @@ class WhatsAppService
     }
 
     /**
+     * Inform the Telemarketing contact that Tim Pajak rejected a PT MSI claim and requested resubmission.
+     *
+     * @return array{success: bool, message: string, provider_id: ?string}
+     */
+    public function sendDataProgramTaxRejectedNotification(DataProgram $dp, string $reason, ?string $overridePhone = null): array
+    {
+        $resolved = $dp->resolvedTelemarketingContact();
+        $cleanPhone = $this->formatPhone($overridePhone ?: $resolved['phone']);
+
+        if (empty($cleanPhone)) {
+            return [
+                'success' => false,
+                'message' => 'Nomor WhatsApp Telemarketing untuk dealer/region ini belum diisi di Data Program, Master Dealer, atau Master Telemarketing.',
+                'provider_id' => null,
+            ];
+        }
+
+        if (empty(config('services.wag.token'))) {
+            return [
+                'success' => false,
+                'message' => 'WAG_TOKEN belum dikonfigurasi pada sistem.',
+                'provider_id' => null,
+            ];
+        }
+
+        $result = $this->sendTeamText(
+            $cleanPhone,
+            $this->buildDataProgramTaxRejectedMessage($dp, $reason, $resolved['name']),
+            "DP-TM-TAX-REJECT-{$dp->id}"
+        );
+
+        $who = trim(($resolved['name'] ?? '')." ({$cleanPhone})");
+
+        if ($result['success']) {
+            return [
+                'success' => true,
+                'message' => "Info penolakan Tim Pajak untuk {$dp->dealer_name} berhasil dikirim ke WhatsApp Telemarketing {$who}.",
+                'provider_id' => $result['provider_id'],
+            ];
+        }
+
+        return [
+            'success' => false,
+            'message' => "Gagal mengirim info penolakan Tim Pajak ke WhatsApp Telemarketing {$who}: {$result['error']}",
+            'provider_id' => null,
+        ];
+    }
+
+    /**
+     * Build the WhatsApp message informing Telemarketing that Tim Pajak rejected a PT MSI claim and asked to resubmit.
+     */
+    public function buildDataProgramTaxRejectedMessage(DataProgram $dp, string $reason, ?string $telemarketingName = null): string
+    {
+        $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
+        $pph = $this->formatDataProgramPph($dp);
+
+        return implode("\n", [
+            '*KLAIM DITOLAK TIM PAJAK — AJUKAN ULANG*',
+            '',
+            'Halo '.($telemarketingName ?: 'Tim Telemarketing').', klaim program berikut *DITOLAK oleh Tim Pajak* dan perlu *diajukan ulang*:',
+            '',
+            '*Kode BT / ID Real:* '.($dp->kode_bt ?: '-'),
+            '*Dealer:* '.($dp->dealer_name ?: '-'),
+            '*Region:* '.($dp->region ?: ($dp->big_region ?: '-')),
+            '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
+            '*Net Pay:* '.$rupiah($dp->net_pay),
+            '*'.$pph['label'].':* '.$pph['formatted'],
+            '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
+            '',
+            '*Alasan Penolakan:* '.(trim($reason) !== '' ? trim($reason) : '-'),
+            '',
+            'Mohon perbaiki dokumen / data terkait lalu *ajukan ulang* agar kembali masuk tahap *DICEK PAJAK*.',
+            '_Pesan otomatis dari Sistem SCM_',
+        ]);
+    }
+
+    /**
      * Send the result of the tax check of a cut/transferred claim (Cek Pajak, Selisih, Note PPh) to the AP team
      * (Master Tim Pajak, SCM & AP).
      *

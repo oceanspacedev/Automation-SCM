@@ -193,15 +193,15 @@
                 @change="fetchData(1)"
               />
 
-              <!-- Filter Status Purchase -->
+              <!-- Filter Status Purchase / Keterangan Approval -->
               <div class="space-y-1">
-                <label class="text-[11px] font-medium text-gray-700">Status Purchase</label>
+                <label class="text-[11px] font-medium text-gray-700">{{ isMsi ? 'Keterangan Approval' : 'Status Purchase' }}</label>
                 <select
                   v-model="filters.status_purchase"
                   @change="fetchData(1)"
                   class="h-8 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs text-gray-700 focus:outline-none focus:ring-1 focus:ring-black cursor-pointer"
                 >
-                  <option value="">Semua Status Purchase</option>
+                  <option value="">{{ isMsi ? 'Semua Keterangan Approval' : 'Semua Status Purchase' }}</option>
                   <option v-for="opt in filterOptions.status_purchase" :key="opt" :value="opt">{{ opt }}</option>
                 </select>
               </div>
@@ -1551,7 +1551,8 @@ const msiColumns = [
   { label: 'KETERANGAN POTONG CN', field: 'msi_keterangan_potong_cn', editable: true, truncate: true, badge: true },
   { label: 'INVOICE', field: 'invoice_number', type: 'cn_check' },
   { label: 'FAKTUR PAJAK', field: 'no_faktur_pajak' },
-  { label: 'STATUS BY PURCHASE', field: 'status_potong_purchase', badge: true },
+  { label: 'TANGGAL FAKTUR PAJAK', field: 'tgl_fp' },
+  { label: 'KETERANGAN APPROVAL', field: 'status_potong_purchase', badge: true },
   { label: 'KET TGL STATUS', field: 'msi_ket_tgl_status', editable: true },
   { label: 'PO / SJ', field: 'no_po_sj', editable: true },
   { label: 'NO TRANSAKSI', field: 'no_transaksi', editable: true },
@@ -1601,13 +1602,16 @@ const arStatusBadgeClass = (value) => {
 
 const msiBadgeValue = (row, column) => {
   if (column.field === 'wajib_pajak') {
-    if (row.msi_tax_status) return row.msi_tax_status;
+    if (row.msi_tax_status) {
+      return normalizeStatus(row.msi_tax_status) === 'PKP PRIBADI' ? 'PRIBADI' : row.msi_tax_status;
+    }
     const raw = normalizeStatus(row.wajib_pajak || row.trf_pph);
     if (raw === '') return null;
     if (raw.includes('REFUND')) return 'REFUND';
     if (raw.includes('BONUS')) return 'BONUS';
-    if (raw.includes('PKP PRIBADI') || raw.includes('PRIBADI PKP')) return 'PKP PRIBADI';
     if (raw.includes('NON PKP BADAN') || raw.includes('BADAN NON')) return 'NON PKP BADAN';
+    if (raw.includes('NON PKP') || raw.includes('NON-PKP')) return 'NON PKP';
+    if (raw.includes('PKP PRIBADI') || raw.includes('PRIBADI PKP')) return 'PRIBADI';
     if (raw.includes('NON') || raw.includes('PRIBADI')) return 'NON PKP';
     if (raw.includes('PKP') || raw.includes('BADAN')) return 'PKP';
     return row.wajib_pajak;
@@ -1633,9 +1637,23 @@ const msiBadgeValue = (row, column) => {
   }
 
   if (column.field === 'status_potong_purchase') {
+    if (row.msi_approval_label) {
+      return row.msi_approval_label;
+    }
     const purchase = normalizeStatus(row.status_potong_purchase);
-    if (['BISA DI POTONG', 'SUDAH POTONG', 'DONE TRANSFER'].includes(purchase)) {
+    const ar = normalizeStatus(row.status_potong_ar);
+    if (purchase === 'REJECT / AJUKAN ULANG' || purchase === 'REJECT & AJUKAN ULANG') {
+      return 'REJECT & AJUKAN ULANG';
+    }
+    if (
+      isRowTaxChecked(row) ||
+      ['SUDAH POTONG', 'DONE TRANSFER'].includes(purchase) ||
+      ['DEALER SETUJU (PROSES AR)', 'DEALER SETUJU (PROSES TRANSFER)', 'PENDING DEALER', 'DONE', 'SUDAH POTONG', 'DONE TRANSFER'].includes(ar)
+    ) {
       return 'APPROVED';
+    }
+    if (purchase === 'BISA DI POTONG' || Boolean(row.tax_notified_at)) {
+      return 'DICEK PAJAK';
     }
   }
 
@@ -1645,7 +1663,7 @@ const msiBadgeValue = (row, column) => {
 const msiBadgeClass = (value, field) => {
   if (field === 'wajib_pajak') {
     const normalized = normalizeStatus(value);
-    if (normalized === 'PKP' || normalized === 'PKP PRIBADI') return 'bg-sky-50 text-sky-700 border-sky-200';
+    if (normalized === 'PKP' || normalized === 'PKP PRIBADI' || normalized === 'PRIBADI') return 'bg-sky-50 text-sky-700 border-sky-200';
     if (normalized === 'BONUS') return 'bg-violet-50 text-violet-700 border-violet-200';
     if (normalized === 'REFUND') return 'bg-amber-50 text-amber-700 border-amber-200';
     return 'bg-gray-50 text-gray-600 border-gray-200';
@@ -1658,7 +1676,10 @@ const msiBadgeClass = (value, field) => {
     return 'bg-gray-50 text-gray-600 border-gray-200';
   }
   if (field === 'status_potong_purchase') {
-    if (normalizeStatus(value) === 'APPROVED') return 'bg-sky-50 text-sky-700 border-sky-200';
+    const normalized = normalizeStatus(value);
+    if (normalized === 'APPROVED') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    if (normalized === 'DICEK PAJAK') return 'bg-amber-50 text-amber-700 border-amber-200';
+    if (normalized === 'REJECT & AJUKAN ULANG' || normalized === 'REJECT / AJUKAN ULANG') return 'bg-rose-50 text-rose-700 border-rose-200';
     return purchaseStatusBadgeClass(value);
   }
   if (field === 'status_potong_ar') return arStatusBadgeClass(value);
@@ -1895,7 +1916,9 @@ const testResultClass = (result) => {
 
 const normalizePurchaseStatus = (status) => String(status || '').trim().toUpperCase();
 const canSendWaRow = (row) => {
-  if (normalizePurchaseStatus(row?.status_potong_purchase) !== 'BISA DI POTONG') return false;
+  const purchase = normalizePurchaseStatus(row?.status_potong_purchase);
+  if (isMsi && purchase === 'REJECT / AJUKAN ULANG') return true;
+  if (purchase !== 'BISA DI POTONG') return false;
   if (isMsi) {
     const ar = normalizePurchaseStatus(row?.status_potong_ar);
     if (['DEALER SETUJU (PROSES AR)', 'DEALER SETUJU (PROSES TRANSFER)', 'DONE', 'SUDAH POTONG', 'DONE TRANSFER'].includes(ar)) {
@@ -1957,6 +1980,10 @@ const sendWaToTelemarketing = async (row) => {
       const res = await axios.post(`/api/data-program/${row.id}/send-wa-tax`);
       notify.success(res.data.message || `Notifikasi cek pajak ${row.dealer_name || row.kode_bt} berhasil dikirim ke WhatsApp Tim Pajak.`, { title: 'WhatsApp terkirim ke Tim Pajak' });
       row.tax_notified_at = new Date().toISOString();
+      if (isMsi) {
+        row.status_potong_purchase = 'BISA DI POTONG';
+        row.msi_approval_label = 'DICEK PAJAK';
+      }
     } catch (err) {
       notify.error(err.response?.data?.message || err.message, { title: 'WhatsApp ke Tim Pajak gagal terkirim' });
     } finally {

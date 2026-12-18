@@ -10,6 +10,7 @@ use App\Models\Draft;
 use App\Models\EmailAccount;
 use App\Models\GoogleToken;
 use App\Models\Invoice;
+use App\Models\ProgramSubmission;
 use App\Models\TelemarketingContact;
 use App\Models\User;
 use App\Services\CompanyCache;
@@ -314,15 +315,18 @@ class CompanyIsolationTest extends TestCase
         $this->assertSame('12/9/2026', $rows[1][15]);
         $this->assertSame('NON PKP', $rows[1][17]);
         $this->assertSame('2612000101', $rows[1][21]);
-        $this->assertSame('APPROVED', $rows[1][23]);
-        $this->assertSame('PO / SJ', $rows[0][25]);
-        $this->assertSame('NO TRANSAKSI', $rows[0][26]);
-        $this->assertSame('KTP', $rows[0][31]);
-        $this->assertSame('BANK', $rows[0][32]);
-        $this->assertSame('NO REKENING', $rows[0][33]);
-        $this->assertSame('NAMA PEMILIK BANK', $rows[0][34]);
-        $this->assertNull($rows[1][25]);
+        $this->assertSame('TANGGAL FAKTUR PAJAK', $rows[0][23]);
+        $this->assertNull($rows[1][23]);
+        $this->assertSame('KETERANGAN APPROVAL', $rows[0][24]);
+        $this->assertSame('DICEK PAJAK', $rows[1][24]);
+        $this->assertSame('PO / SJ', $rows[0][26]);
+        $this->assertSame('NO TRANSAKSI', $rows[0][27]);
+        $this->assertSame('KTP', $rows[0][32]);
+        $this->assertSame('BANK', $rows[0][33]);
+        $this->assertSame('NO REKENING', $rows[0][34]);
+        $this->assertSame('NAMA PEMILIK BANK', $rows[0][35]);
         $this->assertNull($rows[1][26]);
+        $this->assertNull($rows[1][27]);
 
         // DAY di MSI dihitung dari TANGGAL PROGRAM (msi_tanggal_program, format M/d/Y seperti 10/7/2026 -> 66 hari)
         $this->travelTo(now()->setDate(2026, 12, 12));
@@ -344,6 +348,37 @@ class CompanyIsolationTest extends TestCase
         $this->assertStringContainsString('NAMA DEALER', $topCsv);
         $this->assertStringContainsString('CV. GRACE MANDIRI UTAMA', $topCsv);
         $this->assertStringNotContainsString('RULLY CELL', $topCsv);
+
+        // Baris PKP MSI menampilkan Tanggal Faktur Pajak dari tgl_faktur ProgramSubmission (API & export)
+        $this->msi(function (): void {
+            ProgramSubmission::create([
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'row_hash' => 'msi-sub-fp-1',
+                'dealer_name' => 'CV LAMPUNG PKP',
+                'no_faktur' => '04002600540999888',
+                'tgl_faktur' => '11/11/2026',
+                'ppn' => 99099,
+            ]);
+            DataProgram::create([
+                'row_hash' => 'msi-tecno-pkp-fp',
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'kode_bt' => '028.777',
+                'dealer_name' => 'CV LAMPUNG PKP',
+                'wajib_pajak' => 'PKP',
+                'no_faktur_pajak' => '04002600540999888',
+                'ppn' => 99099,
+            ]);
+        });
+
+        $this->getJson('/api/data-program?search=04002600540999888', ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('items.0.tgl_fp', '11/11/2026');
+
+        $pkpExport = $this->get('/api/data-program/export?company=msi&area=jabar&brand=tecno&search=04002600540999888&format=xlsx')->assertOk();
+        $pkpRows = $this->downloadedSpreadsheetRows($pkpExport);
+        $this->assertSame('11/11/2026', $pkpRows[1][23]);
     }
 
     public function test_msi_email_accounts_and_whatsapp_invoice_delivery_work_without_top_sender_error(): void
@@ -487,6 +522,30 @@ class CompanyIsolationTest extends TestCase
             $this->assertEquals($expected['pph21'], $item['msi_pph21']);
             $this->assertEquals($expected['net_pay'], $item['net_pay']);
         }
+
+        // NON PKP paired with PRIBADI pph_type (as synced from Draft) must stay NON PKP, never misclassified as PKP PRIBADI
+        $nonPkpRow = $this->msi(fn (): DataProgram => DataProgram::create([
+            'row_hash' => 'msi-tax-non-pkp-pribadi',
+            'brand' => 'tecno',
+            'area' => 'jabar',
+            'kode_bt' => '028.054',
+            'dealer_name' => 'JACK CELL',
+            'program_name' => 'September 2026 Key Model Sell Through Program',
+            'msi_remark_ii' => 'September 2026 Key Model Sell Through Program',
+            'wajib_pajak' => 'NON PKP',
+            'trf_pph' => 'PRIBADI',
+            'incentive' => 90000,
+            'dpp' => 81081.08,
+            'dpp_lain' => 0,
+            'ppn' => 0,
+            'nilai_pph' => 2027,
+            'net_pay' => 79054,
+        ]));
+
+        $breakdown = $nonPkpRow->msiTaxBreakdown();
+        $this->assertSame('NON PKP', $breakdown['status']);
+        $this->assertNull($breakdown['ppn']);
+        $this->assertSame(2027.0, $breakdown['pph21']);
     }
 
     public function test_msi_invoice_search_matches_shop_code_and_includes_draft_kode_bt(): void
