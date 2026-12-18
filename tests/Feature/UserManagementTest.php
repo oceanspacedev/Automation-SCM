@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AppSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -413,5 +414,155 @@ class UserManagementTest extends TestCase
             ->assertForbidden();
 
         $this->assertTrue($msiStaff->fresh()->is_active);
+    }
+
+    public function test_cv_top_per_user_custom_permissions_override_role_defaults_and_can_reset(): void
+    {
+        $this->putJson('/api/role-permissions', [
+            'role' => 'ar',
+            'permissions' => ['drafts', 'invoices'],
+        ])->assertOk();
+
+        $customRes = $this->postJson('/api/users', [
+            'name' => 'AR Custom TOP',
+            'email' => 'ar.custom@scm.test',
+            'role' => 'ar',
+            'company_slugs' => ['top'],
+            'has_custom_permissions' => true,
+            'permissions' => ['drafts', 'drafts_edit', 'data_program'],
+            'password' => 'rahasia2026',
+            'is_active' => true,
+        ])->assertCreated();
+
+        $customRes->assertJsonPath('data.has_custom_permissions', true)
+            ->assertJsonPath('data.effective_permissions', ['drafts', 'drafts_edit', 'data_program']);
+
+        $defaultRes = $this->postJson('/api/users', [
+            'name' => 'AR Default TOP',
+            'email' => 'ar.default@scm.test',
+            'role' => 'ar',
+            'company_slugs' => ['top'],
+            'has_custom_permissions' => false,
+            'password' => 'rahasia2026',
+            'is_active' => true,
+        ])->assertCreated();
+
+        $defaultRes->assertJsonPath('data.has_custom_permissions', false)
+            ->assertJsonPath('data.effective_permissions', ['drafts', 'invoices']);
+
+        $customUser = User::findOrFail($customRes->json('data.id'));
+        $defaultUser = User::findOrFail($defaultRes->json('data.id'));
+
+        // Updating role permissions updates non-custom users without wiping per-user custom overrides
+        $this->putJson('/api/role-permissions', [
+            'role' => 'ar',
+            'permissions' => ['drafts', 'riwayat_program'],
+        ])->assertOk();
+
+        $this->assertSame(['drafts', 'drafts_edit', 'data_program'], $customUser->fresh()->effective_permissions);
+        $this->assertSame(['drafts', 'riwayat_program'], $defaultUser->fresh()->effective_permissions);
+
+        // Endpoint access respects per-user override vs role default
+        $this->actingAs($customUser->fresh())
+            ->getJson('/api/data-program', ['X-Company' => 'top'])
+            ->assertOk();
+
+        $this->actingAs($defaultUser->fresh())
+            ->getJson('/api/data-program', ['X-Company' => 'top'])
+            ->assertForbidden();
+
+        // Admin resets custom user back to role default
+        $admin = User::factory()->create(['role' => 'admin', 'is_active' => true]);
+        $this->actingAs($admin)
+            ->putJson("/api/users/{$customUser->id}", [
+                'name' => $customUser->name,
+                'email' => $customUser->email,
+                'role' => 'ar',
+                'company_slugs' => ['top'],
+                'has_custom_permissions' => false,
+                'is_active' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.has_custom_permissions', false)
+            ->assertJsonPath('data.effective_permissions', ['drafts', 'riwayat_program']);
+    }
+
+    public function test_cv_top_per_user_custom_permissions_require_view_before_action(): void
+    {
+        $this->postJson('/api/users', [
+            'name' => 'Invalid Perms',
+            'email' => 'invalid.perms@scm.test',
+            'role' => 'ar',
+            'company_slugs' => ['top'],
+            'has_custom_permissions' => true,
+            'permissions' => ['drafts_edit'],
+            'password' => 'rahasia2026',
+        ])->assertUnprocessable();
+
+        $user = User::factory()->create(['role' => 'ar', 'company_slugs' => ['top'], 'is_active' => true]);
+
+        $this->putJson("/api/users/{$user->id}", [
+            'name' => $user->name,
+            'email' => $user->email,
+            'role' => 'ar',
+            'company_slugs' => ['top'],
+            'has_custom_permissions' => true,
+            'permissions' => ['data_program_delete'],
+            'is_active' => true,
+        ])->assertUnprocessable();
+    }
+
+    public function test_per_user_custom_permissions_apply_only_to_cv_top_and_not_pt_msi(): void
+    {
+        AppSetting::write('role_permissions_ar', json_encode(['drafts']));
+
+        $dualUserRes = $this->postJson('/api/users', [
+            'name' => 'AR Dual Company',
+            'email' => 'ar.dual@scm.test',
+            'role' => 'ar',
+            'company_slugs' => ['top', 'msi'],
+            'has_custom_permissions' => true,
+            'permissions' => ['drafts', 'data_program'],
+            'password' => 'rahasia2026',
+            'is_active' => true,
+        ], ['X-Company' => 'top'])->assertCreated();
+
+        $dualUser = User::findOrFail($dualUserRes->json('data.id'));
+
+        // On CV TOP, custom permissions grant access to data_program
+        $this->actingAs($dualUser)
+            ->getJson('/api/user', ['X-Company' => 'top'])
+            ->assertOk()
+            ->assertJsonPath('user.effective_permissions', ['drafts', 'data_program']);
+
+        $this->actingAs($dualUser)
+            ->getJson('/api/data-program', ['X-Company' => 'top'])
+            ->assertOk();
+
+        // On PT MSI, role default applies (custom CV TOP override is ignored)
+        $this->actingAs($dualUser)
+            ->getJson('/api/user', ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('user.effective_permissions', ['drafts']);
+
+        $this->actingAs($dualUser)
+            ->getJson('/api/data-program', ['X-Company' => 'msi'])
+            ->assertForbidden();
+
+        // Requests made from PT MSI context do not activate custom per-user permissions
+        $admin = User::factory()->create(['role' => 'admin', 'is_active' => true]);
+        $msiCreated = $this->actingAs($admin)->postJson('/api/users', [
+            'name' => 'AR MSI Only',
+            'email' => 'ar.msi@scm.test',
+            'role' => 'ar',
+            'company_slugs' => ['msi'],
+            'has_custom_permissions' => true,
+            'permissions' => ['drafts', 'data_program'],
+            'password' => 'rahasia2026',
+            'is_active' => true,
+        ], ['X-Company' => 'msi'])->assertCreated();
+
+        $msiCreated->assertJsonPath('data.has_custom_permissions', false)
+            ->assertJsonPath('data.effective_permissions', ['drafts']);
     }
 }
