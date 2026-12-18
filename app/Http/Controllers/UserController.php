@@ -110,10 +110,8 @@ class UserController extends Controller
         if ($validated['role'] === 'admin' && ! in_array('master_user', $validated['permissions'], true)) {
             return response()->json(['message' => 'Role Admin harus tetap memiliki akses Master User.'], 422);
         }
-        foreach (['drafts', 'invoices', 'data_program', 'form_program', 'master_program', 'master_dealer', 'master_customer', 'master_user'] as $module) {
-            if (array_intersect([$module.'_create', $module.'_edit', $module.'_delete'], $validated['permissions']) && ! in_array($module, $validated['permissions'], true)) {
-                return response()->json(['message' => 'Aktifkan izin lihat modul sebelum mengaktifkan tambah, edit atau hapus.'], 422);
-            }
+        if ($message = $this->validateModuleActionDependencies($validated['permissions'])) {
+            return response()->json(['message' => $message], 422);
         }
         AppSetting::write('role_permissions_'.$validated['role'], json_encode($validated['permissions'], JSON_THROW_ON_ERROR));
 
@@ -127,8 +125,9 @@ class UserController extends Controller
             'email' => ['nullable', 'string', 'email', 'max:255', 'unique:users,email'],
             'whatsapp' => ['nullable', 'string', 'max:25'],
             'role' => ['required', Rule::in(['admin', 'scm', 'ar', 'telemarketing', 'pajak'])],
+            'has_custom_permissions' => ['sometimes', 'boolean'],
             'permissions' => ['nullable', 'array'],
-            'permissions.*' => ['string', Rule::in(array_keys(User::AVAILABLE_PERMISSIONS))],
+            'permissions.*' => ['string', 'distinct', Rule::in(array_keys(User::AVAILABLE_PERMISSIONS))],
             'company_slugs' => ['sometimes', 'array', 'min:1'],
             'company_slugs.*' => ['string', 'distinct', Rule::exists('companies', 'slug')],
             'password' => ['required', ...User::passwordRules()],
@@ -143,8 +142,26 @@ class UserController extends Controller
 
         $cleanWa = User::normalizeWhatsapp($validated['whatsapp'] ?? null);
 
-        // Jika permissions kosong / tidak diisi, gunakan default permissions berdasarkan role
-        $permissions = $validated['permissions'] ?? User::getDefaultPermissionsForRole($validated['role']);
+        $hasCustomPermissions = false;
+        $permissions = null;
+
+        if (app(CompanyContext::class)->isLegacy()
+            && $validated['role'] !== 'admin'
+            && in_array('top', $companySlugs, true)
+        ) {
+            $wantsCustom = array_key_exists('has_custom_permissions', $validated)
+                ? (bool) $validated['has_custom_permissions']
+                : (array_key_exists('permissions', $validated) && $validated['permissions'] !== null);
+
+            if ($wantsCustom) {
+                $candidatePermissions = array_values($validated['permissions'] ?? []);
+                if ($message = $this->validateModuleActionDependencies($candidatePermissions)) {
+                    return response()->json(['success' => false, 'message' => $message], 422);
+                }
+                $hasCustomPermissions = true;
+                $permissions = $candidatePermissions;
+            }
+        }
 
         $user = User::create([
             'name' => $validated['name'],
@@ -152,6 +169,7 @@ class UserController extends Controller
             'whatsapp' => $cleanWa,
             'role' => $validated['role'],
             'permissions' => $permissions,
+            'has_custom_permissions' => $hasCustomPermissions,
             'company_slugs' => $companySlugs,
             'password' => Hash::make($validated['password']),
             'is_active' => $validated['is_active'] ?? true,
@@ -227,8 +245,9 @@ class UserController extends Controller
             'email' => ['nullable', 'string', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
             'whatsapp' => ['nullable', 'string', 'max:25'],
             'role' => ['required', Rule::in(['admin', 'scm', 'ar', 'telemarketing', 'pajak'])],
+            'has_custom_permissions' => ['sometimes', 'boolean'],
             'permissions' => ['nullable', 'array'],
-            'permissions.*' => ['string', Rule::in(array_keys(User::AVAILABLE_PERMISSIONS))],
+            'permissions.*' => ['string', 'distinct', Rule::in(array_keys(User::AVAILABLE_PERMISSIONS))],
             'company_slugs' => ['sometimes', 'array', 'min:1'],
             'company_slugs.*' => ['string', 'distinct', Rule::exists('companies', 'slug')],
             'password' => ['nullable', ...User::passwordRules()],
@@ -255,18 +274,50 @@ class UserController extends Controller
             ], 422);
         }
 
+        $roleChanged = $user->role !== $targetRole;
+
         $user->name = $validated['name'];
         $user->email = $validated['email'] ?? null;
         $user->whatsapp = User::normalizeWhatsapp($validated['whatsapp'] ?? null);
-        if ($user->role !== $validated['role'] || $validated['role'] === 'admin') {
-            $user->permissions = null;
-        }
-        $user->role = $validated['role'];
+        $user->role = $targetRole;
         $user->company_slugs = $targetCompanySlugs;
         $user->is_active = $targetActive;
 
-        if (array_key_exists('permissions', $validated) && $validated['role'] !== 'admin') {
-            $user->permissions = $validated['permissions'];
+        if ($targetRole === 'admin' || ! in_array('top', $targetCompanySlugs, true)) {
+            $user->has_custom_permissions = false;
+            $user->permissions = null;
+        } elseif (app(CompanyContext::class)->isLegacy()) {
+            if (array_key_exists('has_custom_permissions', $validated)) {
+                if ((bool) $validated['has_custom_permissions']) {
+                    $candidatePermissions = array_values($validated['permissions'] ?? []);
+                    if ($message = $this->validateModuleActionDependencies($candidatePermissions)) {
+                        return response()->json(['success' => false, 'message' => $message], 422);
+                    }
+                    $user->has_custom_permissions = true;
+                    $user->permissions = $candidatePermissions;
+                } else {
+                    $user->has_custom_permissions = false;
+                    $user->permissions = null;
+                }
+            } elseif (array_key_exists('permissions', $validated)) {
+                if ($validated['permissions'] === null) {
+                    $user->has_custom_permissions = false;
+                    $user->permissions = null;
+                } else {
+                    $candidatePermissions = array_values($validated['permissions']);
+                    if ($message = $this->validateModuleActionDependencies($candidatePermissions)) {
+                        return response()->json(['success' => false, 'message' => $message], 422);
+                    }
+                    $user->has_custom_permissions = true;
+                    $user->permissions = $candidatePermissions;
+                }
+            } elseif ($roleChanged) {
+                $user->has_custom_permissions = false;
+                $user->permissions = null;
+            }
+        } elseif ($roleChanged) {
+            $user->has_custom_permissions = false;
+            $user->permissions = null;
         }
 
         if (! empty($validated['password'])) {
@@ -487,6 +538,22 @@ class UserController extends Controller
             'message' => "Akun {$user->name} berhasil disetujui (ACC) dan sekarang sudah aktif.",
             'data' => $user,
         ]);
+    }
+
+    /**
+     * Ensure every create/edit/delete permission has its module's view permission enabled.
+     *
+     * @param  list<string>  $permissions
+     */
+    private function validateModuleActionDependencies(array $permissions): ?string
+    {
+        foreach (['drafts', 'invoices', 'data_program', 'form_program', 'master_program', 'master_dealer', 'master_customer', 'master_user'] as $module) {
+            if (array_intersect([$module.'_create', $module.'_edit', $module.'_delete'], $permissions) && ! in_array($module, $permissions, true)) {
+                return 'Aktifkan izin lihat modul sebelum mengaktifkan tambah, edit atau hapus.';
+            }
+        }
+
+        return null;
     }
 
     /**

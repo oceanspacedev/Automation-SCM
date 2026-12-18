@@ -3,6 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Services\CompanyContext;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Appends;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -13,7 +14,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Storage;
 
-#[Fillable(['name', 'email', 'whatsapp', 'avatar_path', 'role', 'permissions', 'company_slugs', 'is_active', 'password'])]
+#[Fillable(['name', 'email', 'whatsapp', 'avatar_path', 'role', 'permissions', 'has_custom_permissions', 'company_slugs', 'is_active', 'password'])]
 #[Hidden(['password', 'remember_token', 'avatar_path'])]
 #[Appends(['avatar_url', 'effective_permissions', 'accessible_companies'])]
 class User extends Authenticatable
@@ -96,6 +97,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'permissions' => 'array',
+            'has_custom_permissions' => 'boolean',
             'company_slugs' => 'array',
             'is_active' => 'boolean',
         ];
@@ -202,6 +204,17 @@ class User extends Authenticatable
     }
 
     /**
+     * Whether this user uses explicit per-user permissions on CV TOP SELULAR (overrides role default).
+     */
+    public function hasCustomTopPermissions(): bool
+    {
+        return ! $this->isAdmin()
+            && (bool) $this->has_custom_permissions
+            && is_array($this->permissions)
+            && app(CompanyContext::class)->isLegacy();
+    }
+
+    /**
      * Cek apakah user memiliki hak akses tertentu
      */
     public function hasPermission(string $permission): bool
@@ -216,6 +229,10 @@ class User extends Authenticatable
         // Role Admin selalu mengikuti hak akses Admin (bawaan penuh atau konfigurasi Role Permission)
         if ($this->isAdmin()) {
             return in_array($permission, $rolePermissions, true);
+        }
+
+        if ($this->hasCustomTopPermissions()) {
+            return in_array($permission, $this->permissions, true);
         }
 
         if (AppSetting::read('role_permissions_'.$role) !== null) {
@@ -241,6 +258,10 @@ class User extends Authenticatable
             // Role Admin selalu mendapatkan hak akses Admin
             if ($this->isAdmin()) {
                 return self::getDefaultPermissionsForRole('admin');
+            }
+
+            if ($this->hasCustomTopPermissions()) {
+                return array_values($this->permissions);
             }
 
             if (AppSetting::read('role_permissions_'.$role) !== null) {
