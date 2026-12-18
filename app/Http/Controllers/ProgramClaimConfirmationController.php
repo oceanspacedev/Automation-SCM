@@ -29,7 +29,7 @@ class ProgramClaimConfirmationController extends Controller
         'telemarketing' => ['setuju', 'setuju_transfer', 'tunda'],
         'ar' => ['potong', 'tunda'],
         'scm' => ['transfer'],
-        'pajak' => ['cek_pajak', 'kembalikan_ke_ar'],
+        'pajak' => ['cek_pajak', 'kembalikan_ke_ar', 'tolak_pajak'],
     ];
 
     /**
@@ -46,6 +46,7 @@ class ProgramClaimConfirmationController extends Controller
         'transfer' => ['awaiting_transfer'],
         'cek_pajak' => ['waiting_tax', 'waiting_telemarketing', 'cut', 'tax_checked'],
         'kembalikan_ke_ar' => ['cut', 'tax_checked'],
+        'tolak_pajak' => ['waiting_tax'],
     ];
 
     public function __construct(
@@ -79,6 +80,7 @@ class ProgramClaimConfirmationController extends Controller
             $scmCutNotification = null;
             $scmManagerCutNotification = null;
             $telemarketingCutNotification = null;
+            $telemarketingRejectNotification = null;
             $taxNotification = null;
 
             if ($action === 'setuju') {
@@ -203,6 +205,7 @@ class ProgramClaimConfirmationController extends Controller
             $scmCutNotification = null;
             $scmManagerCutNotification = null;
             $telemarketingCutNotification = null;
+            $telemarketingRejectNotification = null;
             $taxNotification = null;
             $apNotification = null;
             $scmNotification = null;
@@ -520,6 +523,42 @@ class ProgramClaimConfirmationController extends Controller
                 );
 
                 $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
+            } elseif ($action === 'tolak_pajak') {
+                abort_if((int) $dp->company_id === 1, 403, 'Aksi penolakan pajak hanya berlaku untuk PT MSI.');
+
+                $validated = $request->validate([
+                    'alasan_tolak' => ['required', 'string', 'max:500'],
+                ], [
+                    'alasan_tolak.required' => 'Alasan penolakan wajib diisi.',
+                    'alasan_tolak.max' => 'Alasan penolakan maksimal 500 karakter.',
+                ]);
+
+                $alasan = trim($validated['alasan_tolak']);
+                $dp->update([
+                    'status_potong_purchase' => DataProgram::TAX_REJECTED,
+                    'status_potong_ar' => null,
+                    'tax_checked_at' => null,
+                    'cek_pajak_tarif' => null,
+                    'selisih' => 0,
+                    'note_pph' => null,
+                    'ket_faktur_pajak' => null,
+                    'scm_notified_at' => null,
+                ]);
+
+                ProgramApprovalLog::record(
+                    $dp,
+                    ProgramApprovalLog::TAX_REJECTED,
+                    actor: $this->linkActor($role),
+                    note: "Ditolak Tim Pajak: {$alasan}"
+                );
+
+                try {
+                    $telemarketingRejectNotification = $this->waService->sendDataProgramTaxRejectedNotification($dp, $alasan);
+                } catch (\Throwable $e) {
+                    $telemarketingRejectNotification = ['success' => false, 'message' => $e->getMessage()];
+                }
+
+                $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
             }
 
             return view('data_programs.confirmed', [
@@ -533,6 +572,7 @@ class ProgramClaimConfirmationController extends Controller
                 'scmCutNotification' => $scmCutNotification,
                 'scmManagerCutNotification' => $scmManagerCutNotification,
                 'telemarketingCutNotification' => $telemarketingCutNotification,
+                'telemarketingRejectNotification' => $telemarketingRejectNotification,
                 'taxNotification' => $taxNotification,
                 'apNotification' => $apNotification,
                 'scmNotification' => $scmNotification,

@@ -40,6 +40,7 @@ class ProgramApprovalController extends Controller
         ProgramApprovalLog::TRANSFERRED => 'Ditransfer oleh Tim SCM',
         ProgramApprovalLog::TAX_NOTIFIED => 'Notifikasi WhatsApp ke Tim Pajak',
         ProgramApprovalLog::TAX_CHECKED => 'Dicek Tim Pajak',
+        ProgramApprovalLog::TAX_REJECTED => 'Ditolak Tim Pajak (Ajukan Ulang)',
         ProgramApprovalLog::AP_NOTIFIED => 'Notifikasi WhatsApp ke Tim AP (hasil cek pajak)',
         ProgramApprovalLog::SCM_NOTIFIED => 'Notifikasi WhatsApp ke Tim SCM (hasil cek pajak)',
         ProgramApprovalLog::ROLLED_BACK => 'Tahap approval dikembalikan',
@@ -305,7 +306,7 @@ class ProgramApprovalController extends Controller
 
         $row->save();
 
-        $oldStageLabel = ProgramApprovalFlow::STAGES[$oldStage] ?? $oldStage;
+        $oldStageLabel = $this->flow->stagesForCurrentCompany()[$oldStage] ?? ProgramApprovalFlow::STAGES[$oldStage] ?? $oldStage;
         $logNote = "Dikembalikan dari tahap '{$oldStageLabel}' ke '{$targetLabel}'. Alasan: {$reason}";
 
         ProgramApprovalLog::record(

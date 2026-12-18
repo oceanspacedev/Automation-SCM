@@ -26,6 +26,11 @@ class DataProgram extends Model
      */
     public const DONE_TRANSFER = 'DONE TRANSFER';
 
+    /**
+     * Purchase status on PT MSI when the tax team rejects a claim and asks for resubmission.
+     */
+    public const TAX_REJECTED = 'REJECT / AJUKAN ULANG';
+
     protected $guarded = ['id'];
 
     protected function casts(): array
@@ -250,6 +255,13 @@ class DataProgram extends Model
             return null;
         }
 
+        $isNonPkp = str_contains($first, 'NON PKP')
+            || str_contains($first, 'NON-PKP')
+            || str_contains($second, 'NON PKP')
+            || str_contains($second, 'NON-PKP')
+            || str_contains($first, 'BADAN NON')
+            || str_contains($second, 'BADAN NON');
+
         return match (true) {
             str_contains($first, 'REFUND') || str_contains($second, 'REFUND') => [
                 'category' => 'REFUND',
@@ -267,14 +279,6 @@ class DataProgram extends Model
                 'has_dpp' => false,
                 'has_ppn' => false,
             ],
-            str_contains($combined, 'PKP PRIBADI') || str_contains($combined, 'PRIBADI PKP') => [
-                'category' => 'PKP PRIBADI',
-                'npwp_type' => 'PKP PRIBADI',
-                'pph_type' => 'PRIBADI',
-                'pph_column' => 'pph21',
-                'has_dpp' => true,
-                'has_ppn' => true,
-            ],
             str_contains($combined, 'NON PKP BADAN') || str_contains($combined, 'NON-PKP BADAN') || str_contains($combined, 'BADAN NON PKP') || str_contains($first, 'BADAN NON') || str_contains($second, 'BADAN NON') => [
                 'category' => 'NON PKP BADAN',
                 'npwp_type' => 'NON PKP BADAN',
@@ -282,6 +286,22 @@ class DataProgram extends Model
                 'pph_column' => 'pph23_2',
                 'has_dpp' => true,
                 'has_ppn' => false,
+            ],
+            $isNonPkp => [
+                'category' => 'NON PKP',
+                'npwp_type' => 'NON PKP',
+                'pph_type' => 'PRIBADI',
+                'pph_column' => 'pph21',
+                'has_dpp' => true,
+                'has_ppn' => false,
+            ],
+            str_contains($combined, 'PKP PRIBADI') || str_contains($combined, 'PRIBADI PKP') => [
+                'category' => 'PKP PRIBADI',
+                'npwp_type' => 'PKP PRIBADI',
+                'pph_type' => 'PRIBADI',
+                'pph_column' => 'pph21',
+                'has_dpp' => true,
+                'has_ppn' => true,
             ],
             str_contains($combined, 'NON') || str_contains($combined, 'PRIBADI') || str_contains($combined, 'PPH 21') => [
                 'category' => 'NON PKP',

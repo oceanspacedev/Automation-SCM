@@ -43,6 +43,7 @@ class ProgramApprovalFlow
 
         return [
             'waiting_tax' => 'Menunggu Tim Pajak',
+            'tax_rejected' => 'Reject & Ajukan Ulang',
             'approved' => 'Menunggu AR',
             'awaiting_transfer' => 'Menunggu transfer SCM',
             'postponed' => 'Ditunda dealer',
@@ -88,7 +89,7 @@ class ProgramApprovalFlow
      */
     public function inFlow(Builder $query): Builder
     {
-        return $query->where(fn (Builder $q) => $q->whereIn('status_potong_purchase', [self::READY, ...self::SETTLED])
+        return $query->where(fn (Builder $q) => $q->whereIn('status_potong_purchase', [self::READY, DataProgram::TAX_REJECTED, ...self::SETTLED])
             ->orWhereIn('status_potong_ar', [...self::ANSWERED, ...self::SETTLED_BY_AR])
             ->orWhereNotNull('tax_notified_at')
             ->orWhereNotNull('tax_checked_at')
@@ -116,11 +117,13 @@ class ProgramApprovalFlow
             'approved' => $notCut($query->where('status_potong_ar', self::APPROVED)),
             'awaiting_transfer' => $notCut($query->where('status_potong_ar', DataProgram::TRANSFER_APPROVED)),
             'postponed' => $notCut($query->where('status_potong_ar', self::POSTPONED)),
+            'tax_rejected' => $notCut($query->where('company_id', '!=', 1)->where('status_potong_purchase', DataProgram::TAX_REJECTED)),
             'waiting_tax' => $unanswered($query)
                 ->whereNot($taxChecked)
                 ->whereNull('telemarketing_notified_at')
                 ->where(fn (Builder $q) => $q->where('company_id', 1)
                     ->orWhere(fn (Builder $msi) => $msi->where('company_id', '!=', 1)
+                        ->where(fn (Builder $notRejected) => $notRejected->whereNull('status_potong_purchase')->orWhere('status_potong_purchase', '!=', DataProgram::TAX_REJECTED))
                         ->where(fn (Builder $ready) => $ready->where('status_potong_purchase', self::READY)->orWhereNotNull('tax_notified_at')))),
             'waiting_approval' => $unanswered($query->whereNotNull('telemarketing_notified_at')),
             'waiting_telemarketing' => $unanswered($query->where('company_id', 1)->whereNull('telemarketing_notified_at')->where($taxChecked)),
@@ -148,6 +151,9 @@ class ProgramApprovalFlow
         }
 
         if ((int) $row->company_id !== 1) {
+            if ($purchase === DataProgram::TAX_REJECTED) {
+                return 'tax_rejected';
+            }
             if ($this->taxChecked($row)) {
                 return $row->isTransfer() ? 'awaiting_transfer' : 'approved';
             }
@@ -161,6 +167,36 @@ class ProgramApprovalFlow
         }
 
         return $this->taxChecked($row) ? 'waiting_telemarketing' : 'waiting_tax';
+    }
+
+    /**
+     * Resolve the PT MSI "KETERANGAN APPROVAL" badge/export label in sync with the Riwayat Approval flow:
+     * - REJECT & AJUKAN ULANG when rejected by the tax team
+     * - APPROVED once checked by the tax team (or settled / forwarded to AR or SCM)
+     * - DICEK PAJAK while waiting for the tax team (ready / resubmitted / notified)
+     * - Otherwise falls back to raw status_potong_purchase (e.g. BELUM BISA POTONG).
+     */
+    public function msiApprovalLabel(DataProgram $row): ?string
+    {
+        $purchase = strtoupper(trim((string) $row->status_potong_purchase));
+        $ar = strtoupper(trim((string) $row->status_potong_ar));
+
+        if ($purchase === DataProgram::TAX_REJECTED) {
+            return 'REJECT & AJUKAN ULANG';
+        }
+
+        if ($this->taxChecked($row)
+            || in_array($purchase, self::SETTLED, true)
+            || in_array($ar, [...self::ANSWERED, ...self::SETTLED_BY_AR], true)
+        ) {
+            return 'APPROVED';
+        }
+
+        if ($purchase === self::READY || $row->tax_notified_at !== null) {
+            return 'DICEK PAJAK';
+        }
+
+        return $row->status_potong_purchase ?: null;
     }
 
     /**
@@ -221,8 +257,10 @@ class ProgramApprovalFlow
 
         $isTransfer = $row->isTransfer();
         $directFromForm = $telemarketing === null && $row->telemarketing_notified_at === null && $answer?->actor === 'Form Program';
-        $isMsiTaxFirst = (int) $row->company_id !== 1 && ($directFromForm || $row->tax_notified_at !== null || $stage === 'waiting_tax' || in_array(strtoupper(trim((string) $row->tf_status)), ['POTONG', 'TF'], true));
+        $isMsiTaxFirst = (int) $row->company_id !== 1 && ($directFromForm || $row->tax_notified_at !== null || in_array($stage, ['waiting_tax', 'tax_rejected'], true) || in_array(strtoupper(trim((string) $row->tf_status)), ['POTONG', 'TF'], true));
         $taxChecked = $this->taxChecked($row);
+        $taxReject = $latest(ProgramApprovalLog::TAX_REJECTED);
+        $isTaxRejected = $stage === 'tax_rejected';
         // Dicek lewat link Tim Pajak (bukan Cek Pajak yang sudah terisi di spreadsheet): hasilnya dikirim ke Tim AP
         $checkedThroughLink = $taxChecked && $row->tax_checked_at !== null;
         if ($telemarketingName === null) {
@@ -247,14 +285,18 @@ class ProgramApprovalFlow
                 $this->step('approval', 'Metode dipilih di Form Program', true,
                     log: $answer, person: 'Form Program',
                     note: $answer?->note ?: ($isTransfer ? 'Transfer ke rekening dealer' : 'Potong tagihan')),
-                $this->step('tax', 'Notifikasi WhatsApp ke Tim Pajak', $tax !== null || $row->tax_notified_at !== null || $taxChecked,
+                $this->step('tax', 'Notifikasi WhatsApp ke Tim Pajak', $tax !== null || $row->tax_notified_at !== null || $taxChecked || $isTaxRejected,
                     log: $tax ?? ($taxAttempt?->success === false ? $taxAttempt : null),
                     at: $tax?->created_at?->toIso8601String() ?? $row->tax_notified_at?->toIso8601String(),
-                    failed: $tax === null && $row->tax_notified_at === null && ! $taxChecked && $taxAttempt?->success === false,
+                    failed: $tax === null && $row->tax_notified_at === null && ! $taxChecked && ! $isTaxRejected && $taxAttempt?->success === false,
                     person: $taxName, role: 'Pajak'),
-                $this->step('tax_check', 'Dicek Tim Pajak (PPN & PPh)', $taxChecked, log: $taxCheck,
-                    note: $taxCheckNote,
-                    at: $taxCheck?->created_at?->toIso8601String() ?? $row->tax_checked_at?->toIso8601String(),
+                $this->step('tax_check', $isTaxRejected ? 'Ditolak Tim Pajak (Ajukan Ulang)' : 'Dicek Tim Pajak (PPN & PPh)', $taxChecked && ! $isTaxRejected,
+                    log: $isTaxRejected ? $taxReject : $taxCheck,
+                    note: $isTaxRejected ? ($taxReject?->note ?: 'Ditolak Tim Pajak, silakan ajukan ulang.') : $taxCheckNote,
+                    at: $isTaxRejected
+                        ? $taxReject?->created_at?->toIso8601String()
+                        : ($taxCheck?->created_at?->toIso8601String() ?? $row->tax_checked_at?->toIso8601String()),
+                    failed: $isTaxRejected,
                     person: $taxName, role: 'Pajak'),
                 // Info ke Tim SCM langsung setelah Tim Pajak selesai mengecek PPN & PPh (sebelum AR memotong)
                 ...(! $isTransfer ? [

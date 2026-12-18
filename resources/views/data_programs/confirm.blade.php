@@ -83,6 +83,7 @@
         $role === 'scm' && $stage === 'awaiting_transfer' => 'Rekening dealer belum lengkap. Minta telemarketing mengisinya lewat tautan WA klaim ini.',
         $role === 'scm' && $stage === 'waiting_tax' => 'Klaim ini sedang menunggu pengecekan PPN & PPh oleh Tim Pajak sebelum diteruskan ke Tim SCM.',
         $role === 'scm' && $stage === 'approved' => 'Klaim ini dipotong lewat AR, jadi tidak perlu ditransfer.',
+        $role === 'pajak' && $stage === 'tax_rejected' => 'Klaim ini telah ditolak oleh Tim Pajak dan menunggu pengajuan ulang. Setelah diajukan ulang, status akan kembali ke DICEK PAJAK.',
         $role === 'pajak' => 'Klaim ini sedang ditawarkan ke dealer / diproses AR atau SCM, cek pajak lanjutan tersedia setelah klaim selesai.',
         default => 'Klaim ini belum menunggu konfirmasi dari tautan ini.',
     };
@@ -129,7 +130,11 @@
     </div>
 
     @if($role === 'pajak')
-        @if($dp->tax_checked_at)
+        @if($stage === 'tax_rejected')
+            <p class="rounded-[10px] px-4 py-3 bg-rose-50 text-xs text-rose-800 leading-5">
+                Klaim ini berstatus <strong>REJECT &amp; AJUKAN ULANG</strong>. Menunggu perbaikan / pengajuan ulang agar kembali masuk tahap <strong>DICEK PAJAK</strong>.
+            </p>
+        @elseif($dp->tax_checked_at)
             <p class="rounded-[10px] px-4 py-3 bg-emerald-50 text-xs text-emerald-800 leading-5">
                 Sudah dicek pada {{ $dp->tax_checked_at->format('d/m/Y H:i') }} WIB. Simpan lagi bila ingin mengubah isinya.
             </p>
@@ -153,7 +158,12 @@
     @endif
 
     @include('data_programs.partials.claim', [
-        'status' => ['label' => $dp->status_potong_purchase ?: 'BISA DI POTONG', 'tone' => 'emerald'],
+        'status' => $isMsi
+            ? [
+                'label' => app(\App\Services\ProgramApprovalFlow::class)->msiApprovalLabel($dp) ?: 'DICEK PAJAK',
+                'tone' => $stage === 'tax_rejected' ? 'rose' : ($stage === 'waiting_tax' ? 'amber' : 'emerald'),
+            ]
+            : ['label' => $dp->status_potong_purchase ?: 'BISA DI POTONG', 'tone' => 'emerald'],
         'rows' => $rows,
         'taxCells' => $taxCells,
         'documents' => $documents,
@@ -263,6 +273,39 @@
                     {{ $isPreSettlementMsi ? 'Simpan cek pajak & teruskan ke Tim '.($transfer ? 'SCM' : 'AR') : 'Simpan cek pajak' }}
                 </button>
 
+                @if($isPreSettlementMsi && $stage === 'waiting_tax')
+                <!-- Pilihan tolak & minta ajukan ulang khusus PT MSI saat cek pajak -->
+                <div class="pt-3 border-t border-gray-100">
+                    <button type="button" id="btn-toggle-tolak" onclick="toggleTolakForm()"
+                            class="w-full text-center text-xs text-rose-700 hover:text-rose-800 font-medium py-1.5 transition-colors cursor-pointer">
+                        Ada kendala dokumen / pajak? Tolak &amp; minta ajukan ulang
+                    </button>
+                    <div id="form-tolak" class="{{ $errors->has('alasan_tolak') ? '' : 'hidden' }} mt-2 p-3 bg-rose-50 rounded-[10px] border border-rose-200 space-y-3">
+                        <div>
+                            <label for="alasan_tolak" class="block text-xs font-medium text-rose-950 mb-1">
+                                Alasan Penolakan <span class="text-rose-600">*</span>
+                            </label>
+                            <textarea id="alasan_tolak" name="alasan_tolak" rows="2" maxlength="500"
+                                      placeholder="mis. Faktur pajak belum sesuai / nominal PPh atau PPN keliru"
+                                      class="w-full p-2.5 text-xs bg-white text-gray-900 border border-rose-300 rounded-[8px] focus:outline-none focus:ring-1 focus:ring-rose-500">{{ old('alasan_tolak') }}</textarea>
+                            @error('alasan_tolak')
+                                <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                            @enderror
+                        </div>
+                        <div class="flex items-center justify-end gap-2">
+                            <button type="button" onclick="toggleTolakForm(false)"
+                                    class="h-8 px-3 text-xs bg-white text-gray-700 border border-gray-200 rounded-[8px] hover:bg-gray-50">
+                                Batal
+                            </button>
+                            <button type="submit" name="action" value="tolak_pajak" formnovalidate
+                                    class="h-8 px-3 text-xs font-medium bg-rose-600 hover:bg-rose-700 text-white rounded-[8px] transition-colors cursor-pointer">
+                                Konfirmasi Tolak &amp; Ajukan Ulang
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                @endif
+
                 @if($settled)
                 <!-- Pilihan kembalikan ke AR bila dokumen/nominal bermasalah (khusus klaim yang sudah dipotong AR) -->
                 <div class="pt-3 border-t border-gray-100">
@@ -301,11 +344,24 @@
                 function toggleKembalikanForm(forceState) {
                     const form = document.getElementById('form-kembalikan');
                     const btn = document.getElementById('btn-toggle-kembalikan');
+                    if (!form || !btn) return;
                     const isHidden = forceState !== undefined ? !forceState : form.classList.contains('hidden');
                     form.classList.toggle('hidden', !isHidden);
                     btn.classList.toggle('hidden', isHidden);
                     if (isHidden) {
                         document.getElementById('alasan_kembali')?.focus();
+                    }
+                }
+
+                function toggleTolakForm(forceState) {
+                    const form = document.getElementById('form-tolak');
+                    const btn = document.getElementById('btn-toggle-tolak');
+                    if (!form || !btn) return;
+                    const isHidden = forceState !== undefined ? !forceState : form.classList.contains('hidden');
+                    form.classList.toggle('hidden', !isHidden);
+                    btn.classList.toggle('hidden', isHidden);
+                    if (isHidden) {
+                        document.getElementById('alasan_tolak')?.focus();
                     }
                 }
 
