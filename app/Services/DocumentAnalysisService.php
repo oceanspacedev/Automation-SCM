@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\DataProgram;
+use App\Models\Draft;
 use App\Models\MasterProgram;
 use App\Models\ProgramSubmission;
 use App\Services\CompanyCache as Cache;
@@ -1908,13 +1909,29 @@ PROMPT;
             }
         }
 
+        $cnContentInfo = $slotHasUrl['cn'] ? $this->extractFileContentInfo($filesOrUrls['cn'] ?? null) : ['name' => '', 'text' => ''];
         $hasPpn = ! empty($ppn) && (float) $ppn > 0;
         $hasFaktur = (! empty($parsed['no_faktur']) && trim((string) $parsed['no_faktur']) !== '-') || $slotHasUrl['faktur'];
         // Jenis NPWP di Master Dealer menentukan wajib/tidaknya Faktur Pajak; tanpa data master, status PKP ditebak dari dokumen
         $isPkp = $formData['is_pkp_master'] ?? ($hasPpn || $hasFaktur || (! empty($formData['is_pkp'])));
+        // Khusus PT MSI: invoice REFUND / PPN Rp 0 tidak wajib Faktur Pajak walaupun dealer berstatus PKP di Master Dealer
+        $isMsiNoFaktur = $isMsi && $this->isMsiNoFakturInvoice(
+            $cnContentInfo,
+            $formData,
+            $dpp,
+            $dppLain,
+            $ppn,
+            $nilaiPph,
+            $netPay,
+            (bool) $slotHasUrl['cn'],
+            (bool) $slotHasUrl['faktur'],
+        );
+        $requiresFaktur = $isPkp && ! $isMsiNoFaktur;
 
         $incentive = isset($parsed['incentive']) && is_numeric($parsed['incentive']) ? (float) $parsed['incentive'] : ($formData['incentive'] ?? null);
-        if ($dpp !== null && ($incentive === null || abs($incentive - $dpp) < 0.01)) {
+        if ($isMsiNoFaktur && $netPay !== null && $netPay > 0) {
+            $incentive ??= $netPay;
+        } elseif ($dpp !== null && ($incentive === null || abs($incentive - $dpp) < 0.01)) {
             if ($hasPpn) {
                 $incentive = (float) round($dpp + $ppn);
             } else {
@@ -1944,8 +1961,10 @@ PROMPT;
             if (! $slotHasUrl[$slot]) {
                 $docValidation[$slot] = [
                     'status' => 'empty',
-                    'actual_type' => 'none',
-                    'message' => ($slot === 'faktur' && ! $isPkp) ? 'Faktur Pajak tidak wajib untuk Non-PKP' : 'Dokumen belum diunggah',
+                    'actual_type' => ($slot === 'faktur' && $isMsiNoFaktur) ? 'not_required' : 'none',
+                    'message' => ($slot === 'faktur' && ! $requiresFaktur)
+                        ? ($isMsiNoFaktur ? 'Faktur Pajak tidak wajib untuk invoice REFUND / PPN Rp 0' : 'Faktur Pajak tidak wajib untuk Non-PKP')
+                        : 'Dokumen belum diunggah',
                 ];
 
                 continue;
@@ -2004,7 +2023,7 @@ PROMPT;
         if (! $slotHasUrl['cn']) {
             $missingDocs[] = 'CN';
         }
-        if ($isPkp && ! $slotHasUrl['faktur']) {
+        if ($requiresFaktur && ! $slotHasUrl['faktur']) {
             $missingDocs[] = 'FAKTUR';
         }
 
@@ -2027,13 +2046,14 @@ PROMPT;
         } else {
             $statusPurchase = 'BISA DI POTONG';
             $cekDokumen = 'LENGKAP';
-            $keterangan = $isPkp
-                ? 'Dokumen Credit Note dan Faktur Pajak lengkap dan terverifikasi.'
-                : 'Dokumen Credit Note lengkap untuk dealer Non PKP dan siap diproses potong.';
+            $keterangan = $isMsiNoFaktur
+                ? 'Dokumen Credit Note lengkap untuk invoice REFUND / PPN Rp 0 (Faktur Pajak tidak wajib) dan siap diproses.'
+                : ($requiresFaktur
+                    ? 'Dokumen Credit Note dan Faktur Pajak lengkap dan terverifikasi.'
+                    : 'Dokumen Credit Note lengkap untuk dealer Non PKP dan siap diproses potong.');
         }
 
         // Nama dari AI dulu; bila kosong atau ternyata nama perusahaan penerima tagihan (mis. CV TOP SELULAR), baca dari teks/nama file
-        $cnContentInfo = $slotHasUrl['cn'] ? $this->extractFileContentInfo($filesOrUrls['cn'] ?? null) : ['name' => '', 'text' => ''];
         $extractedDealerName = $this->dealerNameOrNull($parsed['dealer_name'] ?? null)
             ?? $this->extractDealerNameFromCn($cnContentInfo);
 
@@ -2080,6 +2100,7 @@ PROMPT;
                 $nilaiPph,
                 $netPay,
                 $incentive,
+                $requiresFaktur,
             );
             $inputProgram = implode(', ', $selectedPrograms) ?: $inputProgram;
         } else {
@@ -2285,9 +2306,11 @@ PROMPT;
         } else {
             $statusPurchase = 'BISA DI POTONG';
             $cekDokumen = 'LENGKAP';
-            $keterangan = $isPkp
-                ? 'Dokumen Credit Note dan Faktur Pajak lengkap dan terverifikasi.'
-                : 'Dokumen Credit Note lengkap untuk dealer Non PKP dan siap diproses potong.';
+            $keterangan = $isMsiNoFaktur
+                ? 'Dokumen Credit Note lengkap untuk invoice REFUND / PPN Rp 0 (Faktur Pajak tidak wajib) dan siap diproses.'
+                : ($requiresFaktur
+                    ? 'Dokumen Credit Note dan Faktur Pajak lengkap dan terverifikasi.'
+                    : 'Dokumen Credit Note lengkap untuk dealer Non PKP dan siap diproses potong.');
         }
 
         $isClean = (! $hasSwapped && ! $hasInvalid && empty($missingDocs) && ! $dealerMismatch && ! $cnProgramMismatch && $hasSignature);
@@ -2309,6 +2332,8 @@ PROMPT;
             'cn_program_mismatch' => $cnProgramMismatch,
             'cn_items' => $cnItems,
             'auto_detect_programs' => $autoDetectPrograms,
+            'is_refund_no_faktur' => $isMsiNoFaktur,
+            'requires_faktur' => $requiresFaktur,
             // Agreement tidak dianalisis (diambil dari data master)
             'agr_dealer_name' => null,
             'agr_dealer_mismatch' => false,
@@ -2573,6 +2598,88 @@ PROMPT;
     }
 
     /**
+     * Detect whether an MSI Credit Note / Invoice is a REFUND / non-PPN document that does not require a Faktur Pajak
+     * regardless of whether the dealer is registered as PKP or Non-PKP in Master Dealer.
+     *
+     * @param  array{name?: string, text?: string}  $cnContentInfo
+     * @param  array<string, mixed>  $formData
+     */
+    protected function isMsiNoFakturInvoice(
+        array $cnContentInfo,
+        array $formData,
+        ?float $dpp,
+        float $dppLain,
+        float $ppn,
+        ?float $nilaiPph,
+        ?float $netPay,
+        bool $hasCnFile,
+        bool $hasFakturFile,
+    ): bool {
+        if ($hasFakturFile) {
+            return false;
+        }
+
+        if (($formData['msi_dp_requires_faktur'] ?? null) === false) {
+            return true;
+        }
+
+        $cnName = (string) ($cnContentInfo['name'] ?? '');
+        $cnText = (string) ($cnContentInfo['text'] ?? '');
+        $haystack = trim($cnName."\n".$cnText);
+
+        // 1. Cek langsung dari teks PDF/dokumen CN: PPN 0 dengan PPH 0% / DPP LAIN 0 / kata REFUND
+        if ($haystack !== '') {
+            $hasExplicitZeroPpn = (bool) preg_match('/\bPPN\b(?:\s*\d+(?:[.,]\d+)?\s*%)?\s*:?\s*(?:Rp\.?\s*)?0(?:[.,]00)?(?:\s|$)/i', $haystack);
+            $hasExplicitZeroPph = (bool) preg_match('/\bPPH\b\s*0\s*%|\bPPH\b(?:\s*\d+(?:[.,]\d+)?\s*%)?\s*:?\s*(?:Rp\.?\s*)?0(?:[.,]00)?(?:\s|$)/i', $haystack);
+            $hasExplicitZeroDppLain = (bool) preg_match('/\bDPP\s*LAIN\b\s*:?\s*(?:Rp\.?\s*)?0(?:[.,]00)?(?:\s|$)/i', $haystack);
+            $hasRefundWord = (bool) preg_match('/\bREFUND\b/i', $haystack);
+
+            if ($hasRefundWord || ($hasExplicitZeroPpn && ($hasExplicitZeroPph || $hasExplicitZeroDppLain))) {
+                return true;
+            }
+
+            // 2. Cek No. CN yang tercetak di invoice MSI terhadap Draft / Data Program (REFUND / BONUS / PPN 0)
+            if (preg_match('/\bNo\.?\s*CN\s*:?\s*([A-Z0-9\/._-]{4,40})\b/i', $cnText, $cnMatch)) {
+                $cnNumber = trim($cnMatch[1]);
+                if ($cnNumber !== '' && $cnNumber !== '-') {
+                    $matchedDraft = Draft::query()->where('cn_number', $cnNumber)->first();
+                    if ($matchedDraft !== null) {
+                        $draftSpec = DataProgram::resolveMsiTaxSpec($matchedDraft->npwp_type, $matchedDraft->pph_type);
+                        if (($draftSpec !== null && ! $draftSpec['has_ppn'])
+                            || ((float) ($matchedDraft->ppn ?? 0) <= 0 && (float) ($matchedDraft->netpay ?? 0) > 0)
+                        ) {
+                            return true;
+                        }
+                    }
+
+                    $matchedDp = DataProgram::query()->where('no_po_sj', $cnNumber)->first();
+                    if ($matchedDp !== null) {
+                        $dpSpec = DataProgram::resolveMsiTaxSpec($matchedDp->wajib_pajak, $matchedDp->msi_remark_ii);
+                        if (($dpSpec !== null && ! $dpSpec['has_ppn'])
+                            || ((float) ($matchedDp->ppn ?? 0) <= 0 && (float) ($matchedDp->net_pay ?? 0) > 0)
+                        ) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Cek dari angka finansial hasil pembacaan AI / PDF (PPN = 0, DPP Lain = 0, PPh = 0 dengan nominal > 0 -> REFUND)
+        if ($hasCnFile
+            && ($dpp !== null || $netPay !== null)
+            && (float) ($netPay ?? $dpp ?? 0) > 0
+            && $ppn <= 0.0
+            && $dppLain <= 0.0
+            && (float) ($nilaiPph ?? 0) <= 0.0
+        ) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
      * Resolve itemized multi-program details from a single MSI Credit Note / Invoice.
      *
      * @param  array<string, mixed>  $parsed
@@ -2597,6 +2704,7 @@ PROMPT;
         ?float $totalPph,
         ?float $totalNetPay,
         ?float $totalIncentive,
+        ?bool $requiresFaktur = null,
     ): array {
         $rawItems = [];
         if (! empty($parsed['cn_items']) && is_array($parsed['cn_items'])) {
@@ -2693,7 +2801,7 @@ PROMPT;
             $totalPph,
             $totalNetPay,
             $totalIncentive,
-            ! empty($formData['is_pkp_master'] ?? $formData['is_pkp']),
+            $requiresFaktur ?? ! empty($formData['is_pkp_master'] ?? $formData['is_pkp']),
         );
 
         $cnProgramMismatch = false;
@@ -2993,6 +3101,10 @@ KHUSUS MULTI-PROGRAM DALAM 1 INVOICE (MSI):
 - Jika input memiliki "auto_detect_programs": true -> JANGAN tandai "cn_program_mismatch": true atau "doc_validation.cn.status": "invalid" karena perbedaan nama program; set "cn_program_mismatch": false.
 - Jika input memiliki "program_names" (lebih dari 1 program) -> cocokkan item-item di dokumen terhadap daftar "program_names". "cn_program_mismatch": true HANYA jika item dokumen jelas berbeda dari daftar "program_names".
 - Sertakan key opsional "cn_items": array pada JSON keluaran.
+
+KHUSUS INVOICE REFUND / PPN Rp 0 (MSI):
+- Jika pada dokumen Credit Note / Invoice MSI tertera PPN 0 / PPN 12% : Rp 0 / PPH 0% : Rp 0 / DPP LAIN : Rp 0 (atau program bertipe REFUND tanpa PPN), maka FAKTUR PAJAK TIDAK WAJIB walaupun status_pajak dealer di master adalah PKP.
+- JANGAN menandai "FAKTUR BELUM ADA" atau "BELUM BISA POTONG" hanya karena slot Faktur Pajak kosong pada invoice REFUND / PPN Rp 0 tersebut. Jika CN valid dan bertanda tangan, set "is_complete": true, "cek_dokumen": "LENGKAP", dan "status_potong_purchase": "BISA DI POTONG".
 MSI
             : '';
 
