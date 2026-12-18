@@ -17,6 +17,7 @@ use App\Services\ProgramApprovalFlow;
 use App\Services\ProgramReconciliationService;
 use App\Services\WhatsAppService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -1207,5 +1208,215 @@ class MsiMultiProgramSubmissionTest extends TestCase
 
             $this->assertSame('12/15/2026', $dpForm->fresh()->msi_ket_tgl_status);
         });
+    }
+
+    public function test_msi_refund_invoice_does_not_require_faktur_pajak_even_for_pkp_dealers_while_normal_pkp_and_cv_top_still_require_it(): void
+    {
+        Company::query()->firstOrCreate(['id' => 1], ['name' => 'CV TOP SELULAR', 'slug' => 'top']);
+        Company::query()->firstOrCreate(['id' => 2], ['name' => 'PT MEDIA SELULAR INDONESIA', 'slug' => 'msi']);
+
+        // 1. Setup MSI PKP Dealer (CV. JSH SUKSES ABADI) + Data Program REFUND (PPN 0, PPh 0, Net Pay 1.500.000)
+        $refundDp = app(CompanyContext::class)->run(2, function (): DataProgram {
+            Dealer::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'kode_bt' => '320.413',
+                'dealer_name' => 'CV. JSH SUKSES ABADI',
+                'region' => 'SUMATERA SELATAN',
+                'npwp_type' => 'PKP',
+                'npwp' => '1000000009466999',
+                'email' => 'jsh@contoh.test',
+                'is_active' => true,
+            ]);
+
+            return DataProgram::create([
+                'row_hash' => 'msi_refund_jsh_1',
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'kode_bt' => '320.413',
+                'dealer_name' => 'CV. JSH SUKSES ABADI',
+                'region' => 'SUMATERA SELATAN',
+                'program_name' => 'July 2026 POVA 8 5G Pre-Order Price Protection',
+                'wajib_pajak' => 'REFUND',
+                'msi_remark_ii' => 'REFUND',
+                'incentive' => 1500000,
+                'dpp' => 0,
+                'dpp_lain' => 0,
+                'ppn' => 0,
+                'nilai_pph' => 0,
+                'net_pay' => 1500000,
+                'no_po_sj' => '2608023852',
+                'status_potong_purchase' => 'BELUM BISA POTONG',
+            ]);
+        });
+
+        config([
+            'services.openai_compatible.api_key' => 'test-key',
+            'services.openai_compatible.base_url' => 'https://ai.test/v1',
+            'services.wag.token' => 'fake-wag-token',
+        ]);
+
+        // Simulasi respons AI per skenario: (1) MSI REFUND PPN=0, (2) MSI PKP normal PPN>0, (3) CV TOP PKP
+        Http::fake([
+            'https://ai.test/*' => function (Request $request) {
+                $body = json_encode($request->data());
+
+                if (str_contains((string) $body, 'Program Reguler PKP')) {
+                    return Http::response([
+                        'choices' => [[
+                            'message' => [
+                                'content' => json_encode([
+                                    'dealer_name' => 'CV. JSH SUKSES ABADI',
+                                    'cn_program_name' => 'Program Reguler PKP',
+                                    'incentive' => 1110000,
+                                    'dpp' => 1000000,
+                                    'dpp_lain' => 916667,
+                                    'ppn' => 110000,
+                                    'nilai_pph' => 20000,
+                                    'net_pay' => 1090000,
+                                    'has_stamp' => true,
+                                    'has_signature' => true,
+                                    'note_pph' => 'ok',
+                                    'doc_validation' => [
+                                        'cn' => ['status' => 'valid', 'actual_type' => 'cn', 'message' => 'OK'],
+                                    ],
+                                ]),
+                            ],
+                        ]],
+                    ], 200);
+                }
+
+                if (str_contains((string) $body, 'CV TOP PKP DEALER')) {
+                    return Http::response([
+                        'choices' => [[
+                            'message' => [
+                                'content' => json_encode([
+                                    'dealer_name' => 'CV TOP PKP DEALER',
+                                    'cn_program_name' => 'PROGRAM CV TOP',
+                                    'dpp' => 1000000,
+                                    'dpp_lain' => 0,
+                                    'ppn' => 0,
+                                    'nilai_pph' => 0,
+                                    'net_pay' => 1000000,
+                                    'has_stamp' => true,
+                                    'has_signature' => true,
+                                    'note_pph' => 'ok',
+                                    'doc_validation' => [
+                                        'cn' => ['status' => 'valid', 'actual_type' => 'cn', 'message' => 'OK'],
+                                    ],
+                                ]),
+                            ],
+                        ]],
+                    ], 200);
+                }
+
+                return Http::response([
+                    'choices' => [[
+                        'message' => [
+                            'content' => json_encode([
+                                'dealer_name' => 'CV. JSH SUKSES ABADI',
+                                'cn_program_name' => 'July 2026 POVA 8 5G Pre-Order Price Protection',
+                                'incentive' => 1500000,
+                                'dpp' => 1351351,
+                                'dpp_lain' => 0,
+                                'ppn' => 0,
+                                'nilai_pph' => 0,
+                                'net_pay' => 1500000,
+                                'has_stamp' => true,
+                                'has_signature' => true,
+                                'note_pph' => 'ok',
+                                'doc_validation' => [
+                                    'cn' => ['status' => 'valid', 'actual_type' => 'cn', 'message' => 'OK'],
+                                ],
+                            ]),
+                        ],
+                    ]],
+                ], 200);
+            },
+            '*' => Http::response(['success' => true], 200),
+        ]);
+
+        // Pre-validate tanpa Faktur Pajak -> lolos (is_refund_no_faktur = true, requires_faktur = false, BISA DI POTONG)
+        $this->postJson('/api/program-submissions/pre-validate', [
+            'program_names' => ['July 2026 POVA 8 5G Pre-Order Price Protection'],
+            'region' => 'SUMATERA SELATAN',
+            'id_real' => '320.413',
+            'kode_bt' => '320.413',
+            'dealer_name' => 'CV. JSH SUKSES ABADI',
+            'sales_name' => 'TRI YUDHA',
+            'is_pkp' => '1',
+            'credit_note_file' => $this->createMinimalPdf('INVOICE_REFUND_JSH'),
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('data.is_clean', true)
+            ->assertJsonPath('data.is_refund_no_faktur', true)
+            ->assertJsonPath('data.requires_faktur', false)
+            ->assertJsonPath('data.cek_dokumen', 'LENGKAP')
+            ->assertJsonPath('data.status_potong_purchase', 'BISA DI POTONG');
+
+        // Submit tanpa Faktur Pajak -> sukses & otomatis reconcile ke Data Program sebagai LENGKAP / BISA DI POTONG
+        $this->postJson('/api/program-submissions/submit-form', [
+            'program_names' => ['July 2026 POVA 8 5G Pre-Order Price Protection'],
+            'region' => 'SUMATERA SELATAN',
+            'id_real' => '320.413',
+            'kode_bt' => '320.413',
+            'dealer_name' => 'CV. JSH SUKSES ABADI',
+            'sales_name' => 'TRI YUDHA',
+            'email' => 'jsh@contoh.test',
+            'is_pkp' => '1',
+            'settlement_method' => 'potong',
+            'credit_note_file' => $this->createMinimalPdf('INVOICE_REFUND_JSH'),
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('matched_count', 1);
+
+        $refundDp->refresh();
+        $this->assertSame('LENGKAP', $refundDp->cek_dokumen);
+        $this->assertSame('BISA DI POTONG', $refundDp->status_potong_purchase);
+
+        // 2. Invoice MSI PKP normal (ber-PPN > 0) untuk dealer yang sama tetap WAJIB Faktur Pajak
+        $this->postJson('/api/program-submissions/pre-validate', [
+            'program_names' => ['Program Reguler PKP'],
+            'region' => 'SUMATERA SELATAN',
+            'id_real' => '320.413',
+            'kode_bt' => '320.413',
+            'dealer_name' => 'CV. JSH SUKSES ABADI',
+            'sales_name' => 'TRI YUDHA',
+            'is_pkp' => '1',
+            'credit_note_file' => $this->createMinimalPdf('INVOICE_PKP_REGULER'),
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('data.is_refund_no_faktur', false)
+            ->assertJsonPath('data.requires_faktur', true)
+            ->assertJsonPath('data.cek_dokumen', 'FAKTUR BELUM ADA')
+            ->assertJsonPath('data.status_potong_purchase', 'BELUM BISA POTONG');
+
+        // 3. CV TOP dealer PKP tidak tersentuh (tetap wajib Faktur Pajak walau AI mengembalikan PPN 0)
+        Dealer::create([
+            'area' => 'jabar',
+            'brand' => '',
+            'kode_bt' => 'BT77001',
+            'dealer_name' => 'CV TOP PKP DEALER',
+            'region' => 'BIG BANDUNG',
+            'npwp_type' => 'BADAN',
+            'email' => 'toppkp@contoh.test',
+            'is_active' => true,
+        ]);
+
+        $this->postJson('/api/program-submissions/pre-validate', [
+            'program_name' => 'PROGRAM CV TOP',
+            'region' => 'BIG BANDUNG',
+            'id_real' => 'BT77001',
+            'kode_bt' => 'BT77001',
+            'dealer_name' => 'CV TOP PKP DEALER',
+            'sales_name' => 'SALES TOP',
+            'is_pkp' => '1',
+            'credit_note_file' => $this->createMinimalPdf('CN_TOP_PKP'),
+        ], ['X-Area' => 'jabar'])
+            ->assertOk()
+            ->assertJsonPath('data.is_refund_no_faktur', false)
+            ->assertJsonPath('data.requires_faktur', true)
+            ->assertJsonPath('data.cek_dokumen', 'FAKTUR BELUM ADA')
+            ->assertJsonPath('data.status_potong_purchase', 'BELUM BISA POTONG');
     }
 }

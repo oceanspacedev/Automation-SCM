@@ -1055,15 +1055,25 @@
         >
           <div class="space-y-2">
             <label class="block text-sm sm:text-base font-medium text-gray-900">
-              FAKTUR PAJAK <span v-if="dealerTaxStatus?.isPkp" class="text-rose-500">*</span>
+              FAKTUR PAJAK <span v-if="isFakturRequired" class="text-rose-500">*</span>
             </label>
             <p class="text-xs text-gray-500">
               Upload 1 file yang didukung: PDF, drawing, atau image. Maks 10 GB.
-              <em v-if="!dealerTaxStatus">(Opsional untuk toko Non-PKP, wajib bagi PKP).</em>
+              <em v-if="!dealerTaxStatus">
+                {{ isMsiCompany ? '(Opsional untuk toko Non-PKP dan invoice REFUND / PPN Rp 0; wajib bagi PKP ber-PPN).' : '(Opsional untuk toko Non-PKP, wajib bagi PKP).' }}
+              </em>
             </p>
             <p v-if="dealerTaxStatus" class="text-xs text-gray-600">
               Jenis NPWP toko: <span class="font-medium text-gray-900">{{ dealerTaxStatus.npwpType }}</span>
-              · {{ dealerTaxStatus.isPkp ? 'PKP, wajib upload Faktur Pajak.' : 'Non-PKP, Faktur Pajak tidak wajib.' }}
+              <template v-if="isMsiCompany && aiAnalysis.isRefundNoFaktur">
+                · Invoice REFUND / PPN Rp 0, Faktur Pajak tidak wajib.
+              </template>
+              <template v-else-if="dealerTaxStatus.isPkp">
+                · {{ isMsiCompany ? 'PKP, wajib upload Faktur Pajak (kecuali invoice REFUND / PPN Rp 0, tidak wajib).' : 'PKP, wajib upload Faktur Pajak.' }}
+              </template>
+              <template v-else>
+                · Non-PKP, Faktur Pajak tidak wajib.
+              </template>
             </p>
           </div>
 
@@ -1483,6 +1493,7 @@ function applyMasterDealerTax(dealer) {
 }
 
 const showMsiPkpDealerNota = computed(() => isMsiCompany.value && dealerTaxStatus.value?.isPkp === true);
+const isFakturRequired = computed(() => dealerTaxStatus.value?.isPkp === true && !(isMsiCompany.value && aiAnalysis.isRefundNoFaktur));
 
 const files = reactive({
   credit_note: null,
@@ -1562,6 +1573,7 @@ const aiAnalysis = reactive({
   dpProgramMismatch: false,
   fakturMismatch: false,
   fakturComparison: null,
+  isRefundNoFaktur: false,
   errorMsg: '',
 });
 
@@ -1711,10 +1723,12 @@ function clearDocumentAnalysis(docKey) {
     aiAnalysis.cnProgramMismatch = false;
     aiAnalysis.dpProgramName = '';
     aiAnalysis.dpProgramMismatch = false;
+    aiAnalysis.isRefundNoFaktur = false;
   }
   if (docKey === 'faktur') {
     aiAnalysis.fakturMismatch = false;
     aiAnalysis.fakturComparison = null;
+    aiAnalysis.isRefundNoFaktur = false;
   }
 }
 
@@ -2377,6 +2391,7 @@ async function handleSubmit() {
       aiAnalysis.dpProgramMismatch = !!preValResult.dp_program_mismatch;
       aiAnalysis.fakturMismatch = !!preValResult.faktur_mismatch;
       aiAnalysis.fakturComparison = preValResult.faktur_comparison || null;
+      aiAnalysis.isRefundNoFaktur = !!preValResult.is_refund_no_faktur;
 
       // Auto-adopt dealer name if user entered '-'
       if (preValResult.dealer_name && (!form.dealer_name.trim() || form.dealer_name.trim() === '-')) {
@@ -2558,6 +2573,7 @@ async function handleClearForm() {
     aiAnalysis.dpProgramMismatch = false;
     aiAnalysis.fakturMismatch = false;
     aiAnalysis.fakturComparison = null;
+    aiAnalysis.isRefundNoFaktur = false;
     isScanningDoc.credit_note = false;
     isScanningDoc.agreement = false;
     isScanningDoc.tax_invoice = false;

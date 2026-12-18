@@ -1214,6 +1214,31 @@ class ProgramSubmissionController extends Controller
     }
 
     /**
+     * Check whether matching MSI Data Program rows exempt Faktur Pajak (e.g. REFUND / BONUS / non-PPN rows).
+     *
+     * @param  array<string, mixed>  $formData
+     * @param  list<string>  $programNames
+     */
+    private function resolveMsiDpRequiresFaktur(Request $request, array $formData, array $programNames): ?bool
+    {
+        if (app(CompanyContext::class)->isLegacy()) {
+            return null;
+        }
+
+        $programs = $programNames !== []
+            ? $programNames
+            : (trim((string) ($formData['program_name'] ?? '')) !== '' ? [trim((string) $formData['program_name'])] : []);
+
+        return app(ProgramReconciliationService::class)->msiDataProgramRequiresFaktur(
+            $this->areaContext->resolve(),
+            app(BrandContext::class)->resolve(),
+            [$formData['id_real'] ?? null, $request->input('kode_bt')],
+            $formData['dealer_name'] ?? null,
+            $programs,
+        );
+    }
+
+    /**
      * Pre-validate uploaded files with AI before final form submission.
      */
     public function preValidateForm(Request $request): JsonResponse
@@ -1243,6 +1268,7 @@ class ProgramSubmissionController extends Controller
             }
             $formData['program_names'] = $programNames;
             $formData['auto_detect_programs'] = $autoDetectPrograms;
+            $formData['msi_dp_requires_faktur'] = $this->resolveMsiDpRequiresFaktur($request, $formData, $programNames);
         }
 
         $files = [
@@ -1405,6 +1431,7 @@ class ProgramSubmissionController extends Controller
             }
             $formData['program_names'] = $programNames;
             $formData['auto_detect_programs'] = $autoDetectPrograms;
+            $formData['msi_dp_requires_faktur'] = $this->resolveMsiDpRequiresFaktur($request, $formData, $programNames);
         }
 
         // 1. Inspect documents with AI first before storing or creating submission

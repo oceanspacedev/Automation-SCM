@@ -1035,6 +1035,27 @@ class ProgramReconciliationService
      */
     public function isPkp(DataProgram $dataProgram, ?ProgramSubmission $submission = null): bool
     {
+        // Khusus PT MSI: REFUND, BONUS, NON PKP, dan baris tanpa PPN (PPN=0, DPP Lain=0, PPh=0) tidak wajib Faktur Pajak
+        if ((int) $dataProgram->company_id !== 1) {
+            $msiSpec = DataProgram::resolveMsiTaxSpec($dataProgram->wajib_pajak, $dataProgram->msi_remark_ii);
+            if ($msiSpec !== null && ! $msiSpec['has_ppn']) {
+                return false;
+            }
+
+            if ((float) ($dataProgram->ppn ?? 0) <= 0) {
+                if (! empty($submission?->raw_data['inspection']['is_refund_no_faktur'])) {
+                    return false;
+                }
+
+                if ((float) ($dataProgram->dpp_lain ?? 0) <= 0
+                    && (float) ($dataProgram->nilai_pph ?? 0) <= 0
+                    && (float) ($dataProgram->net_pay ?? 0) > 0
+                ) {
+                    return false;
+                }
+            }
+        }
+
         $wp = strtoupper(trim((string) ($dataProgram->wajib_pajak ?? '')));
 
         // 1. Explicit NON-PKP overrides (e.g. BADAN NON, BADAN NON PKP, NON)
@@ -1057,6 +1078,46 @@ class ProgramReconciliationService
         }
 
         return false;
+    }
+
+    /**
+     * Check whether matching MSI Data Program rows for a store + selected program(s) exempt Faktur Pajak
+     * (returns false when every matching row is REFUND / BONUS / non-PPN, else null).
+     *
+     * @param  list<?string>  $storeCodes
+     * @param  list<string>  $programNames
+     */
+    public function msiDataProgramRequiresFaktur(
+        Area $area,
+        string $brand,
+        array $storeCodes,
+        ?string $dealerName,
+        array $programNames,
+    ): ?bool {
+        if (app(CompanyContext::class)->isLegacy()) {
+            return null;
+        }
+
+        $programs = array_values(array_unique(array_filter(array_map(
+            static fn (string $name): string => trim($name),
+            $programNames
+        ), static fn (string $name): bool => $name !== '')));
+
+        if ($programs === []) {
+            return null;
+        }
+
+        $matched = collect();
+        foreach ($programs as $programName) {
+            $matched = $matched->merge($this->findCandidateDataPrograms($area, $brand, $storeCodes, $dealerName, $programName));
+        }
+
+        $matched = $matched->unique('id')->values();
+        if ($matched->isEmpty()) {
+            return null;
+        }
+
+        return $matched->every(fn (DataProgram $dp): bool => ! $this->isPkp($dp)) ? false : null;
     }
 
     /**
@@ -1085,6 +1146,28 @@ class ProgramReconciliationService
      */
     public function isPkpFromSubmission(ProgramSubmission $submission): bool
     {
+        // Khusus PT MSI: pengajuan invoice REFUND / PPN Rp 0 tidak wajib Faktur Pajak walau Master Dealer PKP
+        if ((int) $submission->company_id !== 1) {
+            if (! empty($submission->raw_data['inspection']['is_refund_no_faktur'])) {
+                return false;
+            }
+
+            if (! $this->isValidUrl($submission->tax_invoice_url)
+                && blank($submission->no_faktur)
+                && (float) ($submission->ppn ?? 0) <= 0
+                && (float) ($submission->dpp_lain ?? 0) <= 0
+                && (float) ($submission->nilai_pph ?? 0) <= 0
+                && ((float) ($submission->net_pay ?? 0) > 0 || (float) ($submission->dpp ?? 0) > 0)
+            ) {
+                return false;
+            }
+
+            $matchedDp = $this->dataProgramForSubmission($submission);
+            if ($matchedDp !== null && ! $this->isPkp($matchedDp, $submission)) {
+                return false;
+            }
+        }
+
         $masterPkp = $this->masterPkpStatus($submission);
         if ($masterPkp !== null) {
             return $masterPkp;
