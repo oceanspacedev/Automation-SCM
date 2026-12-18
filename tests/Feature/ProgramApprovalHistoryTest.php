@@ -6,6 +6,7 @@ use App\Models\ArContact;
 use App\Models\DataProgram;
 use App\Models\User;
 use App\Services\DataProgramSyncService;
+use App\Services\WhatsAppService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
@@ -782,5 +783,41 @@ class ProgramApprovalHistoryTest extends TestCase
             && str_contains($request['message']['text'], '*Cek PPN:* 586239')
             && str_contains($request['message']['text'], '*Selisih PPN:* Rp 0')
             && str_contains($request['message']['text'], '*Note PPN:* PPN sesuai faktur pajak'));
+    }
+
+    public function test_all_data_program_whatsapp_notifications_include_no_po_sj_for_cv_top_and_msi(): void
+    {
+        $wa = app(WhatsAppService::class);
+        $url = 'https://contoh.test/dp/confirm/1';
+
+        $cvTopDp = $this->dataProgram([
+            'row_hash' => 'wa_po_sj_top',
+            'no_po_sj' => 'PO-TOP-001',
+            'status_potong_purchase' => 'BISA DI POTONG',
+        ]);
+        $msiDp = $this->dataProgram([
+            'company_id' => 2,
+            'brand' => 'tecno',
+            'row_hash' => 'wa_po_sj_msi',
+            'no_po_sj' => '2608023852',
+            'status_potong_purchase' => 'BISA DI POTONG',
+        ]);
+
+        foreach ([[$cvTopDp, 'PO-TOP-001'], [$msiDp, '2608023852']] as [$dp, $expectedPoSj]) {
+            $messages = [
+                $wa->buildDataProgramTaxCheckMessage($dp, $url, 'Tim Pajak'),
+                $wa->buildDataProgramCutInfoScmMessage($dp, 'Tim SCM'),
+                $wa->buildDataProgramCutInfoTelemarketingMessage($dp, 'Telemarketing'),
+                $wa->buildDataProgramApMessage($dp, 'Widiya'),
+                $wa->buildDataProgramScmMessage($dp, 'Tim SCM'),
+                $wa->buildDataProgramTransferRequestMessage($dp, $url, 'Tim SCM'),
+                $wa->buildDataProgramClaimTelemarketingMessage($dp, $url),
+                $wa->buildDataProgramClaimArMessage($dp, $url, 'Tim AR'),
+            ];
+
+            foreach ($messages as $message) {
+                $this->assertStringContainsString("*No. PO/SJ:* {$expectedPoSj}", $message);
+            }
+        }
     }
 }

@@ -222,7 +222,15 @@
 
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2 min-w-0 text-gray-500">
-                <span>{{ formatRole(user.role) }}</span>
+                <span class="inline-flex items-center gap-1">
+                  <span>{{ formatRole(user.role) }}</span>
+                  <span
+                    v-if="isUserCustomPermission(user)"
+                    class="px-1.5 py-0.5 rounded text-[10px] leading-none font-medium bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
+                  >
+                    Custom
+                  </span>
+                </span>
                 <span>·</span>
                 <select
                   v-if="canEdit && canManageUser(user) && companyModeOptions.length > 1"
@@ -343,7 +351,13 @@
 
               <!-- 4. Peran -->
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap text-gray-700">
-                {{ formatRole(user.role) }}
+                <span>{{ formatRole(user.role) }}</span>
+                <span
+                  v-if="isUserCustomPermission(user)"
+                  class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] leading-none font-medium bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30"
+                >
+                  Custom
+                </span>
               </td>
 
               <!-- 5. Akses Perusahaan (1 klik ubah langsung bila punya akses multi-perusahaan) -->
@@ -437,9 +451,14 @@
       v-if="isModalOpen"
       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs"
     >
-      <div class="bg-white rounded-xl max-w-lg w-full p-5 shadow-lg border border-gray-200 space-y-3.5">
+      <div
+        :class="[
+          'bg-white rounded-xl w-full shadow-lg border border-gray-200 max-h-[90vh] flex flex-col overflow-hidden',
+          showUserPermissionsEditor ? 'max-w-2xl' : 'max-w-lg',
+        ]"
+      >
         <!-- Header Modal -->
-        <div class="flex items-center justify-between border-b border-gray-200 pb-2.5">
+        <div class="flex items-center justify-between border-b border-gray-200 px-5 py-3.5 shrink-0">
           <h3 class="text-sm font-bold text-gray-950">
             {{ isEditMode ? 'Edit Pengguna' : 'Tambah Pengguna' }}
           </h3>
@@ -453,7 +472,8 @@
         </div>
 
         <!-- Form Body -->
-        <form @submit.prevent="submitUserForm" class="space-y-3 text-xs">
+        <form @submit.prevent="submitUserForm" class="flex flex-col min-h-0 flex-1 text-xs">
+          <div class="overflow-y-auto px-5 py-3.5 space-y-3">
           <div v-if="formError" class="p-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
             {{ formError }}
           </div>
@@ -563,8 +583,87 @@
             </label>
           </div>
 
+          <!-- Hak Akses Per User (Khusus CV TOP SELULAR) -->
+          <div v-if="isCvTop && (userForm.company_slugs || []).includes('top')" class="pt-1 space-y-1.5">
+            <p v-if="userForm.role === 'admin'" class="text-[11px] text-gray-500">
+              Role Admin selalu mengikuti hak akses penuh dari menu Role Permission.
+            </p>
+            <template v-else>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <label class="font-medium text-gray-700">Hak Akses Modul</label>
+                  <span
+                    :class="[
+                      'px-1.5 py-0.5 rounded text-[10px] leading-none font-medium border',
+                      userForm.has_custom_permissions
+                        ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30'
+                        : 'bg-gray-100 text-gray-600 border-gray-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+                    ]"
+                  >
+                    {{ userForm.has_custom_permissions ? 'Khusus user ini' : 'Default peran' }}
+                  </span>
+                </div>
+                <button
+                  v-if="userForm.has_custom_permissions"
+                  type="button"
+                  @click="resetUserPermissionsToRoleDefault"
+                  class="text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400 cursor-pointer"
+                >
+                  Reset ke default peran
+                </button>
+              </div>
+
+              <div class="rounded-lg border border-gray-200 bg-white overflow-x-auto">
+                <table class="w-full min-w-[420px] table-fixed text-xs">
+                  <thead class="border-b border-gray-200 bg-gray-50 text-gray-500">
+                    <tr>
+                      <th class="w-[44%] px-2.5 py-2 text-left font-medium">Modul</th>
+                      <th class="px-1.5 py-2 font-medium text-center">Lihat</th>
+                      <th class="px-1.5 py-2 font-medium text-center">Tambah</th>
+                      <th class="px-1.5 py-2 font-medium text-center">Edit</th>
+                      <th class="px-1.5 py-2 font-medium text-center">Hapus</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <template v-for="group in permissionGroups" :key="group.label">
+                      <tr class="border-b border-gray-100 bg-gray-50/50">
+                        <th colspan="5" class="px-2.5 py-1.5 text-left text-[10px] font-medium uppercase tracking-wider text-gray-400">
+                          {{ group.label }}
+                        </th>
+                      </tr>
+                      <tr
+                        v-for="mod in group.modules"
+                        :key="mod.key"
+                        class="border-b border-gray-100 last:border-0 hover:bg-gray-50/50"
+                      >
+                        <td class="px-2.5 py-1.5 text-gray-700">{{ mod.label }}</td>
+                        <td v-for="action in permissionActions" :key="action.key" class="px-1.5 py-1.5 text-center">
+                          <input
+                            v-if="action.key === 'view' || mod.transaction || mod.key.startsWith('master_')"
+                            type="checkbox"
+                            :checked="hasFormPermission(mod.key, action.key)"
+                            :disabled="action.key !== 'view' && !hasFormPermission(mod.key, 'view')"
+                            @change="setFormPermission(mod.key, action.key, $event.target.checked)"
+                            :aria-label="action.label + ' ' + mod.label"
+                            class="size-3.5 rounded border-gray-300 accent-blue-600 focus:ring-blue-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                          />
+                          <span v-else class="text-gray-300" aria-label="Tidak tersedia">—</span>
+                        </td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+
+              <p class="text-[11px] text-gray-500">
+                Acuan awal mengikuti Role Permission. Ubah centang bila ingin mengatur akses khusus user ini.
+              </p>
+            </template>
+          </div>
+          </div>
+
           <!-- Actions Button -->
-          <div class="pt-2 flex items-center justify-end gap-2 border-t border-gray-100">
+          <div class="px-5 py-3 flex items-center justify-end gap-2 border-t border-gray-100 shrink-0 bg-white">
             <button
               type="button"
               @click="isModalOpen = false"
@@ -643,7 +742,43 @@ import {
   Trash2 as Trash2Icon,
 } from 'lucide-vue-next';
 
-const { user: currentUser, canEdit , canCreate, canDelete } = useAuth();
+const { user: currentUser, canEdit, canCreate, canDelete, checkAuth } = useAuth();
+const isCvTop = companySlug === 'top';
+
+const permissionActions = [
+  { key: 'view', label: 'Lihat' },
+  { key: 'create', label: 'Tambah' },
+  { key: 'edit', label: 'Edit' },
+  { key: 'delete', label: 'Hapus' },
+];
+
+const permissionGroups = [
+  {
+    label: 'Transaksi',
+    modules: [
+      { key: 'drafts', label: 'Draft', transaction: true },
+      { key: 'invoices', label: 'Invoice', transaction: true },
+      { key: 'data_program', label: 'Data Program', transaction: true },
+      { key: 'form_program', label: 'Form Program', transaction: true },
+    ],
+  },
+  {
+    label: 'Riwayat',
+    modules: [
+      { key: 'riwayat_program', label: 'Riwayat Program & Approval' },
+      { key: 'email_logs', label: 'Riwayat Email' },
+    ],
+  },
+  {
+    label: 'Master Data',
+    modules: [
+      { key: 'master_program', label: 'Master Program' },
+      { key: 'master_dealer', label: 'Master Dealer' },
+      { key: 'master_customer', label: 'Master Badan Usaha' },
+      { key: 'master_user', label: 'Master User' },
+    ],
+  },
+];
 
 // Daftar hak akses & bawaan per peran; diganti dengan daftar dari server (User::AVAILABLE_PERMISSIONS) saat data dimuat
 const permissionList = ref({
@@ -707,11 +842,47 @@ const userForm = ref({
   email: '',
   whatsapp: '',
   role: 'scm',
+  has_custom_permissions: false,
   permissions: [],
   company_slugs: [companySlug],
   password: '',
   is_active: true,
 });
+
+const showUserPermissionsEditor = computed(() =>
+  isCvTop && userForm.value.role !== 'admin' && (userForm.value.company_slugs || []).includes('top')
+);
+
+const isUserCustomPermission = (user) =>
+  isCvTop && Boolean(user?.has_custom_permissions) && user?.role !== 'admin' && userCompanySlugs(user).includes('top');
+
+const formPermissionKey = (module, action) => (action === 'view' ? module : `${module}_${action}`);
+
+const hasFormPermission = (module, action) =>
+  userForm.value.permissions.includes(formPermissionKey(module, action));
+
+const setFormPermission = (module, action, enabled) => {
+  const next = new Set(userForm.value.permissions);
+  const key = formPermissionKey(module, action);
+  if (enabled) {
+    next.add(key);
+  } else {
+    next.delete(key);
+    if (action === 'view') {
+      next.delete(`${module}_create`);
+      next.delete(`${module}_edit`);
+      next.delete(`${module}_delete`);
+    }
+  }
+  userForm.value.permissions = [...next];
+  userForm.value.has_custom_permissions = true;
+};
+
+const resetUserPermissionsToRoleDefault = () => {
+  const defaults = roleDefaults.value[userForm.value.role] || [];
+  userForm.value.permissions = [...defaults];
+  userForm.value.has_custom_permissions = false;
+};
 
 // Delete Modal State
 const userToDelete = ref(null);
@@ -882,6 +1053,7 @@ const handleRoleChange = () => {
   if (defaults) {
     userForm.value.permissions = [...defaults];
   }
+  userForm.value.has_custom_permissions = false;
   if (!isEditMode.value && userForm.value.role === 'admin') {
     const allSlugs = (availableCompanies.value || []).map((c) => c.slug);
     if (allSlugs.length) {
@@ -940,7 +1112,8 @@ const openCreateModal = () => {
     email: '',
     whatsapp: '',
     role: 'scm',
-    permissions: [...roleDefaults.value.scm],
+    has_custom_permissions: false,
+    permissions: [...(roleDefaults.value.scm || [])],
     company_slugs: defaultSlugs,
     password: '',
     is_active: true,
@@ -953,12 +1126,14 @@ const openEditModal = (user) => {
   isEditMode.value = true;
   formError.value = '';
 
-  // Resolve user permissions or fallback to role defaults
+  const isCustom = isUserCustomPermission(user);
   let perms = [];
-  if (Array.isArray(user.permissions)) {
+  if (isCustom && Array.isArray(user.permissions)) {
     perms = [...user.permissions];
   } else if (roleDefaults.value[user.role]) {
     perms = [...roleDefaults.value[user.role]];
+  } else if (Array.isArray(user.effective_permissions)) {
+    perms = [...user.effective_permissions];
   }
 
   userForm.value = {
@@ -967,6 +1142,7 @@ const openEditModal = (user) => {
     email: user.email || '',
     whatsapp: user.whatsapp || '',
     role: user.role || 'scm',
+    has_custom_permissions: isCustom,
     permissions: perms,
     company_slugs: [...userCompanySlugs(user)],
     password: '',
@@ -980,9 +1156,18 @@ const submitUserForm = async () => {
   isSaving.value = true;
   formError.value = '';
   try {
-    const { permissions, ...payload } = userForm.value;
+    const { permissions, has_custom_permissions, ...payload } = userForm.value;
+    if (showUserPermissionsEditor.value) {
+      payload.has_custom_permissions = Boolean(has_custom_permissions);
+      if (payload.has_custom_permissions) {
+        payload.permissions = [...permissions];
+      }
+    }
     if (isEditMode.value) {
       await axios.put(`/api/users/${userForm.value.id}`, payload);
+      if (userForm.value.id === currentUser.value?.id) {
+        await checkAuth();
+      }
     } else {
       await axios.post('/api/users', payload);
     }

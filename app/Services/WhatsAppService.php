@@ -904,6 +904,7 @@ class WhatsAppService
         $salesName = $submission->sales_name ?: '-';
         $cekDokumen = $submission->cek_dokumen ?: 'LENGKAP';
         $netPayFormatted = 'Rp '.number_format($submission->net_pay ?? 0, 0, ',', '.');
+        $noPoSj = app(ProgramReconciliationService::class)->dataProgramForSubmission($submission)?->no_po_sj ?: '-';
 
         $lines = [
             '*PEMBERITAHUAN KLAIM BISA DIPOTONG (INFO TELEMARKETING)*',
@@ -916,6 +917,7 @@ class WhatsAppService
             "*Program:* {$programName}",
             "*Sales:* {$salesName}",
             "*Nominal Potongan (Net Pay):* {$netPayFormatted}",
+            "*No. PO/SJ:* {$noPoSj}",
             "*Status Dokumen:* {$cekDokumen}",
             '*Status Purchase:* BISA DI POTONG',
             '',
@@ -944,6 +946,7 @@ class WhatsAppService
         $salesName = $submission->sales_name ?: '-';
         $cekDokumen = $submission->cek_dokumen ?: 'LENGKAP';
         $netPayFormatted = 'Rp '.number_format($submission->net_pay ?? 0, 0, ',', '.');
+        $noPoSj = app(ProgramReconciliationService::class)->dataProgramForSubmission($submission)?->no_po_sj ?: '-';
 
         $lines = [
             '*PEMBERITAHUAN KLAIM TELAH DISETUJUI DEALER (UNTUK TIM AR)*',
@@ -956,6 +959,7 @@ class WhatsAppService
             "*Program:* {$programName}",
             "*Sales:* {$salesName}",
             "*Nominal Potongan (Net Pay):* {$netPayFormatted}",
+            "*No. PO/SJ:* {$noPoSj}",
             "*Status Dokumen:* {$cekDokumen}",
             '*Status Klaim:* DEALER SETUJU DIPOTONG',
             '',
@@ -1531,6 +1535,7 @@ class WhatsAppService
             '*PPN:* '.$rupiah($dp->ppn),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '*Net Pay:* '.$rupiah($dp->net_pay),
+            '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
         ];
 
         if ($settled) {
@@ -1582,6 +1587,7 @@ class WhatsAppService
             '*PPN:* '.$rupiah($dp->ppn),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '*Net Pay:* '.$rupiah($dp->net_pay),
+            '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
             $refLabel.($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
             '',
             '_Pesan otomatis dari Sistem SCM_',
@@ -1617,6 +1623,7 @@ class WhatsAppService
             '*PPN:* '.$rupiah($dp->ppn),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '*Net Pay:* '.$rupiah($dp->net_pay),
+            '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
             $refLabel.($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
             '',
             '_Pesan otomatis dari Sistem SCM_',
@@ -1646,6 +1653,7 @@ class WhatsAppService
             '*Region:* '.($dp->region ?: ($dp->big_region ?: '-')),
             '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
             '*Net Pay:* '.$rupiah($dp->net_pay),
+            '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
             ($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsiCut ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ')).($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '',
@@ -1689,6 +1697,7 @@ class WhatsAppService
             '*Region:* '.($dp->region ?: ($dp->big_region ?: '-')),
             '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
             '*Net Pay:* '.$rupiah($dp->net_pay),
+            '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
             ...($isPreCutMsi
                 ? ($dp->no_faktur_pajak ? ['*No. Faktur Pajak:* '.$dp->no_faktur_pajak] : [])
                 : [($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsiCut ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ')).($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-')]),
@@ -1727,6 +1736,7 @@ class WhatsAppService
             '*Program:* '.($dp->program_name ?: ($dp->program ?: '-')),
             '*Sales:* '.($dp->sales_person ?: '-'),
             '*Nominal Transfer (Net Pay):* '.$rupiah($dp->net_pay),
+            '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
             '*Bank:* '.($dp->bank ?: '-'),
             '*No. Rekening:* '.($dp->norek ?: '-'),
             '*Atas Nama:* '.($dp->namrek ?: '-'),
@@ -1777,6 +1787,7 @@ class WhatsAppService
                 "*Program:* {$programName}",
                 "*Sales:* {$salesName}",
                 "*Nominal Klaim (Net Pay):* {$netPayFormatted}",
+                '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
                 '*Status Dokumen:* '.($dp->cek_dokumen ?: 'BELUM DI-UPLOAD'),
                 '',
                 'Mohon segera pastikan dokumen fisik telah ditandatangani & dicap basah oleh dealer, lalu unggah dokumen melalui tautan formulir berikut:',
@@ -1807,6 +1818,7 @@ class WhatsAppService
             "*Program:* {$programName}",
             "*Sales:* {$salesName}",
             "*Nominal Potongan (Net Pay):* {$netPayFormatted}",
+            '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
             "*Status Dokumen:* {$cekDokumen}",
             '*Status Purchase:* BISA DI POTONG',
             '',
@@ -1848,6 +1860,7 @@ class WhatsAppService
             "*Sales:* {$salesName}",
             ...((int) $dp->company_id !== 1 ? ["*{$pph['label']}:* {$pph['formatted']}"] : []),
             "*Nominal Potongan (Net Pay):* {$netPayFormatted}",
+            '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
             '*Status Telemarketing:* DEALER SETUJU (PROSES AR)',
             '',
             'Mohon diproses pemotongan pada tagihan dealer. Jika sudah selesai dipotong, silakan klik tautan di bawah ini:',
