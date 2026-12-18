@@ -621,7 +621,7 @@
                 </div>
 
                 <div>
-                  <label class="block font-medium text-gray-700 mb-1">Status Potong Purchase</label>
+                  <label class="block font-medium text-gray-700 mb-1">{{ isMsi ? 'Keterangan Approval' : 'Status Potong Purchase' }}</label>
                   <select
                     v-model="form.status_potong_purchase"
                     class="w-full h-8.5 px-2.5 rounded-lg border border-gray-300 text-xs text-gray-900 bg-white focus:outline-none focus:ring-1 focus:ring-gray-900 focus:border-gray-900 transition cursor-pointer"

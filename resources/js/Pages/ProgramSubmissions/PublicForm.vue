@@ -821,7 +821,7 @@
               DOKUMEN CREDIT NOTE/INVOICE <span class="text-rose-500">*</span>
             </label>
             <p class="text-xs text-gray-500">
-              <template v-if="showMsiPkpDealerNota">
+              <template v-if="showMsiDealerNota">
                 Upload Invoice / Credit Note dari MSI (1 file PDF/gambar, maks 15 MB). Dokumen ini yang akan dibaca oleh analisis AI.
               </template>
               <template v-else>
@@ -899,22 +899,24 @@
             <span>{{ validationErrors.credit_note }}</span>
           </div>
 
-          <!-- Upload ke-2 KHUSUS MSI + PKP: Nota / Invoice dari Dealer (digabung ke 1 PDF, AI tetap analisis CN MSI) -->
+          <!-- Upload ke-2 KHUSUS MSI (PKP & Non-PKP): Dokumen Invoice Toko / Nota Dealer (digabung ke 1 PDF, AI tetap analisis CN MSI) -->
           <div
-            v-if="showMsiPkpDealerNota"
+            v-if="showMsiDealerNota"
             class="mt-4 pt-4 border-t border-dashed border-gray-200 space-y-3"
           >
             <div class="space-y-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <label class="block text-xs sm:text-sm font-medium text-gray-900">
-                  NOTA / INVOICE DARI DEALER (PKP)
+                  {{ dealerTaxStatus?.isPkp ? 'NOTA / INVOICE DARI DEALER (PKP)' : 'DOKUMEN INVOICE TOKO' }}
                 </label>
                 <span class="text-[11px] font-normal text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
                   Opsional
                 </span>
               </div>
               <p class="text-xs text-gray-500">
-                Upload PDF atau gambar nota dealer (bisa lebih dari 1 file).
+                {{ dealerTaxStatus?.isPkp
+                  ? 'Upload PDF atau gambar nota dealer (bisa lebih dari 1 file).'
+                  : 'Upload PDF atau gambar dokumen invoice dari toko (bisa lebih dari 1 file).' }}
               </p>
             </div>
 
@@ -944,7 +946,7 @@
                   type="button"
                   @click="removeDealerCnFile(idx)"
                   class="p-1 text-gray-400 hover:text-rose-600 rounded-md transition cursor-pointer shrink-0"
-                  title="Hapus nota ini"
+                  title="Hapus file ini"
                 >
                   <XIcon class="w-4 h-4" />
                 </button>
@@ -957,7 +959,11 @@
               class="h-9 px-4 inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-medium text-gray-700 shadow-2xs transition cursor-pointer"
             >
               <UploadCloudIcon class="w-4 h-4 text-gray-500" />
-              <span>{{ files.dealer_credit_notes.length > 0 ? 'Tambah file nota lain' : 'Tambahkan nota dealer' }}</span>
+              <span>
+                {{ dealerTaxStatus?.isPkp
+                  ? (files.dealer_credit_notes.length > 0 ? 'Tambah file nota lain' : 'Tambahkan nota dealer')
+                  : (files.dealer_credit_notes.length > 0 ? 'Tambah file invoice toko lain' : 'Tambahkan invoice toko') }}
+              </span>
             </button>
           </div>
         </div>
@@ -1486,13 +1492,9 @@ function applyMasterDealerTax(dealer) {
   dealerTaxStatus.value = typeof dealer?.is_pkp === 'boolean'
     ? { npwpType: dealer.npwp_type, isPkp: dealer.is_pkp }
     : null;
-  if (dealer?.is_pkp !== true) {
-    files.dealer_credit_notes = [];
-    if (dealerCnFileInputRef.value) dealerCnFileInputRef.value.value = '';
-  }
 }
 
-const showMsiPkpDealerNota = computed(() => isMsiCompany.value && dealerTaxStatus.value?.isPkp === true);
+const showMsiDealerNota = computed(() => isMsiCompany.value);
 const isFakturRequired = computed(() => dealerTaxStatus.value?.isPkp === true && !(isMsiCompany.value && aiAnalysis.isRefundNoFaktur));
 
 const files = reactive({
@@ -2325,7 +2327,7 @@ async function handleSubmit() {
     return;
   }
 
-  if (showMsiPkpDealerNota.value && files.dealer_credit_notes.length > 0) {
+  if (showMsiDealerNota.value && files.dealer_credit_notes.length > 0) {
     const duplicateWithOtherSlot = files.dealer_credit_notes.find(nota =>
       [files.credit_note, files.agreement, files.tax_invoice].some(
         other => other && nota.name === other.name && nota.size === other.size
@@ -2334,8 +2336,8 @@ async function handleSubmit() {
     if (duplicateWithOtherSlot) {
       isSubmitting.value = false;
       openValidationModal({
-        title: 'File Nota Dealer Sama',
-        message: `File "${duplicateWithOtherSlot.name}" sama persis dengan dokumen di slot lain. Silakan unggah nota/invoice asli dari dealer yang berbeda.`,
+        title: 'File Invoice Toko Sama',
+        message: `File "${duplicateWithOtherSlot.name}" sama persis dengan dokumen di slot lain. Silakan unggah dokumen invoice toko yang berbeda.`,
         details: [],
       });
       return;
@@ -2458,19 +2460,20 @@ async function handleSubmit() {
     }
   }
 
-  if (showMsiPkpDealerNota.value && files.credit_note && files.dealer_credit_notes.length > 0) {
+  if (showMsiDealerNota.value && files.credit_note && files.dealer_credit_notes.length > 0) {
     try {
-      submitProgressText.value = 'Menggabungkan Invoice MSI & Nota Dealer...';
+      submitProgressText.value = 'Menggabungkan Dokumen CN & Invoice Toko...';
       const safeDealer = (form.dealer_name || 'DEALER').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'DEALER';
+      const mergedPrefix = dealerTaxStatus.value?.isPkp ? 'CN_PKP' : 'CN_TOKO';
       const combinedPdf = await mergeDocumentsToPdf(
         [files.credit_note, ...files.dealer_credit_notes],
-        `CN_PKP_${safeDealer}.pdf`
+        `${mergedPrefix}_${safeDealer}.pdf`
       );
       if (combinedPdf.size > 30 * 1024 * 1024) {
         isSubmitting.value = false;
         openValidationModal({
           title: 'Ukuran File Gabungan Terlalu Besar',
-          message: 'Total ukuran PDF gabungan Invoice MSI + Nota Dealer melebihi 30 MB. Harap perkecil ukuran gambar atau PDF nota terlebih dahulu.',
+          message: 'Total ukuran PDF gabungan Invoice MSI + Invoice Toko melebihi 30 MB. Harap perkecil ukuran gambar atau PDF terlebih dahulu.',
           details: [],
         });
         return;
@@ -2481,8 +2484,8 @@ async function handleSubmit() {
     } catch (mergeErr) {
       isSubmitting.value = false;
       openValidationModal({
-        title: 'Gagal Menggabungkan Dokumen CN & Nota Dealer',
-        message: mergeErr?.message || 'Tidak dapat menggabungkan Invoice MSI dengan Nota Dealer menjadi 1 PDF.',
+        title: 'Gagal Menggabungkan Dokumen CN & Invoice Toko',
+        message: mergeErr?.message || 'Tidak dapat menggabungkan Dokumen CN dengan Invoice Toko menjadi 1 PDF.',
         details: [],
       });
       return;

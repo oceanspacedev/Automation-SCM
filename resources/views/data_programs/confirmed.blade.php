@@ -58,6 +58,7 @@
             ['label' => 'SUDAH DICEK PAJAK', 'tone' => 'emerald'],
         ],
         'kembalikan_ke_ar' => ['Klaim dikembalikan ke Tim AR', 'Status pemotongan telah dibatalkan dan pengajuan dikembalikan ke antrean Tim AR untuk ditinjau ulang.', ['label' => 'DIKEMBALIKAN KE AR', 'tone' => 'amber']],
+        'tolak_pajak' => ['Klaim ditolak & diminta ajukan ulang', 'Keterangan Approval diubah menjadi REJECT & AJUKAN ULANG. Setelah diajukan ulang, proses approval akan kembali ke tahap DICEK PAJAK.', ['label' => 'REJECT & AJUKAN ULANG', 'tone' => 'rose']],
         default => ['Klaim ditunda', 'Status dicatat sebagai pending. Tawarkan kembali pada pesanan dealer berikutnya.', ['label' => 'PENDING DEALER', 'tone' => 'gray']],
     };
 
@@ -97,6 +98,9 @@
                     [$apNotification ?? null, 'Hasil terkirim ke WhatsApp Tim AP', 'WhatsApp ke Tim AP gagal terkirim', 'Cek pajak tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
                     [$telemarketingCutNotification ?? null, 'Info transfer terkirim ke WhatsApp Telemarketing', 'Info transfer ke Telemarketing gagal terkirim', 'Cek pajak tetap tersimpan. Bisa dikirim ulang dari menu Riwayat Approval.'],
                 ]),
+        'tolak_pajak' => [
+            [$telemarketingRejectNotification ?? null, 'Info penolakan terkirim ke WhatsApp Telemarketing', 'Info penolakan ke Telemarketing gagal terkirim', 'Status penolakan tetap tersimpan di Data Program dan Riwayat Approval.'],
+        ],
         default => [],
     };
     $rows = [['label' => 'Program', 'value' => $dp->program_name ?: $dp->program, 'sub' => preg_replace('/^periode\s+/i', '', (string) $dp->periode), 'wide' => true]];
@@ -121,6 +125,9 @@
     }
     if ($action === 'kembalikan_ke_ar') {
         $rows[] = ['label' => 'Alasan Pengembalian', 'value' => $alasan ?? '-', 'wide' => true];
+    }
+    if ($action === 'tolak_pajak') {
+        $rows[] = ['label' => 'Alasan Penolakan', 'value' => $alasan ?? '-', 'wide' => true];
     }
     $rows[] = ['label' => $isTransfer ? 'Nominal Transfer' : 'Nominal Potongan', 'value' => $rupiah($dp->net_pay), 'strong' => true];
     if ($action === 'setuju_transfer') {

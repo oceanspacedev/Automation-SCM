@@ -12,6 +12,7 @@
         'emerald' => ['text-emerald-700 bg-emerald-50 ring-emerald-200/70', 'bg-emerald-500'],
         'blue' => ['text-[#1257c2] bg-blue-50 ring-blue-200/70', 'bg-[#1769e0]'],
         'amber' => ['text-amber-700 bg-amber-50 ring-amber-200/70', 'bg-amber-500'],
+        'rose' => ['text-rose-700 bg-rose-50 ring-rose-200/70', 'bg-rose-500'],
         'gray' => ['text-gray-600 bg-gray-100 ring-gray-200/70', 'bg-gray-400'],
     ];
     [$statusBadge, $statusDot] = $tones[$status['tone']] ?? $tones['gray'];

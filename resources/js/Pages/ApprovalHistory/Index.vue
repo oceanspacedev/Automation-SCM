@@ -551,6 +551,12 @@ const availableRollbackTargets = computed(() => {
     ];
   }
 
+  if (currentStage === 'tax_rejected') {
+    return [
+      { value: 'waiting_tax', label: 'Ajukan Ulang ke Tim Pajak (DICEK PAJAK)' },
+    ];
+  }
+
   return [];
 });
 
@@ -560,6 +566,9 @@ const canRollback = computed(() => availableRollbackTargets.value.length > 0);
 // Tim SCM, info potong ke Tim SCM, dan hasil cek PPh ke Tim AP bila belum terkirim
 const resendActions = computed(() => {
   const actions = [];
+  if (detail.value?.stage === 'tax_rejected') {
+    actions.push({ endpoint: 'send-wa-tax', label: 'Ajukan Ulang ke Tim Pajak' });
+  }
   if (detail.value?.stage === 'waiting_tax' || detail.value?.stage === 'cut') {
     actions.push({ endpoint: 'send-wa-tax', label: 'Kirim WA ke Tim Pajak' });
   }
@@ -647,7 +656,11 @@ const STEP_SHORT_LABELS = {
   ap: 'Info ke AP',
   scm: 'Hasil ke SCM',
 };
-const shortLabel = (step) => (step.state === 'postponed' ? 'Ditunda dealer' : STEP_SHORT_LABELS[step.key] || step.label);
+const shortLabel = (step) => {
+  if (step.state === 'postponed') return 'Ditunda dealer';
+  if (step.key === 'tax_check' && step.state === 'failed') return 'Reject Pajak';
+  return STEP_SHORT_LABELS[step.key] || step.label;
+};
 const stepTooltip = (step) => [step.label, displayName(step.person), stepTime(step, true)].filter(Boolean).join(' · ');
 
 const STEP_STATE_LABELS = {
@@ -658,6 +671,7 @@ const STEP_STATE_LABELS = {
   postponed: 'Ditunda',
 };
 const stepStateLabel = (step) => {
+  if (step.key === 'tax_check' && step.state === 'failed') return 'Ditolak (Ajukan Ulang)';
   if (step.state === 'done' && !step.at && !step.date && step.key !== 'ready') return 'Selesai · waktu tidak tercatat';
   return STEP_STATE_LABELS[step.state] || step.state;
 };
@@ -681,9 +695,9 @@ const stepLabelClass = (state) => ({
 
 // Mode gelap: latar transparan berwarna, teks lebih terang, cincin redup (amber & emerald diatur di app.css)
 const stageBadgeClass = (value) => ({
-  waiting_tax: 'bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/30',
-  waiting_telemarketing: 'bg-gray-50 text-gray-600 ring-gray-200 dark:ring-slate-700',
   waiting_tax: 'bg-teal-50 text-teal-700 ring-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:ring-teal-500/30',
+  tax_rejected: 'bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30',
+  waiting_telemarketing: 'bg-gray-50 text-gray-600 ring-gray-200 dark:ring-slate-700',
   waiting_approval: 'bg-amber-50 text-amber-700 ring-amber-200 dark:ring-amber-500/30',
   postponed: 'bg-orange-50 text-orange-700 ring-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30',
   approved: 'bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30',

@@ -537,6 +537,125 @@ class MsiMultiProgramSubmissionTest extends TestCase
             ->assertJsonValidationErrors(['merged_credit_note_file']);
     }
 
+    public function test_msi_non_pkp_stores_merged_cn_and_dealer_invoice_while_ai_analyzes_only_msi_invoice(): void
+    {
+        Storage::fake('public');
+        Cache::flush();
+        config([
+            'services.openai_compatible.api_key' => 'test-key',
+            'services.openai_compatible.base_url' => 'https://ai.test/v1',
+            'services.wag.token' => 'fake-wag-token',
+        ]);
+
+        app(CompanyContext::class)->run(2, function (): void {
+            Dealer::create([
+                'brand' => 'tecno',
+                'region' => 'RIAU',
+                'kode_bt' => '320.888',
+                'dealer_name' => 'TOKO NON PKP JAYA',
+                'email' => 'nonpkp@contoh.test',
+                'npwp_type' => 'NON PKP',
+                'is_active' => true,
+            ]);
+            DataProgram::create([
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'kode_bt' => '320.888',
+                'dealer_name' => 'TOKO NON PKP JAYA',
+                'program_name' => 'PROGRAM NON PKP TEST',
+                'region' => 'RIAU',
+                'wajib_pajak' => 'NON PKP',
+                'incentive' => 500000,
+                'dpp' => 500000,
+                'ppn' => 0,
+                'nilai_pph' => 12500,
+                'net_pay' => 487500,
+                'row_hash' => sha1('msi-non-pkp-merged-test'),
+            ]);
+        });
+
+        Http::fake([
+            'https://ai.test/v1/chat/completions' => Http::response([
+                'choices' => [[
+                    'message' => [
+                        'content' => json_encode([
+                            'is_clean' => true,
+                            'has_swapped' => false,
+                            'has_merged' => false,
+                            'has_invalid' => false,
+                            'dealer_name' => 'TOKO NON PKP JAYA',
+                            'cn_program_name' => 'PROGRAM NON PKP TEST',
+                            'financial' => [
+                                'incentive' => 500000,
+                                'dpp' => 500000,
+                                'ppn' => 0,
+                                'nilai_pph' => 12500,
+                                'net_pay' => 487500,
+                            ],
+                            'cn_items' => [[
+                                'program_name' => 'PROGRAM NON PKP TEST',
+                                'incentive' => 500000,
+                                'dpp' => 500000,
+                                'ppn' => 0,
+                                'nilai_pph' => 12500,
+                                'net_pay' => 487500,
+                            ]],
+                            'doc_validation' => [
+                                'cn' => ['status' => 'valid', 'actual_type' => 'cn', 'message' => 'OK'],
+                            ],
+                        ]),
+                    ],
+                ]],
+            ], 200),
+            '*' => Http::response(['success' => true], 200),
+        ]);
+
+        $msiInvoiceBytes = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n% MSI_NON_PKP_CN_ONLY\n%%EOF\n";
+        $msiInvoicePdf = UploadedFile::fake()->createWithContent('msi-non-pkp-cn.pdf', $msiInvoiceBytes);
+        $mergedPdfBytes = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n% MERGED_NON_PKP_CN_PLUS_INVOICE_TOKO\n%%EOF\n";
+        $mergedPdf = UploadedFile::fake()->createWithContent('CN_TOKO_TOKO_NON_PKP_JAYA.pdf', $mergedPdfBytes);
+
+        $res = $this->postJson('/api/program-submissions/submit-form', [
+            'program_names' => ['PROGRAM NON PKP TEST'],
+            'region' => 'RIAU',
+            'id_real' => '320.888',
+            'dealer_name' => 'TOKO NON PKP JAYA',
+            'sales_name' => 'SALES TEST',
+            'is_pkp' => '0',
+            'credit_note_file' => $msiInvoicePdf,
+            'merged_credit_note_file' => $mergedPdf,
+            'dealer_credit_notes_count' => 1,
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno']);
+
+        $res->assertOk()
+            ->assertJsonPath('success', true);
+
+        // AI receives only the MSI CN file, never the merged invoice toko PDF
+        Http::assertSent(function ($request) use ($msiInvoiceBytes, $mergedPdfBytes): bool {
+            if (! str_contains($request->url(), 'chat/completions')) {
+                return false;
+            }
+            $body = $request->body();
+
+            return str_contains($body, base64_encode($msiInvoiceBytes))
+                && ! str_contains($body, base64_encode($mergedPdfBytes));
+        });
+
+        app(CompanyContext::class)->run(2, function () use ($mergedPdfBytes): void {
+            $submission = ProgramSubmission::query()
+                ->where('brand', 'tecno')
+                ->where('dealer_name', 'TOKO NON PKP JAYA')
+                ->firstOrFail();
+
+            $this->assertTrue((bool) ($submission->raw_data['has_dealer_nota_merged'] ?? false));
+            $this->assertSame(1, $submission->raw_data['dealer_credit_notes_count'] ?? null);
+
+            $relativePath = ltrim(str_replace(url('storage').'/', '', (string) $submission->credit_note_url), '/');
+            Storage::disk('public')->assertExists($relativePath);
+            $this->assertSame($mergedPdfBytes, Storage::disk('public')->get($relativePath));
+        });
+    }
+
     public function test_msi_potong_selected_in_form_routes_directly_to_ar_without_telemarketing_while_cv_top_is_untouched(): void
     {
         Storage::fake('public');
