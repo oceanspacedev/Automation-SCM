@@ -583,8 +583,8 @@
             </label>
           </div>
 
-          <!-- Hak Akses Per User (Khusus CV TOP SELULAR) -->
-          <div v-if="isCvTop && (userForm.company_slugs || []).includes('top')" class="pt-1 space-y-1.5">
+          <!-- Hak Akses Per User (CV TOP & PT MSI) -->
+          <div class="pt-1 space-y-1.5">
             <p v-if="userForm.role === 'admin'" class="text-[11px] text-gray-500">
               Role Admin selalu mengikuti hak akses penuh dari menu Role Permission.
             </p>
@@ -743,7 +743,6 @@ import {
 } from 'lucide-vue-next';
 
 const { user: currentUser, canEdit, canCreate, canDelete, checkAuth } = useAuth();
-const isCvTop = companySlug === 'top';
 
 const permissionActions = [
   { key: 'view', label: 'Lihat' },
@@ -849,12 +848,9 @@ const userForm = ref({
   is_active: true,
 });
 
-const showUserPermissionsEditor = computed(() =>
-  isCvTop && userForm.value.role !== 'admin' && (userForm.value.company_slugs || []).includes('top')
-);
+const showUserPermissionsEditor = computed(() => userForm.value.role !== 'admin');
 
-const isUserCustomPermission = (user) =>
-  isCvTop && Boolean(user?.has_custom_permissions) && user?.role !== 'admin' && userCompanySlugs(user).includes('top');
+const isUserCustomPermission = (user) => Boolean(user?.has_custom_permissions) && user?.role !== 'admin';
 
 const formPermissionKey = (module, action) => (action === 'view' ? module : `${module}_${action}`);
 

@@ -33,8 +33,7 @@
           </table>
         </div>
         <p class="border-t border-gray-200 px-3 py-3 text-[11px] text-gray-400">
-          <template v-if="isCvTop">Berlaku sebagai acuan awal untuk pengguna dengan role ini. Khusus CV TOP SELULAR, hak akses per pengguna juga dapat diatur di Master User. Aktifkan Lihat untuk mengizinkan tambah, edit atau hapus.</template>
-          <template v-else>Berlaku untuk semua pengguna dengan role ini. Aktifkan Lihat untuk mengizinkan tambah, edit atau hapus. Riwayat hanya menyediakan akses lihat. Import dan sinkronisasi memerlukan Tambah dan Edit.</template>
+          Berlaku sebagai acuan awal untuk pengguna dengan role ini. Hak akses per pengguna juga dapat diatur di Master User. Aktifkan Lihat untuk mengizinkan tambah, edit atau hapus. Riwayat hanya menyediakan akses lihat. Import dan sinkronisasi memerlukan Tambah dan Edit.
         </p>
       </section>
     </div>
@@ -46,11 +45,9 @@ import { computed, onMounted, ref } from 'vue';
 import axios from 'axios';
 import { ChevronRight as ChevronRightIcon } from 'lucide-vue-next';
 import { useAuth } from '@/composables/useAuth';
-import { companySlug } from '@/composables/useCompany';
 import { notify } from '@/composables/useNotify';
 
 const { checkAuth } = useAuth();
-const isCvTop = companySlug === 'top';
 const roles = [{ key: 'admin', label: 'Admin' }, { key: 'scm', label: 'SCM' }, { key: 'ar', label: 'AR' }, { key: 'telemarketing', label: 'Telemarketing' }, { key: 'pajak', label: 'Pajak' }];
 const actions = [{ key: 'view', label: 'Lihat' }, { key: 'create', label: 'Tambah' }, { key: 'edit', label: 'Edit' }, { key: 'delete', label: 'Hapus' }];
 const groups = [

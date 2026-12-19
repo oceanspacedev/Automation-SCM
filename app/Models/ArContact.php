@@ -8,6 +8,7 @@ use App\Models\Concerns\BelongsToCompany;
 use Database\Factories\ArContactFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 
 /**
  * Staff AR penerima WhatsApp klaim yang disetujui: bisa satu AR untuk seluruh area (regions = null)
@@ -96,6 +97,16 @@ class ArContact extends Model
             ->orderBy('id')
             ->get();
 
+        return self::matchFromCollection($contacts, ...$regions);
+    }
+
+    /**
+     * Pick the matching AR contact for optional region(s) from a preloaded collection of active AR contacts.
+     *
+     * @param  Collection<int, self>  $contacts
+     */
+    public static function matchFromCollection(Collection $contacts, ?string ...$regions): ?self
+    {
         if ($contacts->isEmpty()) {
             return null;
         }
