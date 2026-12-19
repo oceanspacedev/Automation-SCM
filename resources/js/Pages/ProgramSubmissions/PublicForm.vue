@@ -71,7 +71,7 @@
           :class="[validationErrors.id_real ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200', isDealerDropdownOpen && 'z-40']"
         >
           <label class="block text-sm sm:text-base font-medium text-gray-900">
-            {{ isMsiCompany ? 'ID DEALER (KODE CUST)' : 'ID REALME' }} <span class="text-rose-500">*</span>
+            {{ isMsiCompany ? 'KODE CUST' : 'ID REALME' }} <span class="text-rose-500">*</span>
           </label>
 
           <p class="text-xs text-gray-500">

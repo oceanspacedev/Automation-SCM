@@ -795,7 +795,7 @@
 
                   <!-- ID Real -->
                   <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">{{ isMsi ? 'Kode Cust (ID CSA)' : 'ID Realme (Kode BT)' }}</label>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">{{ isMsi ? 'Kode Cust' : 'ID Realme (Kode BT)' }}</label>
                     <input
                       :disabled="!canEdit"
                       v-model="editForm.id_real"

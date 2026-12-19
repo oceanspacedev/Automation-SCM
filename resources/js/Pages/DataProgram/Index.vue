@@ -1863,7 +1863,7 @@ const testComparisonRows = computed(() => {
   const rows = [
     { label: 'Region', dataProgram: row.region || row.big_region, form: form?.region, result: result(criteria.region) },
     {
-      label: 'Kode BT / ID Realme',
+      label: isMsi ? 'Kode Cust' : 'Kode BT / ID Realme',
       dataProgram: row.kode_bt,
       form: form?.id_real,
       result: !form ? '-' : criteria.kode_bt === true ? 'Cocok' : criteria.kode_bt === false ? 'Beda' : 'Opsional',

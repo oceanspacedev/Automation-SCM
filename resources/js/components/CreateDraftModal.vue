@@ -60,7 +60,7 @@
                     @input="handleDealerSearchInput"
                     @focus="isDealerDropdownOpen = true"
                     type="text"
-                    placeholder="Ketik nama dealer atau ID Realme..."
+                    :placeholder="isMsi ? 'Ketik nama dealer atau Kode Cust...' : 'Ketik nama dealer atau ID Realme...'"
                     class="w-full h-8.5 pl-8 pr-7 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900 transition placeholder:text-gray-400"
                   />
                   <button
@@ -104,7 +104,7 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
                 <div>
                   <label class="block font-medium text-gray-700 mb-1">
-                    ID Realme / Kode Dealer
+                    {{ isMsi ? 'Kode Cust' : 'ID Realme / Kode Dealer' }}
                   </label>
                   <input
                     v-model="form.dealer_code"
