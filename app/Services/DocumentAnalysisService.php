@@ -716,7 +716,7 @@ PROMPT;
         $name = trim((string) $name);
         $normalized = $this->normalizeCompanyName($name);
 
-        if ($normalized === '') {
+        if ($normalized === '' || self::isScannerOrGenericFilenameName($name)) {
             return null;
         }
 
@@ -728,6 +728,36 @@ PROMPT;
         }
 
         return $name;
+    }
+
+    /**
+     * Check whether an extracted string is a scanner/PDF app export name or generic file placeholder rather than a dealer name.
+     */
+    public static function isScannerOrGenericFilenameName(string $name): bool
+    {
+        $collapsed = strtolower(trim((string) preg_replace('/[\s_\-\.]+/', ' ', $name)));
+        if ($collapsed === '') {
+            return true;
+        }
+
+        if (in_array($collapsed, [
+            'open', 'view', 'edit', 'preview', 'uc', 'download', 'downloads', 'unduhan',
+            'file', 'document', 'dokumen', 'index', 'show', 'scan', 'scanner', 'scanned',
+            'image', 'img', 'foto', 'photo', 'picture', 'gambar', 'pdf', 'untitled',
+            'google', 'drive', 'sample', 'test', 'contoh', 'data', 'gallery', 'galeri',
+            'camera', 'kamera', 'merged', 'combined', 'compressed', 'signed', 'ttd',
+            'lampiran', 'attachment', 'berkas', 'template', 'draft', 'draf',
+            'cn', 'inv', 'invoice', 'nota', 'credit note', 'nota kredit',
+            'agreement', 'perjanjian', 'faktur', 'faktur pajak',
+        ], true)) {
+            return true;
+        }
+
+        if (preg_match('/^(?:new\s+)?(?:document|dokumen|file|scan|scanned|image|img|foto|photo|pdf|untitled|berkas)(?:\s+(?:baru|new|scan|pdf|file|doc|dokumen|image|img|foto|photo|copy|salinan))*$/i', $collapsed)) {
+            return true;
+        }
+
+        return (bool) preg_match('/(?:pdf\s*gallery|cam\s*scan(?:ner)?|tap\s*scan(?:ner)?|fast\s*scan(?:ner)?|clear\s*scan(?:ner)?|genius\s*scan|adobe\s*scan|adobe\s*acrobat|doc\s*scan(?:ner)?|simple\s*scan(?:ner)?|tiny\s*scan(?:ner)?|swift\s*scan|turbo\s*scan|notebloc|vflat|office\s*lens|microsoft\s*lens|i\s*love\s*pdf|small\s*pdf|sejda|pdf24|pdf\s*element|foxit|wps\s*office|img2pdf|jpg2pdf|image2pdf|pdf\s*creator|pdf\s*converter|pdf\s*maker|pdf\s*scanner|pdf\s*editor|pdf\s*reader|whatsapp|wa\s+(?:image|img|doc|document|foto)|screen\s*shot|tangkapan\s*layar|rekaman\s*layar)/i', $collapsed);
     }
 
     /**
@@ -750,7 +780,7 @@ PROMPT;
     }
 
     /**
-     * The dealer name a Credit Note's text or filename gives, before the Bill To companies are ruled out.
+     * Extract dealer name from Credit Note text or filename, skipping Bill To companies and generic/scanner names.
      */
     private function readDealerNameFromCn(array $cnInfo): ?string
     {
@@ -763,10 +793,13 @@ PROMPT;
 
         // 1. Try regex on text
         if (! empty($text)) {
-            if (preg_match('/(?:kepada\s*(?:yth)?|nama\s*(?:dealer|toko|pelanggan)|customer(?:\s*name)?|bill\s*to|ditujukan\s*kepada)\s*[:=\-]?\s*([A-Za-z0-9\s\.\,\&\-\'\"]{3,50})/i', $text, $m)) {
-                $candidate = trim(preg_replace('/\s+/', ' ', $m[1]));
-                if (! preg_match('/^(?:tanggal|no|nomor|alamat|telepon|telp|perihal|up|attention)/i', $candidate)) {
-                    return $candidate;
+            if (preg_match_all('/(?:kepada\s*(?:yth)?|nama\s*(?:dealer|toko|pelanggan)|customer(?:\s*name)?|bill\s*to|ditujukan\s*kepada)\s*[:=\-]?\s*([A-Za-z0-9\s\.\,\&\-\'\"]{3,50})/i', $text, $matches)) {
+                foreach ($matches[1] as $rawCandidate) {
+                    $candidate = trim(preg_replace('/\s+/', ' ', $rawCandidate));
+                    if (! preg_match('/^(?:tanggal|no|nomor|alamat|telepon|telp|perihal|up|attention)/i', $candidate)
+                        && $this->dealerNameOrNull($candidate) !== null) {
+                        return $candidate;
+                    }
                 }
             }
         }
@@ -798,11 +831,10 @@ PROMPT;
                 }
             }
 
-            // Must have at least 4 characters, contain letters, and not be generic placeholders/URLs
+            // Must have at least 4 characters, contain letters, and not be generic placeholders/URLs/scanner apps
             if (strlen($clean) >= 4
                 && preg_match('/[a-zA-Z]{3,}/', $clean)
-                && ! in_array(strtolower($clean), ['open', 'view', 'edit', 'preview', 'download', 'google', 'drive'], true)
-                && ! preg_match('/^(?:document|file|scan|image|pdf|untitled|download|google|drive|sample|test|contoh|data)$/i', $clean)
+                && ! self::isScannerOrGenericFilenameName($clean)
                 && ! preg_match('/^(?:cn|inv|invoice|nota|doc|file|scan|img|image|foto|berkas|preview|export|open|view)[\d\s_\-]*$/i', $clean)
             ) {
                 return ucwords(strtolower($clean));
@@ -1148,8 +1180,7 @@ PROMPT;
 
             if (strlen($clean) >= 4
                 && preg_match('/[a-zA-Z]{3,}/', $clean)
-                && ! in_array(strtolower($clean), ['open', 'view', 'edit', 'preview', 'download', 'google', 'drive'], true)
-                && ! preg_match('/^(?:document|file|scan|image|pdf|untitled|download|google|drive|sample|test|contoh|data)$/i', $clean)
+                && ! self::isScannerOrGenericFilenameName($clean)
                 && ! preg_match('/^(?:agr|agreement|perjanjian|doc|file|scan|img|image|foto|berkas|preview|export|open|view)[\d\s_\-]*$/i', $clean)
                 && ! preg_match('/^program[\s_\-]/i', $clean)
             ) {

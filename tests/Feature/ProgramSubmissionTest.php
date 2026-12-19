@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Console\Commands\AutoAnalyzeProgramAiCommand;
+use App\Models\Company;
 use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\ProgramSubmission;
 use App\Models\User;
+use App\Services\CompanyContext;
 use App\Services\DocumentAnalysisService;
 use App\Services\ProgramSubmissionService;
 use Illuminate\Filesystem\FilesystemAdapter;
@@ -3001,5 +3003,69 @@ TEXT;
             ->assertOk()
             ->assertJsonCount(1, 'submissions.data')
             ->assertJsonPath('submissions.data.0.program_name', 'JULY 2026 KEY MODEL SELL OUT PROGRAM');
+    }
+
+    public function test_backfill_migration_replaces_scanner_app_dealer_names_from_master_dealer(): void
+    {
+        $msiCompanyId = Company::query()->where('slug', 'msi')->value('id') ?? 2;
+
+        $brokenSubmissionId = null;
+        $validSubmissionId = null;
+
+        app(CompanyContext::class)->run((int) $msiCompanyId, function () use (&$brokenSubmissionId, &$validSubmissionId): void {
+            Dealer::create([
+                'area' => 'nasional',
+                'brand' => 'tecno',
+                'region' => 'KEPULAUAN BANGKA BELITUNG',
+                'kode_bt' => '003.001',
+                'id_realme' => '003.001',
+                'dealer_name' => 'CV. ERA MOBILE ABADI',
+                'sales_person' => 'WANDITO',
+            ]);
+
+            $broken = ProgramSubmission::create([
+                'area' => 'nasional',
+                'brand' => 'tecno',
+                'submission_timestamp' => '19/12/2026 13:52:33',
+                'region' => 'KEPULAUAN BANGKA BELITUNG',
+                'id_real' => '003.001',
+                'dealer_name' => 'Pdfgallery',
+                'program_name' => 'Key Model Sell Through Program - October 2026',
+                'sales_name' => 'WANDITO',
+                'row_hash' => 'pdfgallery_broken_1',
+                'raw_data' => [
+                    'source' => 'web_form',
+                    'dealer_name' => 'Pdfgallery',
+                ],
+            ]);
+            $brokenSubmissionId = $broken->id;
+
+            $valid = ProgramSubmission::create([
+                'area' => 'nasional',
+                'brand' => 'tecno',
+                'submission_timestamp' => '19/12/2026 14:00:00',
+                'region' => 'KEPULAUAN BANGKA BELITUNG',
+                'id_real' => '003.001',
+                'dealer_name' => 'CV. ERA MOBILE ABADI',
+                'program_name' => 'Agustus 2026 Key Model Sell Out Program',
+                'sales_name' => 'WANDITO',
+                'row_hash' => 'pdfgallery_valid_2',
+                'raw_data' => [
+                    'source' => 'web_form',
+                    'dealer_name' => 'CV. ERA MOBILE ABADI',
+                ],
+            ]);
+            $validSubmissionId = $valid->id;
+        });
+
+        $migration = require base_path('database/migrations/2026_12_19_143709_backfill_scanner_dealer_names_on_program_submissions.php');
+        $migration->up();
+
+        $repaired = ProgramSubmission::withoutGlobalScopes(['area', 'brand', 'company'])->findOrFail($brokenSubmissionId);
+        $untouched = ProgramSubmission::withoutGlobalScopes(['area', 'brand', 'company'])->findOrFail($validSubmissionId);
+
+        $this->assertSame('CV. ERA MOBILE ABADI', $repaired->dealer_name);
+        $this->assertSame('CV. ERA MOBILE ABADI', $repaired->raw_data['dealer_name'] ?? null);
+        $this->assertSame('CV. ERA MOBILE ABADI', $untouched->dealer_name);
     }
 }
