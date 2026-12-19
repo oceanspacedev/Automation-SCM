@@ -138,17 +138,26 @@ class ProgramApprovalController extends Controller
     }
 
     /**
-     * The AR of a row in Master AR, picked like the WhatsApp to AR: the AR of the row's area.
+     * The AR of a row in Master AR, picked like the WhatsApp to AR: matched by area and the row's region(s).
      *
      * @return Closure(DataProgram): ?string
      */
     private function arNameResolver(): Closure
     {
-        $names = ArContact::withoutGlobalScope('area')
+        $contactsByArea = ArContact::withoutGlobalScope('area')
             ->where('is_active', true)
-            ->pluck('name', 'area');
+            ->orderBy('id')
+            ->get()
+            ->groupBy('area');
 
-        return fn (DataProgram $row): ?string => $names->get($row->area);
+        return function (DataProgram $row) use ($contactsByArea): ?string {
+            $contacts = $contactsByArea->get($row->area);
+            if ($contacts === null) {
+                return null;
+            }
+
+            return ArContact::matchFromCollection($contacts, $row->region, $row->big_region)?->name;
+        };
     }
 
     /**
