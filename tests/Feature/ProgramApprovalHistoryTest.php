@@ -940,4 +940,67 @@ class ProgramApprovalHistoryTest extends TestCase
             ->assertJsonCount(1, 'items')
             ->assertJsonPath('items.0.msi_approval_label', 'APPROVED');
     }
+
+    public function test_msi_approval_history_resolves_ar_name_by_each_rows_region(): void
+    {
+        $msiHeaders = ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'];
+
+        app(CompanyContext::class)->run(2, function (): void {
+            ArContact::create([
+                'area' => 'jabar',
+                'regions' => ['BENGKULU', 'JAMBI', 'KEPULAUAN BANGKA BELITUNG', 'LAMPUNG', 'SUMATERA SELATAN'],
+                'name' => 'Dewi Ernawati',
+                'whatsapp' => '6285188440628',
+                'is_active' => true,
+            ]);
+            ArContact::create([
+                'area' => 'jabar',
+                'regions' => ['RIAU', 'SUMATERA BARAT'],
+                'name' => 'Jenyver Mulidawati',
+                'whatsapp' => '6285711452519',
+                'is_active' => true,
+            ]);
+            ArContact::create([
+                'area' => 'jabar',
+                'regions' => ['HEAD OFFICE', 'JAWA BARAT', 'JAWA TENGAH', 'JAWA TIMUR'],
+                'name' => 'TUNISA',
+                'whatsapp' => '6285624173885',
+                'is_active' => true,
+            ]);
+
+            foreach ([
+                ['dealer' => 'JACK CELL', 'region' => 'SUMATERA SELATAN', 'hash' => 'ar_region_sumsel'],
+                ['dealer' => 'RIAU CELL', 'region' => 'RIAU', 'hash' => 'ar_region_riau'],
+                ['dealer' => 'BANDUNG CELL', 'region' => 'JAWA BARAT', 'hash' => 'ar_region_jabar'],
+            ] as $item) {
+                DataProgram::create([
+                    'area' => 'jabar',
+                    'brand' => 'tecno',
+                    'row_hash' => $item['hash'],
+                    'dealer_name' => $item['dealer'],
+                    'kode_bt' => '028.054',
+                    'program_name' => 'PROGRAM REGION AR TEST',
+                    'region' => $item['region'],
+                    'net_pay' => 100000,
+                    'status_potong_purchase' => 'BISA DI POTONG',
+                    'status_potong_ar' => 'DEALER SETUJU (PROSES AR)',
+                    'tax_checked_at' => now(),
+                ]);
+            }
+        });
+
+        $response = $this->getJson('/api/data-program/approval-history', $msiHeaders)->assertOk();
+        $rowsByDealer = collect($response->json('data'))->keyBy('dealer_name');
+
+        $this->assertSame('Dewi Ernawati', $rowsByDealer['JACK CELL']['ar']);
+        $this->assertSame('Jenyver Mulidawati', $rowsByDealer['RIAU CELL']['ar']);
+        $this->assertSame('TUNISA', $rowsByDealer['BANDUNG CELL']['ar']);
+
+        $arStepPerson = fn (string $dealer): ?string => collect($rowsByDealer[$dealer]['steps'])
+            ->firstWhere('key', 'cut')['person'] ?? null;
+
+        $this->assertSame('Dewi Ernawati', $arStepPerson('JACK CELL'));
+        $this->assertSame('Jenyver Mulidawati', $arStepPerson('RIAU CELL'));
+        $this->assertSame('TUNISA', $arStepPerson('BANDUNG CELL'));
+    }
 }
