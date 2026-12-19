@@ -512,7 +512,7 @@ class UserManagementTest extends TestCase
         ])->assertUnprocessable();
     }
 
-    public function test_per_user_custom_permissions_apply_only_to_cv_top_and_not_pt_msi(): void
+    public function test_per_user_custom_permissions_apply_to_both_cv_top_and_pt_msi(): void
     {
         AppSetting::write('role_permissions_ar', json_encode(['drafts']));
 
@@ -529,30 +529,22 @@ class UserManagementTest extends TestCase
 
         $dualUser = User::findOrFail($dualUserRes->json('data.id'));
 
-        // On CV TOP, custom permissions grant access to data_program
-        $this->actingAs($dualUser)
-            ->getJson('/api/user', ['X-Company' => 'top'])
-            ->assertOk()
-            ->assertJsonPath('user.effective_permissions', ['drafts', 'data_program']);
+        // On CV TOP and PT MSI, custom permissions grant access to data_program
+        foreach (['top', 'msi'] as $company) {
+            $this->actingAs($dualUser)
+                ->getJson('/api/user', ['X-Company' => $company])
+                ->assertOk()
+                ->assertJsonPath('user.effective_permissions', ['drafts', 'data_program']);
 
-        $this->actingAs($dualUser)
-            ->getJson('/api/data-program', ['X-Company' => 'top'])
-            ->assertOk();
+            $this->actingAs($dualUser)
+                ->getJson('/api/data-program', ['X-Company' => $company])
+                ->assertOk();
+        }
 
-        // On PT MSI, role default applies (custom CV TOP override is ignored)
-        $this->actingAs($dualUser)
-            ->getJson('/api/user', ['X-Company' => 'msi'])
-            ->assertOk()
-            ->assertJsonPath('user.effective_permissions', ['drafts']);
-
-        $this->actingAs($dualUser)
-            ->getJson('/api/data-program', ['X-Company' => 'msi'])
-            ->assertForbidden();
-
-        // Requests made from PT MSI context do not activate custom per-user permissions
+        // Creating, updating, and resetting per-user custom permissions directly from PT MSI context works
         $admin = User::factory()->create(['role' => 'admin', 'is_active' => true]);
         $msiCreated = $this->actingAs($admin)->postJson('/api/users', [
-            'name' => 'AR MSI Only',
+            'name' => 'AR MSI Custom',
             'email' => 'ar.msi@scm.test',
             'role' => 'ar',
             'company_slugs' => ['msi'],
@@ -562,7 +554,30 @@ class UserManagementTest extends TestCase
             'is_active' => true,
         ], ['X-Company' => 'msi'])->assertCreated();
 
-        $msiCreated->assertJsonPath('data.has_custom_permissions', false)
+        $msiCreated->assertJsonPath('data.has_custom_permissions', true)
+            ->assertJsonPath('data.effective_permissions', ['drafts', 'data_program']);
+
+        $msiUser = User::findOrFail($msiCreated->json('data.id'));
+
+        $this->actingAs($msiUser)
+            ->getJson('/api/data-program', ['X-Company' => 'msi'])
+            ->assertOk();
+
+        // Resetting back to role default from PT MSI restores role permission inheritance
+        $this->actingAs($admin)->putJson("/api/users/{$msiUser->id}", [
+            'name' => $msiUser->name,
+            'email' => $msiUser->email,
+            'role' => 'ar',
+            'company_slugs' => ['msi'],
+            'has_custom_permissions' => false,
+            'is_active' => true,
+        ], ['X-Company' => 'msi'])
+            ->assertOk()
+            ->assertJsonPath('data.has_custom_permissions', false)
             ->assertJsonPath('data.effective_permissions', ['drafts']);
+
+        $this->actingAs($msiUser->fresh())
+            ->getJson('/api/data-program', ['X-Company' => 'msi'])
+            ->assertForbidden();
     }
 }

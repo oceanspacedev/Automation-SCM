@@ -145,10 +145,7 @@ class UserController extends Controller
         $hasCustomPermissions = false;
         $permissions = null;
 
-        if (app(CompanyContext::class)->isLegacy()
-            && $validated['role'] !== 'admin'
-            && in_array('top', $companySlugs, true)
-        ) {
+        if ($validated['role'] !== 'admin') {
             $wantsCustom = array_key_exists('has_custom_permissions', $validated)
                 ? (bool) $validated['has_custom_permissions']
                 : (array_key_exists('permissions', $validated) && $validated['permissions'] !== null);
@@ -283,37 +280,32 @@ class UserController extends Controller
         $user->company_slugs = $targetCompanySlugs;
         $user->is_active = $targetActive;
 
-        if ($targetRole === 'admin' || ! in_array('top', $targetCompanySlugs, true)) {
+        if ($targetRole === 'admin') {
             $user->has_custom_permissions = false;
             $user->permissions = null;
-        } elseif (app(CompanyContext::class)->isLegacy()) {
-            if (array_key_exists('has_custom_permissions', $validated)) {
-                if ((bool) $validated['has_custom_permissions']) {
-                    $candidatePermissions = array_values($validated['permissions'] ?? []);
-                    if ($message = $this->validateModuleActionDependencies($candidatePermissions)) {
-                        return response()->json(['success' => false, 'message' => $message], 422);
-                    }
-                    $user->has_custom_permissions = true;
-                    $user->permissions = $candidatePermissions;
-                } else {
-                    $user->has_custom_permissions = false;
-                    $user->permissions = null;
+        } elseif (array_key_exists('has_custom_permissions', $validated)) {
+            if ((bool) $validated['has_custom_permissions']) {
+                $candidatePermissions = array_values($validated['permissions'] ?? []);
+                if ($message = $this->validateModuleActionDependencies($candidatePermissions)) {
+                    return response()->json(['success' => false, 'message' => $message], 422);
                 }
-            } elseif (array_key_exists('permissions', $validated)) {
-                if ($validated['permissions'] === null) {
-                    $user->has_custom_permissions = false;
-                    $user->permissions = null;
-                } else {
-                    $candidatePermissions = array_values($validated['permissions']);
-                    if ($message = $this->validateModuleActionDependencies($candidatePermissions)) {
-                        return response()->json(['success' => false, 'message' => $message], 422);
-                    }
-                    $user->has_custom_permissions = true;
-                    $user->permissions = $candidatePermissions;
-                }
-            } elseif ($roleChanged) {
+                $user->has_custom_permissions = true;
+                $user->permissions = $candidatePermissions;
+            } else {
                 $user->has_custom_permissions = false;
                 $user->permissions = null;
+            }
+        } elseif (array_key_exists('permissions', $validated)) {
+            if ($validated['permissions'] === null) {
+                $user->has_custom_permissions = false;
+                $user->permissions = null;
+            } else {
+                $candidatePermissions = array_values($validated['permissions']);
+                if ($message = $this->validateModuleActionDependencies($candidatePermissions)) {
+                    return response()->json(['success' => false, 'message' => $message], 422);
+                }
+                $user->has_custom_permissions = true;
+                $user->permissions = $candidatePermissions;
             }
         } elseif ($roleChanged) {
             $user->has_custom_permissions = false;

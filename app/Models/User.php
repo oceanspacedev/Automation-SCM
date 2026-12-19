@@ -3,7 +3,6 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
-use App\Services\CompanyContext;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Appends;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -204,14 +203,13 @@ class User extends Authenticatable
     }
 
     /**
-     * Whether this user uses explicit per-user permissions on CV TOP SELULAR (overrides role default).
+     * Whether this user uses explicit per-user permissions (overrides role default).
      */
-    public function hasCustomTopPermissions(): bool
+    public function hasCustomPermissions(): bool
     {
         return ! $this->isAdmin()
             && (bool) $this->has_custom_permissions
-            && is_array($this->permissions)
-            && app(CompanyContext::class)->isLegacy();
+            && is_array($this->permissions);
     }
 
     /**
@@ -231,7 +229,7 @@ class User extends Authenticatable
             return in_array($permission, $rolePermissions, true);
         }
 
-        if ($this->hasCustomTopPermissions()) {
+        if ($this->hasCustomPermissions()) {
             return in_array($permission, $this->permissions, true);
         }
 
@@ -260,7 +258,7 @@ class User extends Authenticatable
                 return self::getDefaultPermissionsForRole('admin');
             }
 
-            if ($this->hasCustomTopPermissions()) {
+            if ($this->hasCustomPermissions()) {
                 return array_values($this->permissions);
             }
 
