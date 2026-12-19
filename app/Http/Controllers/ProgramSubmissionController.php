@@ -62,9 +62,21 @@ class ProgramSubmissionController extends Controller
         $query = ProgramSubmission::query();
 
         if ($search = trim((string) $request->input('search'))) {
-            $query->where(function ($q) use ($search) {
+            $matchedDcrIds = ! app(CompanyContext::class)->isLegacy()
+                ? Dealer::query()
+                    ->where('kode_bt', 'like', "%{$search}%")
+                    ->whereNotNull('id_realme')
+                    ->where('id_realme', '!=', '')
+                    ->pluck('id_realme')
+                    ->unique()
+                    ->values()
+                    ->all()
+                : [];
+
+            $query->where(function ($q) use ($search, $matchedDcrIds) {
                 $q->where('dealer_name', 'like', "%{$search}%")
                     ->orWhere('id_real', 'like', "%{$search}%")
+                    ->when($matchedDcrIds !== [], fn ($sub) => $sub->orWhereIn('id_real', $matchedDcrIds))
                     ->orWhere('sales_name', 'like', "%{$search}%")
                     ->orWhere('program_name', 'like', "%{$search}%")
                     ->orWhere('no_po_sj', 'like', "%{$search}%")
@@ -111,6 +123,7 @@ class ProgramSubmissionController extends Controller
 
         $perPage = min((int) $request->input('per_page', 15), 100);
         $submissions = $query->select($cols)->orderByDesc('id')->paginate($perPage);
+        $this->resolveMsiKodeCustForSubmissions($submissions->getCollection());
 
         // Cache regions dropdown as plain array
         $regions = Cache::remember($this->areaCacheKey('program_submissions_regions_list_v2'), 300, function () {
@@ -213,9 +226,21 @@ class ProgramSubmissionController extends Controller
         $query = ProgramSubmission::query();
 
         if ($search = trim((string) $request->input('search'))) {
-            $query->where(function ($q) use ($search) {
+            $matchedDcrIds = ! app(CompanyContext::class)->isLegacy()
+                ? Dealer::query()
+                    ->where('kode_bt', 'like', "%{$search}%")
+                    ->whereNotNull('id_realme')
+                    ->where('id_realme', '!=', '')
+                    ->pluck('id_realme')
+                    ->unique()
+                    ->values()
+                    ->all()
+                : [];
+
+            $query->where(function ($q) use ($search, $matchedDcrIds) {
                 $q->where('dealer_name', 'like', "%{$search}%")
                     ->orWhere('id_real', 'like', "%{$search}%")
+                    ->when($matchedDcrIds !== [], fn ($sub) => $sub->orWhereIn('id_real', $matchedDcrIds))
                     ->orWhere('sales_name', 'like', "%{$search}%")
                     ->orWhere('program_name', 'like', "%{$search}%")
                     ->orWhere('no_po_sj', 'like', "%{$search}%")
@@ -253,11 +278,12 @@ class ProgramSubmissionController extends Controller
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Form Program');
 
+        $isMsi = ! app(CompanyContext::class)->isLegacy();
         $headers = [
             'No',
             'Waktu Submission',
             'Region',
-            'ID Real',
+            $isMsi ? 'Kode Cust' : 'ID Real',
             'Nama Dealer',
             'Nama Program',
             'Nama Sales',
@@ -302,6 +328,7 @@ class ProgramSubmissionController extends Controller
         $dataRows = [];
         $no = 1;
         $query->select($cols)->orderByDesc('id')->chunk(1000, function ($items) use (&$dataRows, &$no) {
+            $this->resolveMsiKodeCustForSubmissions($items);
             foreach ($items as $item) {
                 $dataRows[] = [
                     $no++,
@@ -1142,6 +1169,60 @@ class ProgramSubmissionController extends Controller
     }
 
     /**
+     * Map legacy PT MSI submission id_real values (stored as IDE DCR / id_realme) to Master Dealer Kode Cust (kode_bt).
+     *
+     * @param  Collection<int, ProgramSubmission>  $items
+     */
+    private function resolveMsiKodeCustForSubmissions(Collection $items): void
+    {
+        if (app(CompanyContext::class)->isLegacy() || $items->isEmpty()) {
+            return;
+        }
+
+        $idValues = $items->pluck('id_real')
+            ->map(static fn (?string $val): string => trim((string) $val))
+            ->filter(static fn (string $val): bool => $val !== '' && $val !== '-')
+            ->unique()
+            ->values();
+
+        if ($idValues->isEmpty()) {
+            return;
+        }
+
+        $dealersByDcr = Dealer::query()
+            ->whereIn('id_realme', $idValues)
+            ->whereNotNull('kode_bt')
+            ->where('kode_bt', '!=', '')
+            ->get(['id_realme', 'kode_bt', 'dealer_name'])
+            ->groupBy(static fn (Dealer $dealer): string => strtoupper(trim((string) $dealer->id_realme)));
+
+        if ($dealersByDcr->isEmpty()) {
+            return;
+        }
+
+        foreach ($items as $item) {
+            $rawId = trim((string) $item->id_real);
+            if ($rawId === '' || $rawId === '-') {
+                continue;
+            }
+
+            $candidates = $dealersByDcr->get(strtoupper($rawId));
+            if (! $candidates || $candidates->isEmpty()) {
+                continue;
+            }
+
+            $itemDealerName = strtoupper(trim((string) $item->dealer_name));
+            $matched = $candidates->first(
+                static fn (Dealer $dealer): bool => strtoupper(trim((string) $dealer->dealer_name)) === $itemDealerName
+            ) ?? $candidates->first();
+
+            if ($matched && filled($matched->kode_bt)) {
+                $item->id_real = trim((string) $matched->kode_bt);
+            }
+        }
+    }
+
+    /**
      * PKP status of the selected store from its Jenis NPWP in Master Dealer (null when the store or its type is unknown).
      * The form sends the store's kode BT when it was picked from the list, since an ID Realme can be shared by several stores.
      */
@@ -1252,7 +1333,9 @@ class ProgramSubmissionController extends Controller
         $formData = [
             'program_name' => (string) $request->input('program_name', ''),
             'region' => (string) $request->input('region', ''),
-            'id_real' => (string) $request->input('id_real', ''),
+            'id_real' => $isMsi && filled($masterDealer?->kode_bt)
+                ? trim((string) $masterDealer->kode_bt)
+                : (string) $request->input('id_real', ''),
             'dealer_name' => (string) $request->input('dealer_name', ''),
             'sales_name' => (string) $request->input('sales_name', ''),
             'whatsapp' => (string) $request->input('whatsapp', ''),
@@ -1415,7 +1498,9 @@ class ProgramSubmissionController extends Controller
         $formData = [
             'program_name' => trim((string) $request->input('program_name', '')),
             'region' => trim((string) $request->input('region')),
-            'id_real' => trim((string) $request->input('id_real')),
+            'id_real' => $isMsi && filled($masterDealer?->kode_bt)
+                ? trim((string) $masterDealer->kode_bt)
+                : trim((string) $request->input('id_real')),
             'dealer_name' => trim((string) $request->input('dealer_name')),
             'sales_name' => trim((string) $request->input('sales_name')),
             'whatsapp' => trim((string) $request->input('whatsapp')),
