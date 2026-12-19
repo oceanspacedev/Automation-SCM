@@ -258,7 +258,7 @@
               </th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">
                 <span class="inline-flex items-center gap-1.5 select-none cursor-pointer">
-                  ID Realme
+                  {{ isMsi ? 'Kode Cust' : 'ID Realme' }}
                   <ChevronDownIcon class="w-3.5 h-3.5 text-gray-400" />
                 </span>
               </th>
@@ -648,8 +648,10 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import FilamentPagination from '@/components/ui/FilamentPagination.vue';
 import { useAutoRefresh, createRequestTracker, AUTO_REFRESH_SECONDS } from '@/composables/useAutoRefresh';
+import { companySlug } from '@/composables/useCompany';
 
 const { canEdit } = useAuth();
+const isMsi = companySlug === 'msi';
 
 const logs = ref([]);
 const loading = ref(false);
