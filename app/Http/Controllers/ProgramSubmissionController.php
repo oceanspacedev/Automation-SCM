@@ -1447,10 +1447,11 @@ class ProgramSubmissionController extends Controller
                 'required',
                 'string',
                 'max:100',
-                function ($attribute, $value, $fail) {
+                function ($attribute, $value, $fail) use ($isMsi) {
                     $val = trim((string) $value);
                     if ($val === '' || trim($val, "- \t\n\r\0\x0B") === '') {
-                        $fail('ID REALME wajib diisi dan tidak boleh hanya berisi tanda hubung (-).');
+                        $label = $isMsi ? 'Kode Cust' : 'ID REALME';
+                        $fail("{$label} wajib diisi dan tidak boleh hanya berisi tanda hubung (-).");
                     }
                 },
             ],
@@ -1476,7 +1477,7 @@ class ProgramSubmissionController extends Controller
         ], [
             'program_name.required' => 'Nama Program wajib dipilih atau diisi.',
             'region.required' => 'Region wajib dipilih.',
-            'id_real.required' => 'ID REALME wajib diisi.',
+            'id_real.required' => ($isMsi ? 'Kode Cust' : 'ID REALME').' wajib diisi.',
             'dealer_name.required' => 'Nama Dealer wajib diisi.',
             'sales_name.required' => 'Nama Sales (DM) wajib dipilih atau diisi.',
             'email.required' => 'Email toko wajib diisi karena toko ini belum punya email di Master Dealer.',
