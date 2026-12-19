@@ -71,12 +71,12 @@
           :class="[validationErrors.id_real ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200', isDealerDropdownOpen && 'z-40']"
         >
           <label class="block text-sm sm:text-base font-medium text-gray-900">
-            {{ isMsiCompany ? 'ID DEALER' : 'ID REALME' }} <span class="text-rose-500">*</span>
+            {{ isMsiCompany ? 'ID DEALER (KODE CUST)' : 'ID REALME' }} <span class="text-rose-500">*</span>
           </label>
 
           <p class="text-xs text-gray-500">
             {{ isMsiCompany
-              ? 'Pilih toko dari Master Dealer, cari pakai Kode Cust, IDE DCR, atau nama toko. Nama dealer dan region terisi otomatis.'
+              ? 'Pilih toko dari Master Dealer, cari pakai Kode Cust atau nama toko. Nama dealer dan region terisi otomatis.'
               : 'Pilih toko dari Master Dealer, cari pakai kode BT, ID dealer, atau nama toko. Nama dealer dan region terisi otomatis.' }}
           </p>
 
@@ -125,7 +125,7 @@
                   type="text"
                   v-model="dealerSearchQuery"
                   @input="handleDealerSearchQueryInput"
-                  :placeholder="isMsiCompany ? 'Cari Kode Cust, IDE DCR, atau nama toko' : 'Cari kode BT, ID dealer, atau nama toko'"
+                  :placeholder="isMsiCompany ? 'Cari Kode Cust atau nama toko' : 'Cari kode BT, ID dealer, atau nama toko'"
                   :class="pickerSearchClass"
                 />
                 <button
@@ -161,25 +161,25 @@
                   :key="item.id"
                   type="button"
                   @click="selectDealerSuggestion(item)"
-                  :class="[pickerOptionClass, form.id_real === item.id_realme && 'bg-[#e8f0fe]']"
+                  :class="[pickerOptionClass, form.id_real === dealerOptionId(item) && 'bg-[#e8f0fe]']"
                 >
                   <span class="min-w-0 flex-1 space-y-1">
                     <span class="block text-gray-900 font-medium truncate leading-snug">
-                      {{ (item.dealer_name && item.dealer_name !== '.' && item.dealer_name !== '-') ? item.dealer_name : item.id_realme }}
+                      {{ (item.dealer_name && item.dealer_name !== '.' && item.dealer_name !== '-') ? item.dealer_name : dealerOptionId(item) }}
                     </span>
                     <span class="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500">
                       <span v-if="item.kode_bt" class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-medium tabular-nums">
                         {{ item.kode_bt }}
                       </span>
-                      <span v-if="item.id_realme && item.id_realme !== item.kode_bt" class="tabular-nums">
+                      <span v-if="!isMsiCompany && item.id_realme && item.id_realme !== item.kode_bt" class="tabular-nums">
                         {{ item.id_realme }}
                       </span>
                       <span v-if="!(filterDealersByRegion && form.region) && item.region" class="truncate">
-                        <template v-if="item.id_realme && item.id_realme !== item.kode_bt">· </template>{{ item.region }}
+                        <template v-if="!isMsiCompany && item.id_realme && item.id_realme !== item.kode_bt">· </template>{{ item.region }}
                       </span>
                     </span>
                   </span>
-                  <CheckIcon v-if="form.id_real === item.id_realme" class="w-4 h-4 text-[#1a73e8] shrink-0" />
+                  <CheckIcon v-if="form.id_real === dealerOptionId(item)" class="w-4 h-4 text-[#1a73e8] shrink-0" />
                 </button>
 
                 <p v-if="isLoadingDealers" class="px-3.5 py-3 text-center text-xs text-gray-400">Memuat toko...</p>
@@ -1966,8 +1966,11 @@ function clearSelectedDealer() {
   validationErrors.dealer_name = '';
 }
 
+const dealerOptionId = (dealer) =>
+  isMsiCompany.value ? (dealer?.kode_bt || dealer?.id_realme || '') : (dealer?.id_realme || '');
+
 function selectDealerSuggestion(dealer) {
-  form.id_real = dealer.id_realme;
+  form.id_real = dealerOptionId(dealer);
   form.dealer_name = dealer.dealer_name;
   applyMasterDealerTax(dealer);
   if (dealer.region) {

@@ -1538,4 +1538,111 @@ class MsiMultiProgramSubmissionTest extends TestCase
             ->assertJsonPath('data.cek_dokumen', 'FAKTUR BELUM ADA')
             ->assertJsonPath('data.status_potong_purchase', 'BELUM BISA POTONG');
     }
+
+    public function test_msi_form_program_uses_kode_cust_instead_of_dcr_id_for_new_and_existing_submissions(): void
+    {
+        Storage::fake('public');
+        Cache::flush();
+        config([
+            'services.openai_compatible.api_key' => 'test-key',
+            'services.openai_compatible.base_url' => 'https://ai.test/v1',
+            'services.wag.token' => 'fake-wag-token',
+        ]);
+
+        app(CompanyContext::class)->run(2, function (): void {
+            Dealer::create([
+                'brand' => 'tecno',
+                'region' => 'SUMATERA BARAT',
+                'kode_bt' => '028.145',
+                'id_realme' => 'ID407798',
+                'dealer_name' => 'ACHA SMARTPHONE',
+                'email' => 'acha@contoh.test',
+                'npwp_type' => 'NON PKP',
+                'is_active' => true,
+            ]);
+            Dealer::create([
+                'brand' => 'tecno',
+                'region' => 'RIAU',
+                'kode_bt' => '321.068',
+                'id_realme' => 'ID408623',
+                'dealer_name' => 'ZARA MOBILE RIAU',
+                'email' => 'zara@contoh.test',
+                'npwp_type' => 'NON PKP',
+                'is_active' => true,
+            ]);
+
+            // Existing legacy MSI submission previously saved with IDE DCR (ID408623)
+            ProgramSubmission::create([
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'row_hash' => 'existing-msi-dcr-submission',
+                'region' => 'RIAU',
+                'id_real' => 'ID408623',
+                'dealer_name' => 'ZARA MOBILE RIAU',
+                'program_name' => 'PROGRAM LAMA',
+                'sales_name' => 'SALES RIAU',
+                'raw_data' => ['source' => 'web_form'],
+            ]);
+        });
+
+        Http::fake([
+            'https://ai.test/v1/chat/completions' => Http::response([
+                'choices' => [[
+                    'message' => [
+                        'content' => json_encode([
+                            'is_clean' => true,
+                            'has_swapped' => false,
+                            'has_merged' => false,
+                            'has_invalid' => false,
+                            'dealer_name' => 'ACHA SMARTPHONE',
+                            'cn_program_name' => 'PROGRAM BARU CSA',
+                            'financial' => ['incentive' => 100000, 'dpp' => 90090, 'ppn' => 0, 'nilai_pph' => 2252, 'net_pay' => 87838],
+                            'cn_items' => [[
+                                'program_name' => 'PROGRAM BARU CSA',
+                                'incentive' => 100000,
+                                'dpp' => 90090,
+                                'ppn' => 0,
+                                'nilai_pph' => 2252,
+                                'net_pay' => 87838,
+                            ]],
+                            'doc_validation' => ['cn' => ['status' => 'valid', 'actual_type' => 'cn', 'message' => 'OK']],
+                        ]),
+                    ],
+                ]],
+            ], 200),
+            '*' => Http::response(['success' => true], 200),
+        ]);
+
+        // Even if payload sends IDE DCR (ID407798), MSI stores Kode Cust (028.145)
+        $this->postJson('/api/program-submissions/submit-form', [
+            'program_names' => ['PROGRAM BARU CSA'],
+            'region' => 'SUMATERA BARAT',
+            'id_real' => 'ID407798',
+            'kode_bt' => '028.145',
+            'dealer_name' => 'ACHA SMARTPHONE',
+            'sales_name' => 'SALES SUMBAR',
+            'is_pkp' => '0',
+            'credit_note_file' => $this->createMinimalPdf('CN_ACHA'),
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('submission.id_real', '028.145');
+
+        $admin = User::factory()->create(['role' => 'admin', 'company_slugs' => ['top', 'msi']]);
+
+        // Listing MSI submissions returns Kode Cust for both new (028.145) and existing DCR-saved (ID408623 -> 321.068) rows
+        $list = $this->actingAs($admin)
+            ->getJson('/api/program-submissions?source=web_form', ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'])
+            ->assertOk();
+
+        $byDealer = collect($list->json('submissions.data'))->keyBy('dealer_name');
+        $this->assertSame('028.145', $byDealer['ACHA SMARTPHONE']['id_real']);
+        $this->assertSame('321.068', $byDealer['ZARA MOBILE RIAU']['id_real']);
+
+        // Searching by Kode Cust (321.068) also finds existing rows stored with old IDE DCR
+        $this->actingAs($admin)
+            ->getJson('/api/program-submissions?source=web_form&search=321.068', ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonCount(1, 'submissions.data')
+            ->assertJsonPath('submissions.data.0.id_real', '321.068');
+    }
 }

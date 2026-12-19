@@ -145,7 +145,7 @@
               <th scope="col" class="py-2.5 px-3 text-center w-12 border-r border-gray-200">No</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Waktu</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Region</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">ID Realme</th>
+              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsi ? 'Kode Cust' : 'ID Realme' }}</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama Dealer</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama Program</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama Sales</th>
@@ -599,6 +599,7 @@ import { useAuth } from '@/composables/useAuth';
 const { area, hasMultiArea } = useArea();
 const { brand } = useBrands();
 const { canEdit } = useAuth();
+const isMsi = companySlug === 'msi';
 const isDefaultArea = area.value.value === DEFAULT_AREA;
 // Form publik: CV TOP per brand & area (/form/realme/jabar), MSI cukup 1 link per brand (/form/itel?company=msi)
 const publicFormUrl = companyUrl(hasMultiArea ? `/form/${brand.value.slug}/${area.value.value}` : `/form/${brand.value.slug}`);

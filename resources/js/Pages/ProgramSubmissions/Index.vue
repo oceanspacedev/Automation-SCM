@@ -288,7 +288,7 @@
                 <span class="inline-flex items-center gap-1">Region <ChevronDownIcon class="w-3 h-3 text-gray-400" /></span>
               </TableHead>
               <TableHead class="whitespace-nowrap font-semibold text-gray-950">
-                <span class="inline-flex items-center gap-1">ID Realme <ChevronDownIcon class="w-3 h-3 text-gray-400" /></span>
+                <span class="inline-flex items-center gap-1">{{ isMsi ? 'Kode Cust' : 'ID Realme' }} <ChevronDownIcon class="w-3 h-3 text-gray-400" /></span>
               </TableHead>
               <TableHead class="min-w-[170px] font-semibold text-gray-950">
                 <span class="inline-flex items-center gap-1">Nama Dealer <ChevronDownIcon class="w-3 h-3 text-gray-400" /></span>
@@ -795,7 +795,7 @@
 
                   <!-- ID Real -->
                   <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">ID Realme (Kode BT)</label>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">{{ isMsi ? 'Kode Cust (ID CSA)' : 'ID Realme (Kode BT)' }}</label>
                     <input
                       :disabled="!canEdit"
                       v-model="editForm.id_real"
@@ -1707,8 +1707,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import FilamentPagination from '@/components/ui/FilamentPagination.vue';
 import FilamentBadge from '@/components/ui/FilamentBadge.vue';
 import { useAuth } from '@/composables/useAuth';
+import { companySlug } from '@/composables/useCompany';
 
 const { canEdit, canDelete, canCreate } = useAuth();
+const isMsi = companySlug === 'msi';
 
 const googleSheetUrl = 'https://docs.google.com/spreadsheets/d/1rDYiHsNR43H44g2xyV-igyp1Ijv_jp8v8FblAMHqof8/edit?gid=0#gid=0';
 
