@@ -401,13 +401,22 @@ class ProgramSubmissionController extends Controller
      */
     public function update(Request $request, int|string $id): JsonResponse
     {
+        if (! app(CompanyContext::class)->isLegacy() && ! $request->user()?->isAdmin()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya Admin yang dapat mengubah data Form Program MSI.',
+            ], 403);
+        }
+
         $submission = ProgramSubmission::findOrFail($id);
 
         $validated = $request->validate([
+            'region' => 'nullable|string|max:100',
             'dealer_name' => 'nullable|string|max:255',
             'id_real' => 'nullable|string|max:255',
-            'program_name' => 'nullable|string|max:255',
+            'program_name' => 'nullable|string|max:1000',
             'sales_name' => 'nullable|string|max:255',
+            'email' => 'nullable|email|max:255',
             'credit_note_url' => 'nullable|string',
             'agreement_url' => 'nullable|string',
             'tax_invoice_url' => 'nullable|string',
@@ -437,7 +446,7 @@ class ProgramSubmissionController extends Controller
             'is_manual_edit' => 'nullable|boolean',
         ]);
 
-        $manualFields = ['dealer_name', 'id_real', 'program_name', 'sales_name', 'whatsapp', 'credit_note_url', 'agreement_url', 'tax_invoice_url'];
+        $manualFields = ['region', 'dealer_name', 'id_real', 'program_name', 'sales_name', 'whatsapp', 'email', 'credit_note_url', 'agreement_url', 'tax_invoice_url'];
         foreach ($manualFields as $field) {
             if ($request->has($field)) {
                 $validated['is_manual_edit'] = true;
@@ -449,7 +458,27 @@ class ProgramSubmissionController extends Controller
             $validated['selisih'] = round((float) $validated['nilai_pph'] - (float) $validated['cek_pajak_tarif_pph'], 2);
         }
 
+        if (is_array($submission->raw_data)) {
+            $rawData = $submission->raw_data;
+            foreach (['region', 'dealer_name', 'program_name', 'sales_name', 'whatsapp'] as $syncField) {
+                if (array_key_exists($syncField, $validated)) {
+                    $rawData[$syncField] = $validated[$syncField];
+                }
+            }
+            if (! app(CompanyContext::class)->isLegacy() && array_key_exists('id_real', $validated)) {
+                $rawData['kode_bt'] = $validated['id_real'];
+            }
+            $validated['raw_data'] = $rawData;
+        }
+
         $submission->update($validated);
+
+        if ($request->has('region')) {
+            Cache::forget($this->areaCacheKey('program_submissions_regions_list_v2'));
+        }
+        if ($request->has('program_name')) {
+            Cache::forget($this->areaCacheKey('program_submissions_programs_list_v2'));
+        }
 
         if (! empty($submission->id_real)) {
             $matchingDp = DataProgram::where('kode_bt', $submission->id_real)->first();
@@ -499,6 +528,8 @@ class ProgramSubmissionController extends Controller
                 }
             }
         }
+
+        $this->resolveMsiKodeCustForSubmissions(collect([$submission]));
 
         return response()->json([
             'success' => true,

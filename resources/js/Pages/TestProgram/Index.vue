@@ -115,13 +115,23 @@
                 <p class="text-sm font-medium text-gray-900 break-words">{{ item.dealer_name || '-' }}</p>
                 <p class="mt-0.5 text-gray-500">{{ item.id_real || '-' }} · {{ item.region || '-' }}</p>
               </div>
-              <button
-                type="button"
-                @click="openFinancialModal(item)"
-                class="h-8 px-3 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium transition cursor-pointer shrink-0"
-              >
-                {{ analyzingRowIds.has(item.id) ? 'Menganalisis...' : 'Lihat' }}
-              </button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  v-if="canEditMsiAdmin"
+                  type="button"
+                  @click="openEditModal(item)"
+                  class="h-8 px-3 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium transition cursor-pointer"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  @click="openFinancialModal(item)"
+                  class="h-8 px-3 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium transition cursor-pointer shrink-0"
+                >
+                  {{ analyzingRowIds.has(item.id) ? 'Menganalisis...' : 'Lihat' }}
+                </button>
+              </div>
             </div>
             <p class="text-gray-900 break-words">{{ item.program_name || '-' }}</p>
             <p class="text-gray-500">{{ item.sales_name || '-' }} · {{ item.submission_timestamp || '-' }}</p>
@@ -154,8 +164,8 @@
               <th scope="col" class="py-2.5 px-3 text-center border-r border-gray-200">Agr</th>
               <th scope="col" class="py-2.5 px-3 text-center border-r border-gray-200">Faktur</th>
 
-              <!-- Kolom Lihat Finansial -->
-              <th scope="col" class="py-2.5 px-3 text-center" :class="{ 'border-r border-gray-200': showFinancialColumns }">Lihat</th>
+              <!-- Kolom Lihat / Aksi -->
+              <th scope="col" class="py-2.5 px-3 text-center" :class="{ 'border-r border-gray-200': showFinancialColumns }">{{ canEditMsiAdmin ? 'Aksi' : 'Lihat' }}</th>
 
               <!-- 11 Kolom Finansial & Pajak (Hidden by default, muncul saat showFinancialColumns aktif) -->
               <template v-if="showFinancialColumns">
@@ -277,18 +287,30 @@
                 <span v-else class="text-gray-400">-</span>
               </td>
 
-              <!-- 12. Kolom Lihat Finansial -->
+              <!-- 12. Kolom Lihat / Edit -->
               <td class="py-2.5 px-3 text-center whitespace-nowrap" :class="{ 'border-r border-gray-100': showFinancialColumns }">
-                <button
-                  type="button"
-                  @click="openFinancialModal(item)"
-                  class="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 text-xs font-medium transition cursor-pointer shadow-2xs"
-                  title="Lihat Detail Finansial & Pajak"
-                >
-                  <RefreshCwIcon v-if="analyzingRowIds.has(item.id)" class="w-3 h-3 animate-spin text-gray-400" />
-                  <EyeIcon v-else class="w-3.5 h-3.5 text-gray-500" />
-                  <span>Lihat</span>
-                </button>
+                <div class="inline-flex items-center justify-center gap-1.5">
+                  <button
+                    v-if="canEditMsiAdmin"
+                    type="button"
+                    @click="openEditModal(item)"
+                    class="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 text-xs font-medium transition cursor-pointer shadow-2xs"
+                    title="Edit Data Pengajuan"
+                  >
+                    <PencilIcon class="w-3 h-3 text-gray-500" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    @click="openFinancialModal(item)"
+                    class="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 text-xs font-medium transition cursor-pointer shadow-2xs"
+                    title="Lihat Detail Finansial & Pajak"
+                  >
+                    <RefreshCwIcon v-if="analyzingRowIds.has(item.id)" class="w-3 h-3 animate-spin text-gray-400" />
+                    <EyeIcon v-else class="w-3.5 h-3.5 text-gray-500" />
+                    <span>Lihat</span>
+                  </button>
+                </div>
               </td>
 
               <!-- 11 Kolom Finansial jika di-unhide -->
@@ -546,16 +568,27 @@
 
         <!-- Footer -->
         <div class="px-6 py-3.5 border-t border-gray-100 flex items-center gap-2 text-xs shrink-0" :class="canEdit ? 'justify-between' : 'justify-end'">
-          <button
-            v-if="canEdit"
-            type="button"
-            @click="analyzeRowWithAi(selectedItem)"
-            :disabled="analyzingRowIds.has(selectedItem.id)"
-            class="h-8 px-3 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium transition cursor-pointer disabled:opacity-50"
-            title="Analisis dokumen pengajuan ini dengan AI sekarang"
-          >
-            {{ analyzingRowIds.has(selectedItem.id) ? 'Menganalisis...' : 'Analisis AI Ulang' }}
-          </button>
+          <div v-if="canEdit" class="flex items-center gap-2">
+            <button
+              type="button"
+              @click="analyzeRowWithAi(selectedItem)"
+              :disabled="analyzingRowIds.has(selectedItem.id)"
+              class="h-8 px-3 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium transition cursor-pointer disabled:opacity-50"
+              title="Analisis dokumen pengajuan ini dengan AI sekarang"
+            >
+              {{ analyzingRowIds.has(selectedItem.id) ? 'Menganalisis...' : 'Analisis AI Ulang' }}
+            </button>
+            <button
+              v-if="canEditMsiAdmin"
+              type="button"
+              @click="openEditFromFinancial"
+              class="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium transition cursor-pointer"
+              title="Edit data pengajuan ini"
+            >
+              <PencilIcon class="w-3.5 h-3.5 text-gray-500" />
+              <span>Edit Data</span>
+            </button>
+          </div>
           <button
             type="button"
             @click="isFinancialModalOpen = false"
@@ -566,12 +599,310 @@
         </div>
       </div>
     </div>
+
+    <!-- ================= MODAL EDIT DATA (KHUSUS ADMIN MSI) ================= -->
+    <div
+      v-if="isEditModalOpen && canEditMsiAdmin && editingItem"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150"
+      @click.self="!isSavingEdit && (isEditModalOpen = false)"
+    >
+      <div
+        class="bg-white rounded-xl shadow-xl border border-gray-200 max-w-2xl w-full flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150"
+        role="dialog"
+        aria-modal="true"
+      >
+        <div class="px-6 pt-5 pb-4 border-b border-gray-100 flex items-start justify-between gap-4 shrink-0">
+          <div class="min-w-0">
+            <h3 class="text-base font-semibold text-gray-950">Edit Data Form Program</h3>
+            <p class="mt-0.5 text-xs text-gray-500 truncate">
+              Submit: {{ editingItem.submission_timestamp || '-' }}
+            </p>
+          </div>
+          <button
+            type="button"
+            @click="isEditModalOpen = false"
+            :disabled="isSavingEdit"
+            class="p-1 -m-1 text-gray-400 hover:text-gray-700 cursor-pointer shrink-0 disabled:opacity-50"
+            title="Tutup"
+          >
+            <XIcon class="w-4 h-4" />
+          </button>
+        </div>
+
+        <form @submit.prevent="saveEditModal" class="flex flex-col flex-1 min-h-0">
+          <div class="px-6 py-4 space-y-5 overflow-y-auto text-xs">
+            <!-- Data Pengajuan -->
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <h4 class="text-xs font-semibold text-gray-900">Data Pengajuan</h4>
+                <button
+                  type="button"
+                  @click="fillFromMasterDealer"
+                  :disabled="isLookingUpMaster || !editForm.id_real.trim()"
+                  class="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium transition cursor-pointer disabled:opacity-50"
+                  title="Lengkapi Nama Dealer, Region, dan Sales otomatis dari Master Dealer berdasarkan Kode Cust"
+                >
+                  <RefreshCwIcon v-if="isLookingUpMaster" class="w-3 h-3 animate-spin" />
+                  <span>{{ isLookingUpMaster ? 'Mencari...' : 'Ambil dari Master Dealer' }}</span>
+                </button>
+              </div>
+
+              <p v-if="masterLookupNote" class="text-[11px]" :class="masterLookupFound ? 'text-emerald-600' : 'text-amber-600'">
+                {{ masterLookupNote }}
+              </p>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="relative">
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Kode Cust</label>
+                  <input
+                    v-model="editForm.id_real"
+                    type="text"
+                    @focus="openDealerSuggestions('kode')"
+                    @input="onDealerQueryInput('kode')"
+                    @blur="closeSuggestionDelayed('kode')"
+                    placeholder="Cari Kode Cust atau ketik..."
+                    autocomplete="off"
+                    class="h-9 w-full px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
+                  />
+                  <div
+                    v-if="activeDealerDropdown === 'kode'"
+                    class="absolute left-0 right-0 top-full mt-1 z-30 max-h-56 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg p-1"
+                  >
+                    <p v-if="isLoadingDealerSuggestions" class="px-2.5 py-2 text-[11px] text-gray-500">Mencari di Master Dealer...</p>
+                    <p v-else-if="dealerSuggestions.length === 0" class="px-2.5 py-2 text-[11px] text-gray-500">Tidak ada di Master Dealer.</p>
+                    <button
+                      v-else
+                      v-for="d in dealerSuggestions"
+                      :key="d.id"
+                      type="button"
+                      @mousedown.prevent="selectMasterDealer(d)"
+                      class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-gray-100 transition cursor-pointer"
+                    >
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-medium text-gray-900">{{ d.kode_bt || d.id_realme }}</span>
+                        <span class="text-[10px] text-gray-500 truncate">{{ d.region || '-' }}</span>
+                      </div>
+                      <p class="text-[11px] text-gray-600 truncate">{{ d.dealer_name }}</p>
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Region</label>
+                  <div class="relative">
+                    <select
+                      v-model="editForm.region"
+                      class="h-9 w-full px-3 pr-8 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900 appearance-none cursor-pointer"
+                    >
+                      <option value="">Pilih Region...</option>
+                      <option v-if="editForm.region && !editRegionSuggestions.includes(editForm.region)" :value="editForm.region">{{ editForm.region }}</option>
+                      <option v-for="r in editRegionSuggestions" :key="r" :value="r">{{ r }}</option>
+                    </select>
+                    <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+                  </div>
+                </div>
+                <div class="sm:col-span-2 relative">
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Nama Dealer</label>
+                  <input
+                    v-model="editForm.dealer_name"
+                    type="text"
+                    @focus="openDealerSuggestions('dealer')"
+                    @input="onDealerQueryInput('dealer')"
+                    @blur="closeSuggestionDelayed('dealer')"
+                    placeholder="Cari nama dealer dari Master Dealer..."
+                    autocomplete="off"
+                    class="h-9 w-full px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
+                  />
+                  <div
+                    v-if="activeDealerDropdown === 'dealer'"
+                    class="absolute left-0 right-0 top-full mt-1 z-30 max-h-56 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg p-1"
+                  >
+                    <p v-if="isLoadingDealerSuggestions" class="px-2.5 py-2 text-[11px] text-gray-500">Mencari di Master Dealer...</p>
+                    <p v-else-if="dealerSuggestions.length === 0" class="px-2.5 py-2 text-[11px] text-gray-500">Tidak ada di Master Dealer.</p>
+                    <button
+                      v-else
+                      v-for="d in dealerSuggestions"
+                      :key="d.id"
+                      type="button"
+                      @mousedown.prevent="selectMasterDealer(d)"
+                      class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-gray-100 transition cursor-pointer"
+                    >
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-medium text-gray-900 truncate">{{ d.dealer_name }}</span>
+                        <span class="text-[10px] text-gray-500 shrink-0">{{ d.kode_bt || d.id_realme }}</span>
+                      </div>
+                      <p class="text-[11px] text-gray-500 truncate">{{ d.region || '-' }}<template v-if="d.sales_person"> · {{ d.sales_person }}</template></p>
+                    </button>
+                  </div>
+                </div>
+                <div class="sm:col-span-2 relative">
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Nama Program</label>
+                  <input
+                    v-model="editForm.program_name"
+                    type="text"
+                    @focus="showProgramDropdown = true"
+                    @input="showProgramDropdown = true"
+                    @blur="closeSuggestionDelayed('program')"
+                    placeholder="Pilih dari Master Program atau ketik..."
+                    autocomplete="off"
+                    class="h-9 w-full px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
+                  />
+                  <div
+                    v-if="showProgramDropdown && filteredEditPrograms.length > 0"
+                    class="absolute left-0 right-0 top-full mt-1 z-30 max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg p-1"
+                  >
+                    <button
+                      v-for="p in filteredEditPrograms"
+                      :key="p"
+                      type="button"
+                      @mousedown.prevent="selectMasterProgram(p)"
+                      class="w-full text-left px-2.5 py-1.5 rounded-md text-xs text-gray-800 hover:bg-gray-100 transition cursor-pointer truncate"
+                    >
+                      {{ p }}
+                    </button>
+                  </div>
+                </div>
+                <div class="relative">
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Nama Sales</label>
+                  <input
+                    v-model="editForm.sales_name"
+                    type="text"
+                    @focus="showSalesDropdown = true"
+                    @input="showSalesDropdown = true"
+                    @blur="closeSuggestionDelayed('sales')"
+                    placeholder="Pilih dari Master Sales atau ketik..."
+                    autocomplete="off"
+                    class="h-9 w-full px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
+                  />
+                  <div
+                    v-if="showSalesDropdown && filteredEditSales.length > 0"
+                    class="absolute left-0 right-0 top-full mt-1 z-30 max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg p-1"
+                  >
+                    <button
+                      v-for="s in filteredEditSales"
+                      :key="s"
+                      type="button"
+                      @mousedown.prevent="selectMasterSales(s)"
+                      class="w-full text-left px-2.5 py-1.5 rounded-md text-xs text-gray-800 hover:bg-gray-100 transition cursor-pointer truncate"
+                    >
+                      {{ s }}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">No. WA</label>
+                  <input
+                    v-model="editForm.whatsapp"
+                    type="text"
+                    placeholder="Contoh: 0812xxxxxxxx"
+                    class="h-9 w-full px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
+                  />
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Email Toko</label>
+                  <input
+                    v-model="editForm.email"
+                    type="email"
+                    placeholder="toko@contoh.com (opsional)"
+                    class="h-9 w-full px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- Finansial & Pajak -->
+            <div class="pt-4 border-t border-gray-100 space-y-3">
+              <h4 class="text-xs font-semibold text-gray-900">Finansial &amp; Pajak</h4>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Incentive</label>
+                  <input v-model.number="editForm.incentive" type="number" step="any" placeholder="0" class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">DPP</label>
+                  <input v-model.number="editForm.dpp" type="number" step="any" placeholder="0" class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">DPP Lain</label>
+                  <input v-model.number="editForm.dpp_lain" type="number" step="any" placeholder="0" class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">PPN</label>
+                  <input v-model.number="editForm.ppn" type="number" step="any" placeholder="0" class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Nilai PPh</label>
+                  <input v-model.number="editForm.nilai_pph" type="number" step="any" placeholder="0" class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Net Pay</label>
+                  <input v-model.number="editForm.net_pay" type="number" step="any" placeholder="0" class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Cek Pajak</label>
+                  <input v-model.number="editForm.cek_pajak_tarif_pph" type="number" step="any" placeholder="0" class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Selisih</label>
+                  <input v-model.number="editForm.selisih" type="number" step="any" placeholder="0" class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div class="col-span-2">
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Note PPh</label>
+                  <input v-model="editForm.note_pph" type="text" placeholder="Contoh: OK" class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">No. Faktur</label>
+                  <input v-model="editForm.no_faktur" type="text" placeholder="0400..." class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Tgl Faktur</label>
+                  <input v-model="editForm.tgl_faktur" type="text" placeholder="DD/MM/YYYY" class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Link Dokumen -->
+            <div class="pt-4 border-t border-gray-100 space-y-3">
+              <h4 class="text-xs font-semibold text-gray-900">Link Dokumen</h4>
+              <div class="grid grid-cols-1 gap-2.5">
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">URL Credit Note / Invoice</label>
+                  <input v-model="editForm.credit_note_url" type="text" placeholder="https://..." class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">URL Faktur Pajak</label>
+                  <input v-model="editForm.tax_invoice_url" type="text" placeholder="https://..." class="h-8.5 w-full px-2.5 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="px-6 py-3.5 border-t border-gray-100 flex items-center justify-end gap-2 text-xs shrink-0">
+            <button
+              type="button"
+              @click="isEditModalOpen = false"
+              :disabled="isSavingEdit"
+              class="h-8 px-3.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium transition cursor-pointer disabled:opacity-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              :disabled="isSavingEdit"
+              class="h-8 px-4 rounded-lg bg-gray-900 hover:bg-black text-white font-medium transition cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+            >
+              <RefreshCwIcon v-if="isSavingEdit" class="w-3.5 h-3.5 animate-spin" />
+              <span>{{ isSavingEdit ? 'Menyimpan...' : 'Simpan Perubahan' }}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { companyUrl, companySlug } from '../../composables/useCompany';
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted } from 'vue';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import AreaTabs from '@/components/AreaTabs.vue';
@@ -589,6 +920,7 @@ import {
   X as XIcon,
   Eye as EyeIcon,
   EyeOff as EyeOffIcon,
+  Pencil as PencilIcon,
 } from 'lucide-vue-next';
 import { useArea, DEFAULT_AREA } from '@/composables/useArea';
 import { useBrands } from '@/composables/useBrands';
@@ -598,8 +930,9 @@ import { useAuth } from '@/composables/useAuth';
 // ===== AREA (Jabar/Jateng untuk CV TOP; Nasional untuk MSI) =====
 const { area, hasMultiArea } = useArea();
 const { brand } = useBrands();
-const { canEdit } = useAuth();
+const { canEdit, user } = useAuth();
 const isMsi = companySlug === 'msi';
+const canEditMsiAdmin = computed(() => isMsi && user.value?.role === 'admin');
 const isDefaultArea = area.value.value === DEFAULT_AREA;
 // Form publik: CV TOP per brand & area (/form/realme/jabar), MSI cukup 1 link per brand (/form/itel?company=msi)
 const publicFormUrl = companyUrl(hasMultiArea ? `/form/${brand.value.slug}/${area.value.value}` : `/form/${brand.value.slug}`);
@@ -609,6 +942,270 @@ const showFinancialColumns = ref(false);
 const isFinancialModalOpen = ref(false);
 const selectedItem = ref(null);
 const analyzingRowIds = ref(new Set());
+
+// ===== EDIT MODAL (KHUSUS ADMIN MSI) =====
+const isEditModalOpen = ref(false);
+const editingItem = ref(null);
+const isSavingEdit = ref(false);
+const isLookingUpMaster = ref(false);
+const masterLookupNote = ref('');
+const masterLookupFound = ref(false);
+const editOptionsLoaded = ref(false);
+const editFormProgramOptions = ref([]);
+const editFormRegionOptions = ref([]);
+const editSalesOptions = ref([]);
+const activeDealerDropdown = ref(null);
+const dealerSuggestions = ref([]);
+const isLoadingDealerSuggestions = ref(false);
+const showProgramDropdown = ref(false);
+const showSalesDropdown = ref(false);
+let dealerSuggestDebounce = null;
+let dealerSuggestCounter = 0;
+
+const editForm = reactive({
+  region: '',
+  id_real: '',
+  dealer_name: '',
+  program_name: '',
+  sales_name: '',
+  whatsapp: '',
+  email: '',
+  credit_note_url: '',
+  tax_invoice_url: '',
+  incentive: null,
+  dpp: null,
+  dpp_lain: null,
+  ppn: null,
+  nilai_pph: null,
+  net_pay: null,
+  cek_pajak_tarif_pph: null,
+  selisih: null,
+  note_pph: '',
+  no_faktur: '',
+  tgl_faktur: '',
+});
+
+const editRegionSuggestions = computed(() =>
+  Array.from(new Set([...(editFormRegionOptions.value || []), ...(regionOptions.value || [])].filter(Boolean))).sort()
+);
+const editProgramSuggestions = computed(() =>
+  Array.from(new Set([...(editFormProgramOptions.value || []), ...(programOptions.value || [])].filter(Boolean)))
+);
+const filteredEditPrograms = computed(() => {
+  const q = (editForm.program_name || '').trim().toLowerCase();
+  const list = editProgramSuggestions.value;
+  if (!q) return list;
+  const matched = list.filter((p) => p.toLowerCase().includes(q));
+  return matched.length > 0 ? matched : list;
+});
+const filteredEditSales = computed(() => {
+  const q = (editForm.sales_name || '').trim().toLowerCase();
+  const list = editSalesOptions.value || [];
+  if (!q) return list.slice(0, 30);
+  return list.filter((s) => s.toLowerCase().includes(q)).slice(0, 30);
+});
+
+function closeSuggestionDelayed(type) {
+  setTimeout(() => {
+    if ((type === 'kode' || type === 'dealer') && activeDealerDropdown.value === type) {
+      activeDealerDropdown.value = null;
+    } else if (type === 'program') {
+      showProgramDropdown.value = false;
+    } else if (type === 'sales') {
+      showSalesDropdown.value = false;
+    }
+  }, 150);
+}
+
+async function fetchDealerSuggestions(mode) {
+  const query = (mode === 'kode' ? editForm.id_real : editForm.dealer_name || '').trim();
+  const reqId = ++dealerSuggestCounter;
+  isLoadingDealerSuggestions.value = true;
+  try {
+    const res = await axios.get('/api/dealers/suggestions', {
+      params: {
+        query,
+        limit: 20,
+      },
+    });
+    if (reqId !== dealerSuggestCounter) return;
+    dealerSuggestions.value = Array.isArray(res.data?.data) ? res.data.data : [];
+  } catch {
+    if (reqId === dealerSuggestCounter) {
+      dealerSuggestions.value = [];
+    }
+  } finally {
+    if (reqId === dealerSuggestCounter) {
+      isLoadingDealerSuggestions.value = false;
+    }
+  }
+}
+
+function openDealerSuggestions(mode) {
+  activeDealerDropdown.value = mode;
+  fetchDealerSuggestions(mode);
+}
+
+function onDealerQueryInput(mode) {
+  activeDealerDropdown.value = mode;
+  if (dealerSuggestDebounce) clearTimeout(dealerSuggestDebounce);
+  dealerSuggestDebounce = setTimeout(() => {
+    fetchDealerSuggestions(mode);
+  }, 200);
+}
+
+function selectMasterDealer(dealer) {
+  if (!dealer) return;
+  editForm.id_real = dealer.kode_bt || dealer.id_realme || editForm.id_real;
+  editForm.dealer_name = dealer.dealer_name || editForm.dealer_name;
+  if (dealer.region) editForm.region = dealer.region;
+  if (dealer.sales_person) editForm.sales_name = dealer.sales_person;
+  if (!editForm.whatsapp && dealer.whatsapp) editForm.whatsapp = dealer.whatsapp;
+  activeDealerDropdown.value = null;
+  masterLookupFound.value = true;
+  masterLookupNote.value = `Dipilih dari Master Dealer: ${dealer.dealer_name} (${dealer.kode_bt || dealer.id_realme}).`;
+}
+
+function selectMasterProgram(programName) {
+  editForm.program_name = programName;
+  showProgramDropdown.value = false;
+}
+
+function selectMasterSales(salesName) {
+  editForm.sales_name = salesName;
+  showSalesDropdown.value = false;
+}
+
+async function loadEditSuggestions() {
+  if (editOptionsLoaded.value) return;
+  try {
+    const res = await axios.get('/api/program-submissions/form-options');
+    if (res.data) {
+      editFormProgramOptions.value = Array.isArray(res.data.programs) ? res.data.programs : [];
+      editFormRegionOptions.value = Array.isArray(res.data.regions) ? res.data.regions : [];
+      editSalesOptions.value = Array.isArray(res.data.sales) ? res.data.sales : [];
+      editOptionsLoaded.value = true;
+    }
+  } catch {
+    // Tetap izinkan edit manual meski opsi gagal dimuat
+  }
+}
+
+function openEditModal(item) {
+  if (!canEditMsiAdmin.value || !item) return;
+  editingItem.value = item;
+  activeDealerDropdown.value = null;
+  showProgramDropdown.value = false;
+  showSalesDropdown.value = false;
+  masterLookupNote.value = '';
+  masterLookupFound.value = false;
+  editForm.region = item.region || '';
+  editForm.id_real = item.id_real || '';
+  editForm.dealer_name = item.dealer_name || '';
+  editForm.program_name = item.program_name || '';
+  editForm.sales_name = item.sales_name || '';
+  editForm.whatsapp = item.whatsapp || '';
+  editForm.email = item.email || '';
+  editForm.credit_note_url = item.credit_note_url || '';
+  editForm.tax_invoice_url = item.tax_invoice_url || '';
+  editForm.incentive = item.incentive ?? null;
+  editForm.dpp = item.dpp ?? null;
+  editForm.dpp_lain = item.dpp_lain ?? null;
+  editForm.ppn = item.ppn ?? null;
+  editForm.nilai_pph = item.nilai_pph ?? null;
+  editForm.net_pay = item.net_pay ?? null;
+  editForm.cek_pajak_tarif_pph = item.cek_pajak_tarif_pph ?? null;
+  editForm.selisih = item.selisih ?? null;
+  editForm.note_pph = item.note_pph || '';
+  editForm.no_faktur = item.no_faktur || '';
+  editForm.tgl_faktur = item.tgl_faktur || '';
+  isEditModalOpen.value = true;
+  loadEditSuggestions();
+}
+
+function openEditFromFinancial() {
+  if (!selectedItem.value) return;
+  const target = selectedItem.value;
+  isFinancialModalOpen.value = false;
+  openEditModal(target);
+}
+
+async function fillFromMasterDealer() {
+  const code = (editForm.id_real || '').trim();
+  if (!code || isLookingUpMaster.value) return;
+  isLookingUpMaster.value = true;
+  masterLookupNote.value = '';
+  try {
+    const res = await axios.get('/api/dealers/lookup', {
+      params: {
+        id_realme: code,
+        dealer_name: (editForm.dealer_name || '').trim() || undefined,
+      },
+    });
+    if (res.data?.found && res.data.data) {
+      const d = res.data.data;
+      if (d.kode_bt) editForm.id_real = d.kode_bt;
+      if (d.dealer_name) editForm.dealer_name = d.dealer_name;
+      if (d.region) editForm.region = d.region;
+      if (d.sales_person) editForm.sales_name = d.sales_person;
+      if (!editForm.whatsapp && d.whatsapp) editForm.whatsapp = d.whatsapp;
+      masterLookupFound.value = true;
+      masterLookupNote.value = `Data Master Dealer ditemukan: ${d.dealer_name || code}.`;
+    } else {
+      masterLookupFound.value = false;
+      masterLookupNote.value = res.data?.message || 'Kode Cust tidak ditemukan di Master Dealer.';
+    }
+  } catch (err) {
+    masterLookupFound.value = false;
+    masterLookupNote.value = err.response?.data?.message || 'Gagal mengambil data dari Master Dealer.';
+  } finally {
+    isLookingUpMaster.value = false;
+  }
+}
+
+async function saveEditModal() {
+  if (!canEditMsiAdmin.value || !editingItem.value || isSavingEdit.value) return;
+  isSavingEdit.value = true;
+  try {
+    const payload = {
+      region: editForm.region.trim(),
+      id_real: editForm.id_real.trim(),
+      dealer_name: editForm.dealer_name.trim(),
+      program_name: editForm.program_name.trim(),
+      sales_name: editForm.sales_name.trim(),
+      whatsapp: editForm.whatsapp.trim() || null,
+      email: editForm.email.trim() || null,
+      credit_note_url: editForm.credit_note_url.trim() || null,
+      tax_invoice_url: editForm.tax_invoice_url.trim() || null,
+      incentive: editForm.incentive === '' ? null : editForm.incentive,
+      dpp: editForm.dpp === '' ? null : editForm.dpp,
+      dpp_lain: editForm.dpp_lain === '' ? null : editForm.dpp_lain,
+      ppn: editForm.ppn === '' ? null : editForm.ppn,
+      nilai_pph: editForm.nilai_pph === '' ? null : editForm.nilai_pph,
+      net_pay: editForm.net_pay === '' ? null : editForm.net_pay,
+      cek_pajak_tarif_pph: editForm.cek_pajak_tarif_pph === '' ? null : editForm.cek_pajak_tarif_pph,
+      selisih: editForm.selisih === '' ? null : editForm.selisih,
+      note_pph: editForm.note_pph.trim() || null,
+      no_faktur: editForm.no_faktur.trim() || null,
+      tgl_faktur: editForm.tgl_faktur.trim() || null,
+    };
+
+    const res = await axios.patch(`/api/program-submissions/${editingItem.value.id}`, payload);
+    const updated = res.data?.submission || payload;
+    Object.assign(editingItem.value, updated);
+    if (selectedItem.value && selectedItem.value.id === editingItem.value.id) {
+      Object.assign(selectedItem.value, updated);
+    }
+
+    notify.success('Data pengajuan berhasil diperbarui.');
+    isEditModalOpen.value = false;
+    fetchSubmissions(true);
+  } catch (err) {
+    notify.error(err.response?.data?.message || err.message, { title: 'Gagal menyimpan perubahan' });
+  } finally {
+    isSavingEdit.value = false;
+  }
+}
 
 function formatRupiah(val) {
   if (val === null || val === undefined || val === '') return '-';
@@ -720,7 +1317,7 @@ onMounted(() => {
 
 // Pengajuan baru dari form publik muncul sendiri; berhenti selama modal terbuka
 useAutoRefresh(() => fetchSubmissions(true), {
-  isPaused: () => isLoading.value || isFinancialModalOpen.value || isConfigModalOpen.value,
+  isPaused: () => isLoading.value || isFinancialModalOpen.value || isConfigModalOpen.value || isEditModalOpen.value,
 });
 
 let searchDebounceTimer = null;
