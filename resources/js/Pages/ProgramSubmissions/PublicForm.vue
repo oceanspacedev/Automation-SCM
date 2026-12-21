@@ -1,7 +1,7 @@
 <template>
   <div class="min-h-screen bg-[#f0f4f9] py-6 sm:py-10 px-3 sm:px-6 font-sans text-gray-900 selection:bg-blue-100 selection:text-blue-900">
     <div class="max-w-2xl mx-auto space-y-4">
-      <p class="text-sm font-medium text-gray-600">{{ companyName }}</p>
+      <p class="text-sm font-medium text-gray-600">{{ displayCompanyName }}</p>
       
       <!-- ================= SUCCESS SCREEN (GOOGLE FORM STYLE) ================= -->
       <div v-if="isSubmitted" class="space-y-4 animate-in fade-in duration-200">
@@ -10,7 +10,7 @@
           <div class="h-2.5 bg-[#1a73e8]"></div>
           <div class="p-6 sm:p-8 space-y-4">
             <h1 class="text-2xl sm:text-3xl font-normal text-gray-950 tracking-tight">
-              PROGRAM {{ brandLabel }} {{ area.short }}
+              PROGRAM {{ brandLabel }}{{ headerAreaShort ? ` ${headerAreaShort}` : '' }}
             </h1>
             <p class="text-sm text-gray-800 font-normal">
               <template v-if="isMsiCompany && submittedSpreadSummary && submittedSpreadSummary.spreadCount > 1">
@@ -60,8 +60,52 @@
           
           <div class="p-6 sm:p-8">
             <h1 class="text-2xl sm:text-3xl font-normal text-gray-950 tracking-tight">
-              PROGRAM {{ brandLabel }} {{ area.short }}
+              PROGRAM {{ brandLabel }}{{ headerAreaShort ? ` ${headerAreaShort}` : '' }}
             </h1>
+          </div>
+        </div>
+
+        <!-- CARD 0 (KHUSUS MOTOPAD): Pilihan Badan Usaha (PT MSI atau CV TOP) -->
+        <div
+          v-if="isUnifiedCompanyBrand"
+          class="bg-white rounded-xl shadow-xs border p-6 space-y-3 transition"
+          :class="validationErrors.company ? 'border-rose-300 ring-1 ring-rose-100' : 'border-gray-200'"
+        >
+          <label class="block text-sm sm:text-base font-medium text-gray-900">
+            BADAN USAHA <span class="text-rose-500">*</span>
+          </label>
+          <p class="text-xs text-gray-500">
+            Pilih badan usaha tujuan klaim. Daftar Master Dealer, Region, dan Nama Program di bawah akan otomatis menyesuaikan pilihan ini.
+          </p>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+            <label
+              v-for="opt in UNIFIED_COMPANY_OPTIONS"
+              :key="opt.slug"
+              @click="selectUnifiedCompany(opt.slug)"
+              :class="[
+                'flex items-start gap-3 p-3.5 rounded-lg border cursor-pointer transition',
+                selectedCompanySlug === opt.slug
+                  ? 'border-[#1a73e8] bg-[#e8f0fe]/60 ring-1 ring-[#1a73e8]'
+                  : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50/70'
+              ]"
+            >
+              <span
+                class="mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition"
+                :class="selectedCompanySlug === opt.slug ? 'border-[#1a73e8]' : 'border-gray-400'"
+              >
+                <span v-if="selectedCompanySlug === opt.slug" class="w-2 h-2 rounded-full bg-[#1a73e8]"></span>
+              </span>
+              <span class="min-w-0">
+                <span class="block text-xs sm:text-sm font-medium text-gray-900">{{ opt.shortLabel }}</span>
+                <span class="block text-[11px] text-gray-500 mt-0.5">{{ opt.fullName }}</span>
+              </span>
+            </label>
+          </div>
+
+          <div v-if="validationErrors.company" class="flex items-center gap-1.5 text-xs text-rose-600 pt-1">
+            <AlertCircleIcon class="w-4 h-4 shrink-0" />
+            <span>{{ validationErrors.company }}</span>
           </div>
         </div>
 
@@ -94,7 +138,9 @@
                   class="px-1.5 py-0.5 rounded bg-gray-100 text-[11px] font-medium text-gray-600 tabular-nums shrink-0"
                 >{{ form.kode_bt || form.id_real }}</span>
               </span>
-              <span v-else class="text-gray-400 flex-1">Pilih toko</span>
+              <span v-else class="text-gray-400 flex-1">
+                {{ isUnifiedCompanyBrand && !selectedCompanySlug ? 'Pilih Badan Usaha terlebih dahulu' : 'Pilih toko' }}
+              </span>
 
               <span class="flex items-center gap-1 shrink-0">
                 <span
@@ -1286,14 +1332,20 @@
 
 <script setup>
 import { useCompany } from '../../composables/useCompany';
-const { companyName, companySlug } = useCompany();
-const isMsiCompany = computed(() => companySlug !== 'top');
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import axios from 'axios';
 import { notify, confirmAction } from '@/composables/useNotify';
 import { mergeDocumentsToPdf } from '@/lib/mergePdf';
 import { useArea } from '@/composables/useArea';
 import { DEFAULT_BRAND, useBrands } from '@/composables/useBrands';
+
+const { companyName, companySlug, getCompanyMeta } = useCompany();
+const UNIFIED_COMPANY_OPTIONS = [
+  { slug: 'msi', shortLabel: 'PT MSI', fullName: 'PT MEDIA SELULAR INDONESIA' },
+  { slug: 'top', shortLabel: 'CV TOP', fullName: 'CV TOP SELULAR' },
+];
+const initialCompanyParam = new URLSearchParams(window.location.search).get('company');
+const selectedCompanySlug = ref(initialCompanyParam === 'msi' || initialCompanyParam === 'top' ? initialCompanyParam : '');
 import {
   UploadCloud as UploadCloudIcon,
   FileText as FileTextIcon,
@@ -1336,9 +1388,28 @@ const { area, hasMultiArea } = useArea();
 // Brand form diambil dari URL (/form/realme/jabar); nama tampilannya dari Master Brand
 const { brand, loadBrands } = useBrands();
 const brandLabel = computed(() => brand.value.name.toUpperCase());
+const isUnifiedCompanyBrand = computed(() => brand.value.slug === 'motopad');
+const activeCompanySlug = computed(() => (isUnifiedCompanyBrand.value ? selectedCompanySlug.value : companySlug));
+const displayCompanyName = computed(() => {
+  if (!isUnifiedCompanyBrand.value) return companyName.value;
+  return selectedCompanySlug.value
+    ? getCompanyMeta(selectedCompanySlug.value).name
+    : 'PT MEDIA SELULAR INDONESIA / CV TOP SELULAR';
+});
+const isMsiCompany = computed(() => isUnifiedCompanyBrand.value || activeCompanySlug.value !== 'top');
+const headerAreaShort = computed(() => (isMsiCompany.value ? '' : area.value.short));
+
+function companyRequestHeaders() {
+  return {
+    'X-Company': activeCompanySlug.value || companySlug,
+    'X-Brand': brand.value.slug,
+    ...(isUnifiedCompanyBrand.value ? { 'X-Area': 'jabar' } : {}),
+  };
+}
+
 loadBrands();
 
-const regionOptions = ref(hasMultiArea && area.value.value === 'jabar' ? [
+const regionOptions = ref(!isUnifiedCompanyBrand.value && hasMultiArea.value && area.value.value === 'jabar' ? [
   'BIG BANDUNG',
   'BIG KCPS',
   'BIG TASIK',
@@ -1518,8 +1589,9 @@ const isScanningDoc = reactive({
   tax_invoice: false,
 });
 
-// Urut sesuai formulir: toko dulu, lalu program
+// Urut sesuai formulir: badan usaha (khusus MOTOPAD), toko dulu, lalu program
 const validationErrors = reactive({
+  company: '',
   id_real: '',
   dealer_name: '',
   region: '',
@@ -1782,6 +1854,12 @@ const filteredBankOptions = computed(() => {
 // ================= LIFECYCLE & INITIALIZATION =================
 onMounted(async () => {
   document.addEventListener('click', handleClickOutside);
+  if (isUnifiedCompanyBrand.value && !selectedCompanySlug.value) {
+    defaultProgramsList.value = [];
+    regionOptions.value = [];
+    salesList.value = [];
+    return;
+  }
   await fetchFormOptions();
 });
 
@@ -1801,9 +1879,46 @@ function handleClickOutside(event) {
   }
 }
 
+async function selectUnifiedCompany(slug) {
+  if (selectedCompanySlug.value === slug) return;
+  selectedCompanySlug.value = slug;
+  validationErrors.company = '';
+
+  // Reset seluruh isian yang bergantung pada Master Data badan usaha sebelumnya
+  isDealerDropdownOpen.value = false;
+  dealerSuggestions.value = [];
+  dealerTotal.value = 0;
+  dealerSearchQuery.value = '';
+  form.id_real = '';
+  form.kode_bt = '';
+  form.dealer_name = '';
+  form.region = '';
+  form.program_name = '';
+  form.program_names = [];
+  form.auto_detect_programs = false;
+  form.sales_name = '';
+  form.sales_custom = '';
+  form.whatsapp = '';
+  form.email = '';
+  applyMasterDealerTax(null);
+  isAutoFilledFromMaster.value = false;
+  isAutoFilledDealer.value = false;
+  isAutoFilledRegion.value = false;
+  isAutoFilledSales.value = false;
+  aiAnalysis.hasScanned = false;
+  defaultProgramsList.value = [];
+  regionOptions.value = [];
+  salesList.value = [];
+
+  await fetchFormOptions();
+}
+
 async function fetchFormOptions() {
+  if (isUnifiedCompanyBrand.value && !selectedCompanySlug.value) return;
   try {
-    const res = await axios.get('/api/program-submissions/form-options');
+    const res = await axios.get('/api/program-submissions/form-options', {
+      headers: companyRequestHeaders(),
+    });
     if (res.data) {
       // Program & region mengikuti Master Program / Master Region area form ini
       if (Array.isArray(res.data.programs)) {
@@ -1812,9 +1927,7 @@ async function fetchFormOptions() {
       if (Array.isArray(res.data.regions)) {
         regionOptions.value = res.data.regions;
       }
-      if (res.data.sales?.length) {
-        salesList.value = res.data.sales;
-      }
+      salesList.value = Array.isArray(res.data.sales) ? res.data.sales : [];
     }
   } catch (e) {
     // Keep fallback defaults if fetch fails
@@ -1885,6 +1998,10 @@ function applyStoreSales(dealer) {
 
 // ================= MASTER DEALER LOOKUP & DROPDOWN =================
 async function toggleDealerDropdown() {
+  if (isUnifiedCompanyBrand.value && !selectedCompanySlug.value) {
+    validationErrors.company = 'Pilih badan usaha (PT MSI atau CV TOP) terlebih dahulu';
+    return;
+  }
   isDealerDropdownOpen.value = !isDealerDropdownOpen.value;
   if (isDealerDropdownOpen.value) {
     dealerSearchQuery.value = '';
@@ -1898,6 +2015,7 @@ const DEALER_PAGE_SIZE = 50;
 let dealerRequestId = 0;
 
 async function fetchDealerOptions(query = '', append = false) {
+  if (isUnifiedCompanyBrand.value && !selectedCompanySlug.value) return;
   const requestId = ++dealerRequestId;
   isLoadingDealers.value = true;
   try {
@@ -1907,7 +2025,10 @@ async function fetchDealerOptions(query = '', append = false) {
       limit: DEALER_PAGE_SIZE,
       offset: append ? dealerSuggestions.value.length : 0,
     };
-    const res = await axios.get('/api/dealers/suggestions', { params });
+    const res = await axios.get('/api/dealers/suggestions', {
+      params,
+      headers: companyRequestHeaders(),
+    });
     // Hasil pencarian lama yang datang terlambat diabaikan
     if (requestId !== dealerRequestId || !res.data?.success || !res.data.data) return;
     if (append) {
@@ -2163,6 +2284,13 @@ function validateField(field) {
 function validateAllFields() {
   let isValid = true;
 
+  if (isUnifiedCompanyBrand.value && !selectedCompanySlug.value) {
+    validationErrors.company = 'Pilih badan usaha (PT MSI atau CV TOP) terlebih dahulu';
+    isValid = false;
+  } else {
+    validationErrors.company = '';
+  }
+
   const hasProgramSelected = isMsiCompany.value
     ? (form.auto_detect_programs || form.program_names.length > 0 || !!form.program_name.trim())
     : !!form.program_name.trim();
@@ -2372,7 +2500,7 @@ async function handleSubmit() {
   let preValResult = null;
   try {
     const checkRes = await axios.post('/api/program-submissions/pre-validate', preValData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
+      headers: { ...companyRequestHeaders(), 'Content-Type': 'multipart/form-data' },
     });
     if (checkRes.data?.success && checkRes.data.data) {
       preValResult = checkRes.data.data;
@@ -2497,7 +2625,7 @@ async function handleSubmit() {
 
   try {
     const res = await axios.post('/api/program-submissions/submit-form', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
+      headers: { ...companyRequestHeaders(), 'Content-Type': 'multipart/form-data' },
     });
 
     if (res.data?.success) {

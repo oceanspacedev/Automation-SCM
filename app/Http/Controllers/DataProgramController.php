@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Brand;
 use App\Models\Company;
 use App\Models\DataProgram;
 use App\Models\Dealer;
@@ -46,7 +47,7 @@ class DataProgramController extends Controller
 
     private function isMsi(): bool
     {
-        return Company::query()->whereKey(app(CompanyContext::class)->id())->value('slug') === 'msi';
+        return Brand::usesMsiStyle();
     }
 
     public function __construct(
@@ -156,7 +157,7 @@ class DataProgramController extends Controller
             ->orderBy('region')
             ->pluck('region');
 
-        if (! app(CompanyContext::class)->isLegacy()) {
+        if ($this->isMsi()) {
             $regionOptions = Region::where('is_active', true)
                 ->orderBy('name')
                 ->pluck('name')

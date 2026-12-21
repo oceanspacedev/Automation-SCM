@@ -527,7 +527,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, watch, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
+import { useRoute } from 'vue-router';
 import axios from 'axios';
 import { useArea } from '@/composables/useArea';
 import { useAuth } from '@/composables/useAuth';
@@ -550,7 +551,8 @@ const emit = defineEmits(['close', 'created']);
 
 // Hanya Admin & SCM yang boleh menambah draft
 const { canCreate } = useAuth();
-const isMsi = companySlug === 'msi';
+const route = useRoute();
+const isMsi = computed(() => companySlug === 'msi' || route.params.brand === 'motopad');
 
 const isSubmitting = ref(false);
 const errorMessage = ref('');
@@ -628,7 +630,7 @@ const form = reactive({
   area: area.value.value,
   program_code: '',
   program_period: '',
-  invoice_type: isMsi ? 'REGULAR' : 'NPS FL',
+  invoice_type: isMsi.value ? 'REGULAR' : 'NPS FL',
   invoice_date: new Date().toISOString().split('T')[0],
   cn_number: '',
   no_ref: '',
@@ -803,7 +805,7 @@ function resetForm() {
   form.program_name = '';
   form.program_code = '';
   form.program_period = '';
-  form.invoice_type = isMsi ? 'REGULAR' : 'NPS FL';
+  form.invoice_type = isMsi.value ? 'REGULAR' : 'NPS FL';
   form.area = area.value.value;
   form.invoice_date = new Date().toISOString().split('T')[0],
   form.cn_number = '';

@@ -1,11 +1,11 @@
 <template>
-  <div v-if="route.params.brand || HAS_MULTI_AREA" class="flex flex-wrap items-center gap-2">
+  <div v-if="route.params.brand || showAreaTabs" class="flex flex-wrap items-center gap-2">
     <!-- Halaman per brand (mis. /data-program/realme/jabar atau /data-program/itel/jabar) punya tab brand -->
     <BrandTabs v-if="route.params.brand" />
 
-    <!-- CV TOP (2 area): tab segmen Jawa Barat / Jawa Tengah; MSI memakai filter Region di toolbar tabel -->
+    <!-- CV TOP (2 area): tab segmen Jawa Barat / Jawa Tengah; MSI & MOTOPAD memakai 1 area nasional + filter Region -->
     <div
-      v-if="HAS_MULTI_AREA"
+      v-if="showAreaTabs"
       class="inline-flex items-center gap-1 p-1 rounded-lg border border-gray-200 bg-gray-50 text-xs"
     >
       <router-link
@@ -26,10 +26,12 @@
 </template>
 
 <script setup>
+import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import BrandTabs from '@/components/BrandTabs.vue';
 import { AREAS, HAS_MULTI_AREA, useArea } from '@/composables/useArea';
 
 const route = useRoute();
 const { area } = useArea();
+const showAreaTabs = computed(() => HAS_MULTI_AREA && route.params.brand !== 'motopad');
 </script>

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Area;
+use App\Models\Brand;
 use App\Models\Dealer;
 use Illuminate\Support\Collection;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
@@ -238,7 +239,7 @@ class DealerEmailImportService
             $headers = array_map(fn ($cell) => trim(preg_replace('/\s+/', ' ', str_replace(['.', '_'], ' ', strtolower((string) $cell)))), $row);
 
             $columns = [];
-            $isMsi = ! app(CompanyContext::class)->isLegacy();
+            $isMsi = Brand::usesMsiStyle();
             foreach (self::HEADERS as $field => $aliases) {
                 $fieldAliases = $isMsi ? [...$aliases, ...(self::MSI_EXTRA_HEADERS[$field] ?? [])] : $aliases;
                 foreach ($fieldAliases as $alias) {

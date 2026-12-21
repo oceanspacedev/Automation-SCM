@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Area;
+use App\Models\Brand;
 use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\Draft;
@@ -125,7 +126,7 @@ class DraftImportService
     public function import(UploadedFile|string $file, ?string $defaultInvoiceType = null, bool $previewOnly = false): array
     {
         $filePath = is_string($file) ? $file : $file->getRealPath();
-        $isMsi = ! app(CompanyContext::class)->isLegacy();
+        $isMsi = Brand::usesMsiStyle();
         $defaultInvoiceType ??= $isMsi ? 'REGULAR' : 'NPS FL';
         $activeAliases = $this->resolveAliases($isMsi);
 

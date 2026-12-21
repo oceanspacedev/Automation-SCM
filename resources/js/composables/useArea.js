@@ -30,6 +30,7 @@ export function findArea(value) {
 export function useArea() {
   const route = useRoute();
   const area = computed(() => findArea(route.params.area));
+  const hasMultiArea = computed(() => HAS_MULTI_AREA && route.params.brand !== 'motopad');
 
-  return { area, areas: AREAS, hasMultiArea: HAS_MULTI_AREA };
+  return { area, areas: AREAS, hasMultiArea };
 }

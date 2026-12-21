@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Area;
 use App\Models\ArContact;
+use App\Models\Brand;
 use App\Models\Customer;
 use App\Models\DataProgram;
 use App\Models\Dealer;
@@ -171,7 +172,7 @@ class DataResetService
     private function query(string $dataset, ?Area $area, ?string $brand): Builder
     {
         $brandScoped = in_array('brand', self::SCOPED_BY[$dataset], true)
-            || ($dataset === 'dealers' && ! app(CompanyContext::class)->isLegacy());
+            || ($dataset === 'dealers' && Brand::usesMsiStyle($brand));
 
         return $this->scoped(
             (self::MODELS[$dataset])::query(),

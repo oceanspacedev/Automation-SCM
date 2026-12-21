@@ -266,17 +266,20 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import axios from 'axios';
 import { X as XIcon, AlertCircle as AlertCircleIcon, RefreshCw as RefreshCwIcon } from '@lucide/vue';
 import { companySlug } from '@/composables/useCompany';
 
-const isMsi = companySlug === 'msi';
+const route = useRoute();
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   invoice: { type: Object, default: null },
   resourceType: { type: String, default: 'invoice' },
 });
+
+const isMsi = computed(() => companySlug === 'msi' || props.invoice?.brand === 'motopad' || route.params.brand === 'motopad');
 
 const emit = defineEmits(['update:modelValue', 'updated']);
 const isDraft = computed(() => props.resourceType === 'draft');
