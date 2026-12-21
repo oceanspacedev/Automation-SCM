@@ -3068,4 +3068,89 @@ TEXT;
         $this->assertSame('CV. ERA MOBILE ABADI', $repaired->raw_data['dealer_name'] ?? null);
         $this->assertSame('CV. ERA MOBILE ABADI', $untouched->dealer_name);
     }
+
+    public function test_msi_only_admin_can_update_program_submission_fields(): void
+    {
+        $msiCompanyId = Company::query()->where('slug', 'msi')->value('id') ?? 2;
+        $submissionId = null;
+
+        app(CompanyContext::class)->run((int) $msiCompanyId, function () use (&$submissionId): void {
+            Dealer::create([
+                'area' => 'nasional',
+                'brand' => 'tecno',
+                'region' => 'LAMPUNG',
+                'kode_bt' => '017.078',
+                'id_realme' => '017.078',
+                'dealer_name' => 'TOKO LAMPUNG JAYA',
+                'sales_person' => 'AAN FEBRIAN PRATAMA',
+            ]);
+
+            $submission = ProgramSubmission::create([
+                'area' => 'nasional',
+                'brand' => 'tecno',
+                'submission_timestamp' => '19/12/2026 22:18:34',
+                'region' => 'LAMPUNG',
+                'id_real' => '017.078',
+                'dealer_name' => 'Cell Key Model Sell Through',
+                'program_name' => 'Program - October 2026',
+                'sales_name' => 'AAN FEBRIAN PRATAMA',
+                'whatsapp' => '082180114111',
+                'row_hash' => 'msi_edit_admin_1',
+                'raw_data' => [
+                    'source' => 'web_form',
+                    'dealer_name' => 'Cell Key Model Sell Through',
+                    'program_name' => 'Program - October 2026',
+                    'kode_bt' => '017.078',
+                ],
+            ]);
+            $submissionId = $submission->id;
+        });
+
+        $scmUser = User::factory()->create([
+            'role' => 'scm',
+            'company_slugs' => ['top', 'msi'],
+        ]);
+
+        $this->actingAs($scmUser)
+            ->patchJson("/api/program-submissions/{$submissionId}", [
+                'dealer_name' => 'TOKO LAMPUNG JAYA',
+            ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertStatus(403);
+
+        $adminUser = User::factory()->create([
+            'role' => 'admin',
+            'company_slugs' => ['top', 'msi'],
+        ]);
+
+        $response = $this->actingAs($adminUser)
+            ->patchJson("/api/program-submissions/{$submissionId}", [
+                'region' => 'SUMATERA SELATAN',
+                'id_real' => '017.078',
+                'dealer_name' => 'TOKO LAMPUNG JAYA',
+                'program_name' => 'Key Model Sell Through Program - October 2026',
+                'sales_name' => 'AAN FEBRIAN PRATAMA',
+                'whatsapp' => '082180114112',
+                'email' => 'toko@lampung.test',
+                'incentive' => 500000,
+                'dpp' => 500000,
+                'nilai_pph' => 12500,
+                'net_pay' => 487500,
+                'no_faktur' => '04002600540999888',
+                'tgl_faktur' => '19/12/2026',
+            ], ['X-Company' => 'msi', 'X-Brand' => 'tecno']);
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('submission.dealer_name', 'TOKO LAMPUNG JAYA')
+            ->assertJsonPath('submission.program_name', 'Key Model Sell Through Program - October 2026')
+            ->assertJsonPath('submission.region', 'SUMATERA SELATAN')
+            ->assertJsonPath('submission.email', 'toko@lampung.test');
+
+        $updated = ProgramSubmission::withoutGlobalScopes(['area', 'brand', 'company'])->findOrFail($submissionId);
+        $this->assertSame('TOKO LAMPUNG JAYA', $updated->dealer_name);
+        $this->assertSame('TOKO LAMPUNG JAYA', $updated->raw_data['dealer_name'] ?? null);
+        $this->assertSame('Key Model Sell Through Program - October 2026', $updated->raw_data['program_name'] ?? null);
+        $this->assertSame('SUMATERA SELATAN', $updated->region);
+        $this->assertTrue((bool) $updated->is_manual_edit);
+    }
 }
