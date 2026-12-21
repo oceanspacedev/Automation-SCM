@@ -104,14 +104,14 @@ const routes = [
   // Master Badan Usaha (Bill To invoice); link lama /customers diarahkan ke sini
   { path: '/badan-usaha', name: 'customers.index', component: CustomersIndex, meta: { requiresAuth: true, permission: 'master_customer' } },
   { path: '/customers', redirect: '/badan-usaha' },
-  // Master Dealer: di PT MSI terpisah per brand (data lama masuk TECNO); di CV TOP dibagi per area Jabar/Jateng
+  // Master Dealer: di PT MSI terpisah per brand (default TECNO); di CV TOP mendukung Realme (Jabar/Jateng) & MOTOPAD (format MSI)
   ...(companySlug === 'msi'
     ? [
         { path: '/dealers', redirect: to => ({ path: `/dealers/tecno/${DEFAULT_AREA}`, query: to.query }) },
         { path: `/dealers/:area(${AREA_ROUTE_PATTERN})`, redirect: to => ({ path: `/dealers/tecno/${to.params.area}`, query: to.query }) },
         { path: `/dealers/:brand(${BRAND_ROUTE_PATTERN})/:area(${AREA_ROUTE_PATTERN})`, name: 'dealers.index', component: DealersIndex, meta: { requiresAuth: true, permission: 'master_dealer' } },
       ]
-    : areaRoutes('/dealers', 'dealers.index', DealersIndex, 'master_dealer')),
+    : brandAreaRoutes('/dealers', 'dealers.index', DealersIndex, 'master_dealer')),
   { path: '/role-permissions', name: 'role-permissions.index', component: RolePermissionsIndex, meta: { requiresAuth: true, adminOnly: true } },
   { path: '/users', name: 'users.index', component: UsersIndex, meta: { requiresAuth: true, permission: 'master_user' } },
   { path: '/jadwal-otomatis', name: 'schedules.index', component: SchedulesIndex, meta: { requiresAuth: true, permission: 'master_user' } },
@@ -127,7 +127,7 @@ const router = createRouter({
 
 router.beforeEach(async (to, from, next) => {
   if (to.meta.requiresAuth && !to.query.company) return next({ ...to, query: { ...to.query, company: companySlug }, replace: true });
-  if (to.meta.requiresAuth && to.params.area && !AREAS.some((a) => a.value === to.params.area)) {
+  if (to.meta.requiresAuth && to.params.area && (!AREAS.some((a) => a.value === to.params.area) || (to.params.brand === 'motopad' && to.params.area !== DEFAULT_AREA))) {
     return next({ ...to, params: { ...to.params, area: DEFAULT_AREA }, replace: true });
   }
   // Public standalone routes (like customer/sales form) must proceed immediately without auth checks

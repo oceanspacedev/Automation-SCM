@@ -426,7 +426,8 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import axios from 'axios';
 import {
   UploadCloud as UploadCloudIcon,
@@ -456,10 +457,14 @@ const emit = defineEmits(['close', 'imported']);
 
 // Hanya Admin & SCM yang boleh mengimport draft
 const { canEdit, canCreate } = useAuth();
-const isMsi = computed(() => companySlug === 'msi');
+const route = useRoute();
+const isMsi = computed(() => companySlug === 'msi' || route.params.brand === 'motopad');
 
 const downloadMsiTemplate = () => {
-  downloadExport('/api/drafts/import/template', { company: companySlug });
+  downloadExport('/api/drafts/import/template', {
+    company: companySlug,
+    brand: route.params.brand || undefined,
+  });
 };
 
 const fileInput = ref(null);
@@ -468,6 +473,9 @@ const uploading = ref(false);
 const uploadError = ref(null);
 const result = ref(null);
 const selectedInvoiceType = ref(isMsi.value ? 'REGULAR' : 'NPS FL');
+watch(isMsi, (val) => {
+  selectedInvoiceType.value = val ? 'REGULAR' : 'NPS FL';
+});
 const isDragging = ref(false);
 
 // Preview: isi file dicek dulu tanpa disimpan, lalu diimport bila sudah sesuai

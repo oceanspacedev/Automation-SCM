@@ -4,7 +4,15 @@
     <router-link
       v-for="b in tabs"
       :key="b.slug"
-      :to="{ name: route.name, params: { ...route.params, brand: b.slug }, query: route.query }"
+      :to="{
+        name: route.name,
+        params: {
+          ...route.params,
+          brand: b.slug,
+          ...(b.slug === 'motopad' && route.params.area ? { area: 'jabar' } : {}),
+        },
+        query: route.query,
+      }"
       :class="[
         'h-7 px-3 inline-flex items-center rounded-md font-medium transition',
         b.slug === brand.slug

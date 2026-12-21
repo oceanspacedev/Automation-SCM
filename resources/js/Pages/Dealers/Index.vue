@@ -14,7 +14,7 @@
       <div>
         <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Master Dealer</h1>
         <p class="text-xs text-gray-500 mt-0.5">
-          {{ isMsi ? `Daftar data toko/dealer PT MEDIA SELULAR INDONESIA — brand ${brand.name}.` : 'Daftar data toko/outlet fisik Realme dan ID Realme resmi.' }}
+          {{ isMsi ? `Daftar data toko/dealer ${companyName} — brand ${brand.name}.` : 'Daftar data toko/outlet fisik Realme dan ID Realme resmi.' }}
         </p>
       </div>
 
@@ -1041,13 +1041,13 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
 import { useBrands, brandName } from '@/composables/useBrands';
-import { companySlug, companyUrl } from '@/composables/useCompany';
+import { companySlug, companyUrl, useCompany } from '@/composables/useCompany';
 import AreaTabs from '@/components/AreaTabs.vue';
 import DealerImportModal from '@/components/DealerImportModal.vue';
 import DealerEmailImportModal from '@/components/DealerEmailImportModal.vue';
@@ -1066,19 +1066,20 @@ import {
 const route = useRoute();
 const router = useRouter();
 const { canEdit , canCreate, canDelete } = useAuth();
-const isMsi = companySlug === 'msi';
+const { companyName } = useCompany();
 const { brand } = useBrands();
+const isMsi = computed(() => companySlug === 'msi' || route.params.brand === 'motopad');
 const skippedRowsUrl = companyUrl('/api/dealers/import/skipped');
 
 const isImportModalOpen = ref(false);
 const isEmailImportOpen = ref(false);
 
 // Menu Import: data toko dan agreement memakai import di background, email langsung dengan preview
-const IMPORT_OPTIONS = [
-  { type: 'dealers', label: 'Data Dealer', hint: isMsi ? 'File Master Dealer MSI' : 'File Master Customer CV TOP' },
+const IMPORT_OPTIONS = computed(() => [
+  { type: 'dealers', label: 'Data Dealer', hint: isMsi.value ? 'File Master Dealer MSI' : 'File Master Customer CV TOP' },
   { type: 'agreements', label: 'Agreement', hint: 'File Draft Program (Kode BT + AGREMENT)' },
-  { type: 'email', label: 'Email', hint: isMsi ? 'Kode Cust / IDE DCR / Nama + Email' : 'Kode BT / ID GS / Nama + Email' },
-];
+  { type: 'email', label: 'Email', hint: isMsi.value ? 'Kode Cust / IDE DCR / Nama + Email' : 'Kode BT / ID GS / Nama + Email' },
+]);
 const importType = ref('dealers');
 const showImportMenu = ref(false);
 const importMenuRef = ref(null);
@@ -1242,7 +1243,7 @@ function openCreateModal() {
     region: filterRegion.value !== 'all' ? filterRegion.value : '',
     city: '',
     daerah: '',
-    dealer_status: isMsi ? 'ACTIVE' : '',
+    dealer_status: isMsi.value ? 'ACTIVE' : '',
     dealer_category: '',
     promotor: '',
     non_promotor: '',
@@ -1297,7 +1298,7 @@ async function submitForm() {
   try {
     const payload = {
       ...formData,
-      ...(isMsi ? { brand: brand.value.slug } : {}),
+      ...(isMsi.value ? { brand: brand.value.slug } : {}),
     };
     if (isEditMode.value) {
       await axios.put(`/api/dealers/${formData.id}`, payload);
@@ -1314,7 +1315,7 @@ async function submitForm() {
 }
 
 function syncActiveFromMsiStatus() {
-  if (!isMsi) return;
+  if (!isMsi.value) return;
   const status = String(formData.dealer_status || '').trim().toUpperCase();
   if (!status) return;
   formData.is_active = !['DISABLED', 'NONAKTIF', 'NON AKTIF', 'INACTIVE', 'TUTUP'].includes(status);
@@ -1326,7 +1327,7 @@ async function toggleDealerStatus(d) {
     const res = await axios.patch(`/api/dealers/${d.id}/toggle-status`);
     if (res.data?.success) {
       d.is_active = res.data.data.is_active;
-      if (isMsi) {
+      if (isMsi.value) {
         d.dealer_status = res.data.data.dealer_status;
       }
     }
@@ -1379,13 +1380,13 @@ const importAreaSummary = computed(() =>
 );
 const importBrandBadge = computed(() => {
   const slug = importStatus.value?.brand || importStatus.value?.result?.brand;
-  if (!isMsi || !slug) return '';
+  if (!isMsi.value || !slug) return '';
   return ` [${brandName(slug)}]`;
 });
 
 function handleImportStarted(status) {
   applyImportStatus(status);
-  if (isMsi && status?.brand && status.brand !== brand.value.slug) {
+  if (isMsi.value && status?.brand && status.brand !== brand.value.slug) {
     router.push({ name: route.name, params: { ...route.params, brand: status.brand }, query: route.query });
   }
 }
@@ -1444,6 +1445,15 @@ async function resumeImport() {
     isResumingImport.value = false;
   }
 }
+
+watch(
+  () => [route.params.brand, route.params.area],
+  () => {
+    filterRegion.value = 'all';
+    fetchMasterRegions();
+    fetchDealers(1);
+  },
+);
 
 onMounted(() => {
   fetchMasterRegions();

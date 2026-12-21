@@ -7,7 +7,9 @@ import router from './router';
 // Kirim area (Jabar/Jateng) dan brand (Realme, ...) aktif dari URL halaman ke setiap request API
 axios.interceptors.request.use((config) => {
   // Halaman tanpa area di URL bisa menentukan area bawaan lewat meta.defaultArea
-  config.headers['X-Company'] = companySlug;
+  if (!config.headers['X-Company']) {
+    config.headers['X-Company'] = companySlug;
+  }
   if (/\/api\/(login|register|logout|auth\/|user$)/.test(config.url || '')) {
     config.headers['X-Company'] = 'top';
     return config;

@@ -220,12 +220,15 @@ const props = defineProps({
 const emit = defineEmits(['close', 'imported']);
 
 const { canEdit } = useAuth();
-const isMsi = companySlug === 'msi';
 const route = useRoute();
+const isMsi = computed(() => companySlug === 'msi' || route.params.brand === 'motopad');
 const { activeBrands, brand: activeRouteBrand, loadBrands } = useBrands();
 
-const selectedBrand = ref(route.params.brand || 'tecno');
+const selectedBrand = ref(route.params.brand || (companySlug === 'msi' ? 'tecno' : 'motopad'));
 const brandOptions = computed(() => {
+  if (companySlug !== 'msi') {
+    return [{ slug: 'motopad', name: 'Motopad' }];
+  }
   const list = [...activeBrands.value];
   if (selectedBrand.value && !list.some((b) => b.slug === selectedBrand.value)) {
     list.push({ slug: selectedBrand.value, name: selectedBrand.value.toUpperCase() });
@@ -237,15 +240,17 @@ const selectedBrandLabel = computed(() => brandOptions.value.find((b) => b.slug 
 watch(
   () => props.isOpen,
   (open) => {
-    if (open && isMsi) {
+    if (open && isMsi.value) {
       loadBrands();
-      selectedBrand.value = route.params.brand || activeRouteBrand.value?.slug || brandOptions.value[0]?.slug || 'tecno';
+      selectedBrand.value = companySlug !== 'msi'
+        ? 'motopad'
+        : (route.params.brand || activeRouteBrand.value?.slug || brandOptions.value[0]?.slug || 'tecno');
     }
   },
 );
 
 onMounted(() => {
-  if (isMsi) {
+  if (isMsi.value) {
     loadBrands();
   }
 });
@@ -339,13 +344,13 @@ const send = async (previewOnly) => {
   formData.append('file', selectedFile.value);
   formData.append('choices', JSON.stringify(choices.value));
   if (previewOnly) formData.append('preview', '1');
-  if (isMsi && selectedBrand.value) {
+  if (isMsi.value && selectedBrand.value) {
     formData.append('brand', selectedBrand.value);
   }
 
   try {
     const headers = { 'Content-Type': 'multipart/form-data' };
-    if (isMsi && selectedBrand.value) {
+    if (isMsi.value && selectedBrand.value) {
       headers['X-Brand'] = selectedBrand.value;
     }
     const res = await axios.post('/api/dealers/import-emails', formData, { headers });

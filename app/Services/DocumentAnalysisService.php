@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Brand;
 use App\Models\DataProgram;
 use App\Models\Draft;
 use App\Models\MasterProgram;
@@ -2621,11 +2622,11 @@ PROMPT;
     }
 
     /**
-     * Whether the active company context is MSI (multi-program invoice flow enabled).
+     * Whether the active company + brand context uses the MSI multi-program invoice flow.
      */
     protected function isMsi(): bool
     {
-        return ! app(CompanyContext::class)->isLegacy();
+        return Brand::usesMsiStyle();
     }
 
     /**

@@ -155,7 +155,7 @@
               <th scope="col" class="py-2.5 px-3 text-center w-12 border-r border-gray-200">No</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Waktu</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Region</th>
-              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsi ? 'Kode Cust' : 'ID Realme' }}</th>
+              <th scope="col" class="py-2.5 px-3 border-r border-gray-200">{{ isMsiStyle ? 'Kode Cust' : 'ID Realme' }}</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama Dealer</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama Program</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama Sales</th>
@@ -932,10 +932,17 @@ const { area, hasMultiArea } = useArea();
 const { brand } = useBrands();
 const { canEdit, user } = useAuth();
 const isMsi = companySlug === 'msi';
+const isMsiStyle = computed(() => isMsi || brand.value.slug === 'motopad');
 const canEditMsiAdmin = computed(() => isMsi && user.value?.role === 'admin');
 const isDefaultArea = area.value.value === DEFAULT_AREA;
-// Form publik: CV TOP per brand & area (/form/realme/jabar), MSI cukup 1 link per brand (/form/itel?company=msi)
-const publicFormUrl = companyUrl(hasMultiArea ? `/form/${brand.value.slug}/${area.value.value}` : `/form/${brand.value.slug}`);
+// Form publik: MOTOPAD menyatu PT MSI & CV TOP (/form/motopad); CV TOP per brand & area (/form/realme/jabar); MSI per brand (/form/itel?company=msi)
+const publicFormUrl = computed(() => {
+  if (brand.value.slug === 'motopad') {
+    return '/form/motopad';
+  }
+
+  return companyUrl(hasMultiArea.value ? `/form/${brand.value.slug}/${area.value.value}` : `/form/${brand.value.slug}`);
+});
 
 // ===== FINANCIAL COLUMNS & MODAL =====
 const showFinancialColumns = ref(false);

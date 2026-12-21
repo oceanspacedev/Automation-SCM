@@ -155,16 +155,19 @@ const props = defineProps({
 });
 
 const isAgreement = computed(() => props.type === 'agreements');
-const isMsi = companySlug === 'msi';
 const route = useRoute();
+const isMsi = computed(() => companySlug === 'msi' || route.params.brand === 'motopad');
 const { activeBrands, brand: activeRouteBrand, loadBrands } = useBrands();
 
 const { canEdit, canCreate } = useAuth();
 
 const emit = defineEmits(['close', 'started']);
 
-const selectedBrand = ref(route.params.brand || 'tecno');
+const selectedBrand = ref(route.params.brand || (companySlug === 'msi' ? 'tecno' : 'motopad'));
 const brandOptions = computed(() => {
+  if (companySlug !== 'msi') {
+    return [{ slug: 'motopad', name: 'Motopad' }];
+  }
   const list = [...activeBrands.value];
   if (selectedBrand.value && !list.some((b) => b.slug === selectedBrand.value)) {
     list.push({ slug: selectedBrand.value, name: selectedBrand.value.toUpperCase() });
@@ -176,15 +179,17 @@ const selectedBrandLabel = computed(() => brandOptions.value.find((b) => b.slug 
 watch(
   () => props.isOpen,
   (open) => {
-    if (open && isMsi) {
+    if (open && isMsi.value) {
       loadBrands();
-      selectedBrand.value = route.params.brand || activeRouteBrand.value?.slug || brandOptions.value[0]?.slug || 'tecno';
+      selectedBrand.value = companySlug !== 'msi'
+        ? 'motopad'
+        : (route.params.brand || activeRouteBrand.value?.slug || brandOptions.value[0]?.slug || 'tecno');
     }
   },
 );
 
 onMounted(() => {
-  if (isMsi) {
+  if (isMsi.value) {
     loadBrands();
   }
 });
@@ -217,10 +222,10 @@ const clearFile = () => {
 
 const upload = async () => {
   if ((!canEdit.value || !canCreate.value) || !selectedFile.value) return;
-  if (isMsi && !selectedBrand.value) return;
+  if (isMsi.value && !selectedBrand.value) return;
   const replace = replaceExisting.value && !isAgreement.value;
-  const replaceMessage = isMsi
-    ? `Semua dealer lama brand ${selectedBrandLabel.value} (PT MEDIA SELULAR INDONESIA) akan dihapus dan diganti isi file ini. Brand lain tetap aman.`
+  const replaceMessage = isMsi.value
+    ? `Semua dealer lama brand ${selectedBrandLabel.value} (${companySlug === 'msi' ? 'PT MEDIA SELULAR INDONESIA' : 'CV TOP SELULAR'}) akan dihapus dan diganti isi file ini. Brand lain tetap aman.`
     : 'Semua dealer lama di Jawa Barat dan Jawa Tengah akan dihapus dan diganti isi file ini.';
   if (replace && !(await confirmAction({ title: 'Ganti semua dealer?', message: replaceMessage, confirmText: 'Ya, Ganti Semua' }))) return;
 
@@ -231,13 +236,13 @@ const upload = async () => {
   formData.append('file', selectedFile.value);
   formData.append('type', props.type);
   formData.append('replace_existing', replace ? '1' : '0');
-  if (isMsi && selectedBrand.value) {
+  if (isMsi.value && selectedBrand.value) {
     formData.append('brand', selectedBrand.value);
   }
 
   try {
     const headers = { 'Content-Type': 'multipart/form-data' };
-    if (isMsi && selectedBrand.value) {
+    if (isMsi.value && selectedBrand.value) {
       headers['X-Brand'] = selectedBrand.value;
     }
     const res = await axios.post('/api/dealers/import', formData, { headers });

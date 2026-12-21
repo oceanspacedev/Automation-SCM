@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Area;
 use App\Models\Concerns\BelongsToCompany;
+use App\Services\BrandContext;
 use App\Services\CompanyContext;
 use App\Services\WhatsAppService;
 use Database\Factories\BrandFactory;
@@ -27,6 +28,30 @@ class Brand extends Model
      * Brand of existing data, old links, and Apps Script webhooks without a brand.
      */
     public const DEFAULT_SLUG = 'realme';
+
+    /**
+     * Brand slugs that always follow the MSI workflow & layout (Master Dealer, Data Program, and unified Form Program)
+     * even when accessed under CV TOP.
+     *
+     * @var list<string>
+     */
+    public const MSI_STYLE_BRANDS = ['motopad'];
+
+    /**
+     * Whether the active company + brand uses the MSI workflow & layout (all PT MSI brands + MOTOPAD on CV TOP).
+     */
+    public static function usesMsiStyle(?string $brand = null): bool
+    {
+        if (! app(CompanyContext::class)->isLegacy()) {
+            return true;
+        }
+
+        $resolved = $brand !== null && trim($brand) !== ''
+            ? strtolower(trim($brand))
+            : strtolower(trim((string) app(BrandContext::class)->current()));
+
+        return in_array($resolved, self::MSI_STYLE_BRANDS, true);
+    }
 
     /**
      * Tables whose rows belong to one brand (see BelongsToBrand).
@@ -56,6 +81,10 @@ class Brand extends Model
         $slug ??= self::DEFAULT_SLUG;
         $base = self::resolvePublicFormBaseUrl();
         $resolvedCompanyId = $companyId ?? app(CompanyContext::class)->id();
+
+        if (in_array(strtolower($slug), self::MSI_STYLE_BRANDS, true)) {
+            return "{$base}/form/".strtolower($slug);
+        }
 
         if ($resolvedCompanyId !== 1) {
             $companySlug = Company::findOrFail($resolvedCompanyId)->slug;

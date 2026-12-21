@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Area;
+use App\Models\Brand;
 use App\Models\Dealer;
 use App\Services\BrandContext;
 use App\Services\CompanyCache as Cache;
@@ -164,7 +165,7 @@ class ImportDealerFile implements ShouldQueue
     public function handle(DealerImportService $dealers, DealerAgreementImportService $agreements): void
     {
         app(CompanyContext::class)->run($this->companyId, function () use ($dealers, $agreements): void {
-            if (! app(CompanyContext::class)->isLegacy() && $this->brand !== '') {
+            if ($this->brand !== '' && Brand::usesMsiStyle($this->brand)) {
                 app(BrandContext::class)->run($this->brand, fn () => $this->importForCompany($dealers, $agreements));
 
                 return;
@@ -222,7 +223,7 @@ class ImportDealerFile implements ShouldQueue
             $this->report(['state' => 'done', 'result' => [
                 'brand' => $result['brand'] ?? $this->brand,
                 'imported' => $result['imported'],
-                'per_area' => app(CompanyContext::class)->isLegacy()
+                'per_area' => ! Brand::usesMsiStyle($this->brand !== '' ? $this->brand : null)
                     ? collect($result['per_area'])->mapWithKeys(fn (int $count, string $area) => [Area::from($area)->label() => $count])->all()
                     : [],
                 'regions_created' => $result['regions_created'],
