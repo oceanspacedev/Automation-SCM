@@ -1189,7 +1189,10 @@ class ProgramSubmissionController extends Controller
             ->values()
             ->all();
 
-        if (! empty($masterPrograms)) {
+        if (Brand::usesMsiStyle($brand?->slug)) {
+            // Untuk MSI & Motopad, pilihan program di formulir selalu bersumber ketat dari Master Program aktif brand tersebut
+            $allPrograms = $masterPrograms;
+        } elseif (! empty($masterPrograms)) {
             $allPrograms = $masterPrograms;
         } else {
             $dbPrograms = ProgramSubmission::withoutGlobalScope('area')
