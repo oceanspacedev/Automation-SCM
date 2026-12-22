@@ -65,7 +65,7 @@
         <table>
             <tr><td>Nomor Invoice</td><td>{{ $invoice->invoice_number }}</td></tr>
             <tr><td>Tanggal Invoice</td><td>{{ $invoice->invoice_date ?? '-' }}</td></tr>
-            <tr><td>Dealer</td><td>{{ $invoice->dealer_name }} ({{ $invoice->dealer_code }})</td></tr>
+            <tr><td>Dealer</td><td>{{ $invoice->dealer_name }} ({{ \App\Models\Brand::usesMsiStyle($invoice->brand) ? $invoice->displayDealerCode() : $invoice->dealer_code }})</td></tr>
             <tr><td>Customer</td><td>{{ $invoice->customer_name ?? '-' }}</td></tr>
             <tr><td>Program</td><td>{{ $invoice->program_name ?? '-' }}</td></tr>
             <tr><td>Periode</td><td>{{ $invoice->program_period ?? '-' }}</td></tr>

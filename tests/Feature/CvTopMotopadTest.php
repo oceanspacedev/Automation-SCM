@@ -12,6 +12,7 @@ use App\Models\MasterProgram;
 use App\Models\User;
 use App\Services\BrandContext;
 use App\Services\CompanyContext;
+use App\Services\InvoiceGenerator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -296,5 +297,79 @@ class CvTopMotopadTest extends TestCase
             ->assertJsonPath('program.totals.sudah_potong', 1)
             ->assertJsonPath('program.regions.0.area', '')
             ->assertJsonPath('program.regions.0.region', 'LAMPUNG');
+    }
+
+    public function test_cv_top_invoice_displays_kode_bt_or_shop_code_from_draft_and_master_dealer_instead_of_dash(): void
+    {
+        Dealer::create([
+            'area' => 'jabar',
+            'brand' => 'motopad',
+            'kode_bt' => '550.001',
+            'dealer_name' => 'UTAMA TECNOLOGY COMPUTER',
+            'region' => 'ACEH',
+            'sales_person' => 'SALES ACEH',
+        ]);
+
+        // 1. Draft Motopad CV TOP dengan kode_bt (Shop Code) tetapi dealer_code kosong -> generate invoice mengisi dealer_code & tampil di PDF/preview
+        $draft = Draft::create([
+            'area' => 'jabar',
+            'brand' => 'motopad',
+            'kode_bt' => '550.001',
+            'dealer_code' => null,
+            'dealer_name' => 'UTAMA TECNOLOGY COMPUTER',
+            'customer_name' => 'CV TOP SELULAR',
+            'program_name' => 'PROGRAM MOTOPAD DESEMBER 2026',
+            'cn_number' => '2612000777',
+            'invoice_type' => 'REGULAR',
+            'support_amount' => 1000000,
+            'dpp' => 900901,
+            'ppn' => 99099,
+            'pph' => 18018,
+            'netpay' => 981982,
+            'status' => 'ready',
+        ]);
+
+        $invoice = app(InvoiceGenerator::class)->generate($draft, 'CV TOP SELULAR', renderPdf: false);
+        $this->assertSame('550.001', $invoice->dealer_code);
+
+        $html = view($invoice->templateView(), ['invoice' => $invoice->load('draft')])->render();
+        $this->assertStringContainsString('UTAMA TECNOLOGY COMPUTER (550.001)', $html);
+
+        // 2. Invoice lama yang dealer_code & draft.kode_bt kosong tetap menarik kode_bt / Shop Code dari Master Dealer CV TOP
+        $draft->update(['kode_bt' => null]);
+        $invoice->update(['dealer_code' => null]);
+        $invoice->refresh()->load('draft');
+
+        $this->assertSame('550.001', $invoice->displayDealerCode());
+        $fallbackHtml = view($invoice->templateView(), ['invoice' => $invoice])->render();
+        $this->assertStringContainsString('UTAMA TECNOLOGY COMPUTER (550.001)', $fallbackHtml);
+
+        // 3. Brand Realme CV TOP tetap seperti semula (tidak diubah ke kode_bt jika dealer_code kosong)
+        Dealer::create([
+            'area' => 'jabar',
+            'kode_bt' => 'BT09999',
+            'dealer_name' => 'TOKO REALME TANPA CODE',
+            'region' => 'BIG BANDUNG',
+        ]);
+        $realmeDraft = Draft::create([
+            'area' => 'jabar',
+            'brand' => 'realme',
+            'kode_bt' => 'BT09999',
+            'dealer_code' => null,
+            'dealer_name' => 'TOKO REALME TANPA CODE',
+            'customer_name' => 'CV TOP SELULAR',
+            'program_name' => 'PROGRAM REALME 2026',
+            'cn_number' => 'CN-REALME-999',
+            'invoice_type' => 'NPS FL',
+            'support_amount' => 500000,
+            'dpp' => 500000,
+            'ppn' => 0,
+            'pph' => 10000,
+            'netpay' => 490000,
+            'status' => 'ready',
+        ]);
+        $realmeInvoice = app(InvoiceGenerator::class)->generate($realmeDraft, 'CV TOP SELULAR', renderPdf: false);
+        $this->assertNull($realmeInvoice->dealer_code);
+        $this->assertSame('-', $realmeInvoice->displayDealerCode());
     }
 }
