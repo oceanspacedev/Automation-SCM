@@ -158,9 +158,7 @@ class DataProgramController extends Controller
             ->pluck('region');
 
         if ($this->isMsi()) {
-            $regionOptions = Region::where('is_active', true)
-                ->orderBy('name')
-                ->pluck('name')
+            $regionOptions = Region::activeNamesFor()
                 ->merge($regionOptions)
                 ->unique()
                 ->sort()
@@ -902,6 +900,7 @@ class DataProgramController extends Controller
                     'cek_dokumen' => $result['cek_dokumen'],
                     'keterangan' => $result['keterangan'],
                     'is_pkp' => $isPkp,
+                    'requires_agreement' => $result['requires_agreement'] ?? Brand::requiresAgreement($dp->brand, (int) $dp->company_id),
                     'wajib_pajak' => $dp->wajib_pajak,
                     'drive_transferred' => $result['drive_transferred'],
                     'selisih' => $result['selisih'],

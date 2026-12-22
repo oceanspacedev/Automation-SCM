@@ -401,10 +401,11 @@ class DealerImportService
                 ]);
             }
 
-            foreach (collect($dealers)->filter(fn (array $dealer) => $dealer['region'] !== null)->map(fn (array $dealer) => [$dealer['area'], $dealer['region']])->unique() as [$area, $region]) {
+            $useNationalRegionBucket = $isLegacy && Brand::usesMsiStyle($targetBrand);
+            foreach (collect($dealers)->filter(fn (array $dealer) => $dealer['region'] !== null)->map(fn (array $dealer) => [$useNationalRegionBucket ? Region::NATIONAL_AREA : $dealer['area'], $dealer['region']])->unique() as [$area, $region]) {
                 $created = Region::withoutGlobalScopes(['area', 'brand'])->firstOrCreate(['area' => $area, 'name' => $region], ['is_active' => true]);
                 if ($created->wasRecentlyCreated) {
-                    $regionsCreated[] = $isLegacy ? Area::from($area)->label().': '.$region : $region;
+                    $regionsCreated[] = $isLegacy ? Region::masterAreaLabel($area, true).': '.$region : $region;
                 }
             }
 
@@ -416,7 +417,7 @@ class DealerImportService
                 foreach (Region::withoutGlobalScopes(['area', 'brand'])->whereIn('name', array_keys(Region::RENAMED))->where('is_active', true)->get() as $oldRegion) {
                     $newRegion = Region::withoutGlobalScopes(['area', 'brand'])->updateOrCreate(['area' => $oldRegion->area, 'name' => Region::RENAMED[$oldRegion->name]], ['is_active' => true]);
                     if ($newRegion->wasRecentlyCreated) {
-                        $regionsCreated[] = Area::from($oldRegion->area)->label().': '.$newRegion->name;
+                        $regionsCreated[] = Region::masterAreaLabel($oldRegion->area, true).': '.$newRegion->name;
                     }
                     $oldRegion->update(['is_active' => false]);
                 }

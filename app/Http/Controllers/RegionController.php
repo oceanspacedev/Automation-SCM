@@ -32,12 +32,13 @@ class RegionController extends Controller
      */
     public function export(Request $request, SpreadsheetExport $export): StreamedResponse
     {
-        $area = $this->areaContext->resolve();
+        $area = $this->resolveArea($request);
         $isLegacy = app(CompanyContext::class)->isLegacy();
+        $areaLabel = Region::masterAreaLabel($area, $isLegacy);
 
         return $export->download(
-            ($isLegacy ? 'master_region_'.$area->value : 'master_region_msi').'_'.now()->format('Ymd_His').'.xlsx',
-            $isLegacy ? 'Master Region '.$area->label() : 'Master Region MSI',
+            ($isLegacy ? 'master_region_'.$area : 'master_region_msi').'_'.now()->format('Ymd_His').'.xlsx',
+            $isLegacy ? 'Master Region '.$areaLabel : 'Master Region MSI',
             ['REGION', 'STATUS'],
             $this->filteredQuery($request)->orderBy('name')->get()->map(fn (Region $region) => [
                 $region->name,
@@ -53,7 +54,8 @@ class RegionController extends Controller
      */
     private function filteredQuery(Request $request): Builder
     {
-        $query = Region::query();
+        $query = Region::withoutGlobalScope('area')
+            ->where('area', $this->resolveArea($request));
 
         if ($search = trim((string) $request->input('search'))) {
             $query->where('name', 'like', "%{$search}%");
@@ -67,19 +69,19 @@ class RegionController extends Controller
     }
 
     /**
-     * Active region names of the selected area (for dropdowns).
+     * Active region names of the selected area / brand (for dropdowns).
      */
     public function options(): JsonResponse
     {
         return response()->json([
             'success' => true,
-            'data' => Region::where('is_active', true)->orderBy('name')->pluck('name'),
+            'data' => Region::activeNamesFor(),
         ]);
     }
 
     public function store(Request $request): JsonResponse
     {
-        $area = $this->areaContext->resolve()->value;
+        $area = $this->resolveArea($request);
         $request->merge(['name' => strtoupper(trim((string) $request->input('name')))]);
 
         $validated = $request->validate([
@@ -102,7 +104,7 @@ class RegionController extends Controller
 
     public function update(Request $request, int $id): JsonResponse
     {
-        $region = Region::findOrFail($id);
+        $region = Region::withoutGlobalScope('area')->findOrFail($id);
         $request->merge(['name' => strtoupper(trim((string) $request->input('name')))]);
 
         $validated = $request->validate([
@@ -121,7 +123,7 @@ class RegionController extends Controller
 
     public function destroy(int $id): JsonResponse
     {
-        Region::findOrFail($id)->delete();
+        Region::withoutGlobalScope('area')->findOrFail($id)->delete();
 
         return response()->json([
             'success' => true,
@@ -131,7 +133,7 @@ class RegionController extends Controller
 
     public function toggleStatus(int $id): JsonResponse
     {
-        $region = Region::findOrFail($id);
+        $region = Region::withoutGlobalScope('area')->findOrFail($id);
         $region->update(['is_active' => ! $region->is_active]);
 
         return response()->json([
@@ -139,5 +141,24 @@ class RegionController extends Controller
             'message' => 'Status region berhasil diubah menjadi: '.($region->is_active ? 'Aktif' : 'Nonaktif'),
             'data' => $region,
         ]);
+    }
+
+    /**
+     * Resolve the Master Region area code, supporting 'nasional' for CV TOP Motopad.
+     */
+    private function resolveArea(Request $request): string
+    {
+        $raw = strtolower(trim((string) (
+            $request->header('X-Area')
+            ?? $request->query('area')
+            ?? $request->input('area')
+            ?? ''
+        )));
+
+        if ($raw === Region::NATIONAL_AREA && app(CompanyContext::class)->isLegacy()) {
+            return Region::NATIONAL_AREA;
+        }
+
+        return $this->areaContext->resolve()->value;
     }
 }

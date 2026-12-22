@@ -17,7 +17,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Master AR:
- * - CV TOP SELULAR (legacy): satu AR per area (Jawa Barat, Jawa Tengah).
+ * - CV TOP SELULAR (legacy): satu AR per area (Jawa Barat, Jawa Tengah, dan Nasional untuk Motopad).
  * - PT MEDIA SELULAR INDONESIA (MSI): bisa beberapa staff AR di area Nasional dengan pembagian region masing-masing.
  */
 class ArContactController extends Controller
@@ -59,7 +59,7 @@ class ArContactController extends Controller
                 'Master AR',
                 ['AREA', 'NAMA AR', 'NO WHATSAPP', 'STATUS'],
                 $this->filteredQuery($request)->orderBy('area')->get()->map(fn (ArContact $arContact) => [
-                    Area::from($arContact->area)->companyLabel(),
+                    Region::masterAreaLabel($arContact->area, true),
                     $arContact->name,
                     $arContact->whatsapp,
                     $arContact->is_active ? 'Aktif' : 'Nonaktif',
@@ -72,7 +72,7 @@ class ArContactController extends Controller
             'Master AR',
             ['AREA', 'REGION', 'NAMA AR', 'NO WHATSAPP', 'STATUS'],
             $this->filteredQuery($request)->orderBy('area')->orderBy('name')->get()->map(fn (ArContact $arContact) => [
-                Area::from($arContact->area)->companyLabel(),
+                Region::masterAreaLabel($arContact->area, false),
                 $arContact->handlesAllRegions() ? 'Semua Region' : implode(', ', $arContact->normalizedRegions()),
                 $arContact->name,
                 $arContact->whatsapp,
@@ -92,9 +92,8 @@ class ArContactController extends Controller
         $query = ArContact::withoutGlobalScope('area');
 
         if ($search = trim((string) $request->input('search'))) {
-            $areas = collect(Area::forCompany())
-                ->filter(fn (Area $area) => str_contains(strtolower($area->companyLabel()), strtolower($search)))
-                ->map->value;
+            $areas = collect(Region::allowedMasterAreas(! $isMsi))
+                ->filter(fn (string $area) => str_contains(strtolower(Region::masterAreaLabel($area, ! $isMsi)), strtolower($search)));
 
             $query->where(function ($q) use ($search, $areas, $isMsi): void {
                 $q->where('name', 'like', "%{$search}%")
@@ -219,10 +218,10 @@ class ArContactController extends Controller
             'whatsapp' => trim((string) $request->input('whatsapp')),
         ]);
 
-        // CV TOP SELULAR tetap 1 AR per area (tidak diubah)
+        // CV TOP SELULAR tetap 1 AR per area (Jawa Barat, Jawa Tengah, dan Nasional untuk Motopad)
         if ($isLegacy) {
             $validated = $request->validate([
-                'area' => ['required', Rule::in(array_column(Area::forCompany(), 'value')), Rule::unique('ar_contacts', 'area')->where('company_id', $companyContext->id())->ignore($ignoreId)],
+                'area' => ['required', Rule::in(Region::allowedMasterAreas(true)), Rule::unique('ar_contacts', 'area')->where('company_id', $companyContext->id())->ignore($ignoreId)],
                 'name' => ['required', 'string', 'max:255'],
                 'whatsapp' => ['required', 'string', 'max:30', 'regex:/^\+?[\d\s\-]{8,}$/'],
                 'is_active' => ['boolean'],

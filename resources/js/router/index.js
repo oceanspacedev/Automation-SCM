@@ -31,7 +31,7 @@ import LaravelLogsIndex from '../Pages/LaravelLogs/Index.vue';
 import DataResetIndex from '../Pages/DataReset/Index.vue';
 import { useAuth } from '../composables/useAuth';
 import { canOpenRoute, HOME_PATH } from '../lib/access';
-import { AREA_ROUTE_PATTERN, AREAS, DEFAULT_AREA } from '../composables/useArea';
+import { AREA_ROUTE_PATTERN, AREAS, DEFAULT_AREA, MASTER_AREAS, MASTER_AREA_ROUTE_PATTERN } from '../composables/useArea';
 import { BRAND_ROUTE_PATTERN, DEFAULT_BRAND } from '../composables/useBrands';
 
 /**
@@ -92,7 +92,8 @@ const routes = [
   { path: `/programs/:area(${AREA_ROUTE_PATTERN})`, redirect: `/programs/${DEFAULT_BRAND}` },
   { path: `/programs/:brand(${BRAND_ROUTE_PATTERN})`, name: 'programs.index', component: ProgramsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   { path: '/brands', name: 'brands.index', component: BrandsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
-  ...areaRoutes('/regions', 'regions.index', RegionsIndex, 'master_program'),
+  { path: '/regions', redirect: to => ({ path: `/regions/${DEFAULT_AREA}`, query: to.query }) },
+  { path: `/regions/:area(${MASTER_AREA_ROUTE_PATTERN})`, name: 'regions.index', component: RegionsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   // Master AR satu halaman untuk Jawa Barat & Jawa Tengah (satu AR per area); link lama per area diarahkan ke sini
   { path: '/ar', name: 'ar-contacts.index', component: ArContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   { path: `/ar/:area(${AREA_ROUTE_PATTERN})`, redirect: '/ar' },
@@ -127,7 +128,8 @@ const router = createRouter({
 
 router.beforeEach(async (to, from, next) => {
   if (to.meta.requiresAuth && !to.query.company) return next({ ...to, query: { ...to.query, company: companySlug }, replace: true });
-  if (to.meta.requiresAuth && to.params.area && (!AREAS.some((a) => a.value === to.params.area) || (to.params.brand === 'motopad' && to.params.area !== DEFAULT_AREA))) {
+  const allowedAreas = to.name === 'regions.index' ? MASTER_AREAS : AREAS;
+  if (to.meta.requiresAuth && to.params.area && (!allowedAreas.some((a) => a.value === to.params.area) || (to.params.brand === 'motopad' && to.params.area !== DEFAULT_AREA))) {
     return next({ ...to, params: { ...to.params, area: DEFAULT_AREA }, replace: true });
   }
   // Public standalone routes (like customer/sales form) must proceed immediately without auth checks

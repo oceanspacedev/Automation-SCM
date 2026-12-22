@@ -1902,7 +1902,7 @@ const testDocumentRows = computed(() => {
 
   return [
     { label: 'Credit Note', dataProgram: row.cn, form: form.credit_note_url, required: true },
-    { label: 'Agreement', dataProgram: row.agrement, form: form.agreement_url, required: true },
+    { label: 'Agreement', dataProgram: row.agrement, form: form.agreement_url, required: details.requires_agreement ?? !isMsi.value },
     { label: 'Faktur Pajak', dataProgram: row.cek_fp, form: form.tax_invoice_url, required: !!details.is_pkp },
   ].map((doc) => ({
     ...doc,

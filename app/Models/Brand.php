@@ -54,6 +54,25 @@ class Brand extends Model
     }
 
     /**
+     * Whether Agreement is mandatory for a brand & company.
+     * Agreement is optional on all PT MSI brands and on Motopad (both PT MSI and CV TOP),
+     * and remains required only on legacy CV TOP brands (e.g. Realme).
+     */
+    public static function requiresAgreement(?string $brand = null, ?int $companyId = null): bool
+    {
+        $resolvedCompanyId = $companyId ?: app(CompanyContext::class)->id();
+        if ($resolvedCompanyId !== 1) {
+            return false;
+        }
+
+        $resolvedBrand = $brand !== null && trim($brand) !== ''
+            ? strtolower(trim($brand))
+            : strtolower(trim((string) app(BrandContext::class)->current()));
+
+        return ! in_array($resolvedBrand, self::MSI_STYLE_BRANDS, true);
+    }
+
+    /**
      * Tables whose rows belong to one brand (see BelongsToBrand).
      *
      * @var list<string>

@@ -9,10 +9,13 @@ use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\Draft;
 use App\Models\MasterProgram;
+use App\Models\ProgramSubmission;
 use App\Models\User;
 use App\Services\BrandContext;
 use App\Services\CompanyContext;
+use App\Services\DocumentAnalysisService;
 use App\Services\InvoiceGenerator;
+use App\Services\ProgramReconciliationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -290,13 +293,22 @@ class CvTopMotopadTest extends TestCase
             ->assertJsonPath('program.regions.0.area', 'Jawa Barat');
 
         // Filter Motopad = hanya 1 data program (tanpa label area Jawa Barat)
-        $this->actingAs($admin)
+        // Dropdown available_regions khusus Motopad tidak mencampurkan region BIG Jabar/Jateng milik Realme
+        $motopadDashboard = $this->actingAs($admin)
             ->getJson('/api/dashboard?brand=motopad', ['X-Company' => 'top'])
             ->assertOk()
             ->assertJsonPath('program.totals.data_program', 1)
             ->assertJsonPath('program.totals.sudah_potong', 1)
             ->assertJsonPath('program.regions.0.area', '')
             ->assertJsonPath('program.regions.0.region', 'LAMPUNG');
+
+        $motopadRegions = $motopadDashboard->json('available_regions');
+        $this->assertContains('JABODETABEK', $motopadRegions);
+        $this->assertContains('SULAWESI SELATAN', $motopadRegions);
+        $this->assertNotContains('JAWA BARAT', $motopadRegions);
+        $this->assertNotContains('JAWA TENGAH', $motopadRegions);
+        $this->assertNotContains('BIG BANDUNG', $motopadRegions);
+        $this->assertNotContains('BIG CIREBON', $motopadRegions);
     }
 
     public function test_cv_top_invoice_displays_kode_bt_or_shop_code_from_draft_and_master_dealer_instead_of_dash(): void
@@ -371,5 +383,132 @@ class CvTopMotopadTest extends TestCase
         $realmeInvoice = app(InvoiceGenerator::class)->generate($realmeDraft, 'CV TOP SELULAR', renderPdf: false);
         $this->assertNull($realmeInvoice->dealer_code);
         $this->assertSame('-', $realmeInvoice->displayDealerCode());
+    }
+
+    public function test_motopad_agreement_is_optional_for_both_cv_top_and_msi_while_cv_top_realme_keeps_it_required(): void
+    {
+        $msiId = (int) (Company::query()->where('slug', 'msi')->value('id') ?? 2);
+
+        $this->assertFalse(Brand::requiresAgreement('motopad', 1));
+        $this->assertFalse(Brand::requiresAgreement('motopad', $msiId));
+        $this->assertTrue(Brand::requiresAgreement('realme', 1));
+
+        // 1. Motopad CV TOP Non-PKP tanpa Agreement -> LENGKAP & BISA DI POTONG
+        app(CompanyContext::class)->run(1, function (): void {
+            app(BrandContext::class)->run('motopad', function (): void {
+                $submission = ProgramSubmission::create([
+                    'area' => 'jabar',
+                    'brand' => 'motopad',
+                    'row_hash' => 'motopad_top_no_agr_sub',
+                    'region' => 'SUMATERA BAG. UTARA',
+                    'id_real' => 'BT10377',
+                    'dealer_name' => 'DEA STAR PONSEL',
+                    'program_name' => 'PROGRAM INSENTIF FL MOTOPAD NOVEMBER 2026',
+                    'net_pay' => 30744,
+                    'credit_note_url' => 'https://example.com/cn-motopad-top.pdf',
+                    'agreement_url' => null,
+                    'tax_invoice_url' => null,
+                ]);
+
+                $dp = DataProgram::create([
+                    'area' => 'jabar',
+                    'brand' => 'motopad',
+                    'row_hash' => 'motopad_top_no_agr_dp',
+                    'region' => 'SUMATERA BAG. UTARA',
+                    'kode_bt' => 'BT10377',
+                    'dealer_name' => 'DEA STAR PONSEL',
+                    'program_name' => 'PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026',
+                    'wajib_pajak' => 'NON PKP',
+                    'net_pay' => 30744,
+                    'ppn' => 0,
+                ]);
+
+                $completeness = app(DocumentAnalysisService::class)->evaluateCompleteness($submission);
+                $this->assertTrue($completeness['is_complete']);
+                $this->assertSame('LENGKAP', $completeness['cek_dokumen']);
+
+                $result = app(ProgramReconciliationService::class)->reconcileSingle($dp, force: true);
+                $this->assertTrue($result['success']);
+                $this->assertFalse($result['requires_agreement']);
+                $this->assertSame('BISA DI POTONG', $dp->fresh()->status_potong_purchase);
+                $this->assertSame('LENGKAP', $dp->fresh()->cek_dokumen);
+            });
+        });
+
+        // 2. Motopad PT MSI Non-PKP tanpa Agreement -> LENGKAP & BISA DI POTONG
+        app(CompanyContext::class)->run($msiId, function (): void {
+            app(BrandContext::class)->run('motopad', function (): void {
+                $submission = ProgramSubmission::create([
+                    'area' => 'jabar',
+                    'brand' => 'motopad',
+                    'row_hash' => 'motopad_msi_no_agr_sub',
+                    'region' => 'LAMPUNG',
+                    'id_real' => '550.009',
+                    'dealer_name' => 'TOKO MOTOPAD MSI',
+                    'program_name' => 'PROGRAM MOTOPAD MSI NOVEMBER 2026',
+                    'net_pay' => 50000,
+                    'credit_note_url' => 'https://example.com/cn-motopad-msi.pdf',
+                    'agreement_url' => null,
+                    'tax_invoice_url' => null,
+                ]);
+
+                $dp = DataProgram::create([
+                    'area' => 'jabar',
+                    'brand' => 'motopad',
+                    'row_hash' => 'motopad_msi_no_agr_dp',
+                    'region' => 'LAMPUNG',
+                    'kode_bt' => '550.009',
+                    'dealer_name' => 'TOKO MOTOPAD MSI',
+                    'program_name' => 'PROGRAM MOTOPAD MSI NOVEMBER 2026',
+                    'wajib_pajak' => 'NON PKP',
+                    'net_pay' => 50000,
+                    'ppn' => 0,
+                ]);
+
+                $result = app(ProgramReconciliationService::class)->reconcileSingle($dp, force: true);
+                $this->assertTrue($result['success']);
+                $this->assertFalse($result['requires_agreement']);
+                $this->assertSame('BISA DI POTONG', $dp->fresh()->status_potong_purchase);
+                $this->assertSame('LENGKAP', $dp->fresh()->cek_dokumen);
+            });
+        });
+
+        // 3. Realme CV TOP Non-PKP tanpa Agreement -> tetap AGR BELUM ADA & BELUM BISA POTONG
+        app(CompanyContext::class)->run(1, function (): void {
+            app(BrandContext::class)->run('realme', function (): void {
+                $submission = ProgramSubmission::create([
+                    'area' => 'jabar',
+                    'brand' => 'realme',
+                    'row_hash' => 'realme_top_no_agr_sub',
+                    'region' => 'BIG BANDUNG',
+                    'id_real' => 'BT01234',
+                    'dealer_name' => 'TOKO REALME BANDUNG',
+                    'program_name' => 'PROGRAM DSA NOVEMBER 2026',
+                    'net_pay' => 50000,
+                    'credit_note_url' => 'https://example.com/cn-realme.pdf',
+                    'agreement_url' => null,
+                    'tax_invoice_url' => null,
+                ]);
+
+                $dp = DataProgram::create([
+                    'area' => 'jabar',
+                    'brand' => 'realme',
+                    'row_hash' => 'realme_top_no_agr_dp',
+                    'region' => 'BIG BANDUNG',
+                    'kode_bt' => 'BT01234',
+                    'dealer_name' => 'TOKO REALME BANDUNG',
+                    'program_name' => 'PROGRAM DSA NOVEMBER 2026',
+                    'wajib_pajak' => 'NON PKP',
+                    'net_pay' => 50000,
+                    'ppn' => 0,
+                ]);
+
+                $result = app(ProgramReconciliationService::class)->reconcileSingle($dp, force: true);
+                $this->assertTrue($result['success']);
+                $this->assertTrue($result['requires_agreement']);
+                $this->assertSame('BELUM BISA POTONG', $dp->fresh()->status_potong_purchase);
+                $this->assertSame('AGR BELUM ADA', $dp->fresh()->cek_dokumen);
+            });
+        });
     }
 }
