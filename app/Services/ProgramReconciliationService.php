@@ -1600,7 +1600,24 @@ class ProgramReconciliationService
         }
         $hasFakturMatch = $fakturComparison['matches'];
 
-        if (! empty($submission->no_faktur) && ($force || empty($dataProgram->no_faktur_pajak) || $dataProgram->no_faktur_pajak === '-')) {
+        // Jika nomor atau tanggal Faktur Pajak belum terisi pada Form Program padahal dokumen PDF-nya ada, baca fallback dari teks PDF
+        if ($isPkp && $actualFaktur && (empty($submission->no_faktur) || trim((string) $submission->no_faktur) === '-' || empty($submission->tgl_faktur))) {
+            $recoveredMeta = app(DocumentAnalysisService::class)->extractFakturMetaFromUrl($actualFaktur);
+            $subUpdates = [];
+            if ((empty($submission->no_faktur) || trim((string) $submission->no_faktur) === '-') && ! empty($recoveredMeta['no_faktur'])) {
+                $submission->no_faktur = $recoveredMeta['no_faktur'];
+                $subUpdates['no_faktur'] = $recoveredMeta['no_faktur'];
+            }
+            if (empty($submission->tgl_faktur) && ! empty($recoveredMeta['tgl_faktur'])) {
+                $submission->tgl_faktur = $recoveredMeta['tgl_faktur'];
+                $subUpdates['tgl_faktur'] = $recoveredMeta['tgl_faktur'];
+            }
+            if ($subUpdates !== []) {
+                $submission->update($subUpdates);
+            }
+        }
+
+        if (! empty($submission->no_faktur) && trim((string) $submission->no_faktur) !== '-' && ($force || empty($dataProgram->no_faktur_pajak) || $dataProgram->no_faktur_pajak === '-')) {
             $dataProgram->no_faktur_pajak = trim((string) $submission->no_faktur);
         }
 
