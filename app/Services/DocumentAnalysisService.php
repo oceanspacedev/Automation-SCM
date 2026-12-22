@@ -502,44 +502,115 @@ PROMPT;
     }
 
     /**
-     * Extract readable plain text from PDF binary data.
+     * Extract readable plain text from PDF binary data (handles literal strings, TJ kerning arrays,
+     * hex/UTF-16BE strings, and FlateDecode compressed streams such as Coretax Faktur Pajak PDFs).
      */
     public function extractPdfText(string $binary): string
     {
-        $text = '';
+        $text = $this->extractPdfTextOperators($binary);
 
-        if (preg_match_all('/\((.*?)\)\s*Tj/s', $binary, $matches)) {
-            $text .= implode(' ', $matches[1]).' ';
-        }
-        if (preg_match_all('/\[(.*?)\]\s*TJ/s', $binary, $matches)) {
-            foreach ($matches[1] as $chunk) {
-                if (preg_match_all('/\((.*?)\)/s', $chunk, $sub)) {
-                    $text .= implode(' ', $sub[1]).' ';
-                }
-            }
-        }
-
-        if (preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $binary, $streams)) {
+        if (preg_match_all('/stream\r?\n(.*?)\r?\n?endstream/s', $binary, $streams)) {
             foreach ($streams[1] as $stream) {
                 $decomp = @gzuncompress($stream);
-                if ($decomp) {
-                    if (preg_match_all('/\((.*?)\)\s*Tj/s', $decomp, $m)) {
-                        $text .= implode(' ', $m[1]).' ';
+                if ($decomp === false) {
+                    $trimmed = trim($stream, "\r\n");
+                    $decomp = @gzuncompress($trimmed);
+                    if ($decomp === false && strlen($trimmed) > 2) {
+                        $decomp = @gzinflate(substr($trimmed, 2));
                     }
-                    if (preg_match_all('/\[(.*?)\]\s*TJ/s', $decomp, $m)) {
-                        foreach ($m[1] as $chunk) {
-                            if (preg_match_all('/\((.*?)\)/s', $chunk, $sub)) {
-                                $text .= implode(' ', $sub[1]).' ';
-                            }
-                        }
-                    }
+                }
+                if (is_string($decomp) && $decomp !== '') {
+                    $text .= $this->extractPdfTextOperators($decomp);
                 }
             }
         }
 
         $text = str_replace(['\\(', '\\)', '\\\\', "\r", "\n"], ['(', ')', '\\', ' ', ' '], $text);
 
-        return trim(preg_replace('/\s+/', ' ', $text));
+        return trim((string) preg_replace('/\s+/', ' ', $text));
+    }
+
+    /**
+     * Extract text from PDF Tj / TJ operators within a single content stream.
+     */
+    protected function extractPdfTextOperators(string $stream): string
+    {
+        $out = '';
+
+        if (preg_match_all('/(\((?:\\\\.|[^\\\\()])*\)|<[0-9A-Fa-f\s]+>)\s*Tj|\[(.*?)\]\s*TJ/s', $stream, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $match) {
+                if (isset($match[2]) && $match[2] !== '') {
+                    $chunkText = '';
+                    if (preg_match_all('/\((?:\\\\.|[^\\\\()])*\)|<[0-9A-Fa-f\s]+>|-?\d+(?:\.\d+)?/s', $match[2], $tokens)) {
+                        foreach ($tokens[0] as $token) {
+                            if ($token[0] === '(') {
+                                $chunkText .= substr($token, 1, -1);
+                            } elseif ($token[0] === '<') {
+                                $chunkText .= $this->decodePdfHexString(substr($token, 1, -1));
+                            } elseif (is_numeric($token) && (float) $token <= -150.0) {
+                                $chunkText .= ' ';
+                            }
+                        }
+                    }
+                    if ($chunkText !== '') {
+                        $out .= $chunkText.' ';
+                    }
+                } elseif (isset($match[1]) && $match[1] !== '') {
+                    $token = $match[1];
+                    $decoded = $token[0] === '<'
+                        ? $this->decodePdfHexString(substr($token, 1, -1))
+                        : substr($token, 1, -1);
+                    if ($decoded !== '') {
+                        $out .= $decoded.' ';
+                    }
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Decode a PDF hex string (UTF-16BE or ASCII) to plain text.
+     */
+    protected function decodePdfHexString(string $hex): string
+    {
+        $clean = preg_replace('/\s+/', '', $hex) ?? '';
+        if ($clean === '') {
+            return '';
+        }
+        if (strlen($clean) % 2 === 1) {
+            $clean .= '0';
+        }
+        $bytes = @hex2bin($clean);
+        if ($bytes === false || $bytes === '') {
+            return '';
+        }
+
+        if (str_starts_with($bytes, "\xFE\xFF")) {
+            $converted = @mb_convert_encoding(substr($bytes, 2), 'UTF-8', 'UTF-16BE');
+
+            return is_string($converted) ? $converted : '';
+        }
+
+        // Heuristic for BOM-less UTF-16BE ASCII (alternating 0x00 bytes, e.g. 0030 0034 0030 0030)
+        $len = strlen($bytes);
+        if ($len >= 4 && $len % 2 === 0) {
+            $zeroHigh = 0;
+            $pairs = intdiv($len, 2);
+            for ($i = 0; $i < $len; $i += 2) {
+                if ($bytes[$i] === "\x00") {
+                    $zeroHigh++;
+                }
+            }
+            if ($zeroHigh >= $pairs * 0.7) {
+                $converted = @mb_convert_encoding($bytes, 'UTF-8', 'UTF-16BE');
+
+                return is_string($converted) ? $converted : '';
+            }
+        }
+
+        return preg_match('/^[\x20-\x7E\r\n\t]+$/', $bytes) ? $bytes : '';
     }
 
     /**
@@ -1064,6 +1135,164 @@ PROMPT;
     }
 
     /**
+     * Normalize a Faktur Pajak number (Coretax 16-17 digits or classic e-Faktur 010.xxx-xx.xxxxxxxx).
+     */
+    public function normalizeNoFaktur(?string $raw): ?string
+    {
+        $trimmed = trim((string) $raw);
+        if ($trimmed === '' || in_array(strtolower($trimmed), ['-', 'null', 'none', 'n/a', 'tidak ada'], true)) {
+            return null;
+        }
+
+        $compact = preg_replace('/\s+/', '', $trimmed) ?? '';
+        if (preg_match('/^(0[1-9]\d\.\d{3}[-\.]\d{2}[-\.]\d{8})$/', $compact, $m)) {
+            return $m[1];
+        }
+
+        $digits = preg_replace('/\D+/', '', $compact) ?? '';
+        if (preg_match('/^0[1-9]\d{14,15}$/', $digits)) {
+            return $digits;
+        }
+
+        return $trimmed;
+    }
+
+    /**
+     * Normalize a Faktur Pajak date string into DD/MM/YYYY format.
+     */
+    public function normalizeFakturDate(?string $raw): ?string
+    {
+        $trimmed = trim((string) preg_replace('/\s+/', ' ', (string) $raw));
+        if ($trimmed === '' || in_array(strtolower($trimmed), ['-', 'null', 'none', 'n/a', 'tidak ada'], true)) {
+            return null;
+        }
+
+        if (preg_match('/^(\d{1,2})[\/\-](\d{1,2})[\/\-](20\d{2})$/', $trimmed, $m)) {
+            $day = (int) $m[1];
+            $month = (int) $m[2];
+            $year = (int) $m[3];
+            if (checkdate($month, $day, $year)) {
+                return sprintf('%02d/%02d/%04d', $day, $month, $year);
+            }
+        }
+
+        if (preg_match('/^(20\d{2})[\/\-](\d{1,2})[\/\-](\d{1,2})$/', $trimmed, $m)) {
+            $year = (int) $m[1];
+            $month = (int) $m[2];
+            $day = (int) $m[3];
+            if (checkdate($month, $day, $year)) {
+                return sprintf('%02d/%02d/%04d', $day, $month, $year);
+            }
+        }
+
+        $monthMap = [
+            'januari' => 1, 'january' => 1, 'jan' => 1,
+            'februari' => 2, 'february' => 2, 'feb' => 2,
+            'maret' => 3, 'march' => 3, 'mar' => 3,
+            'april' => 4, 'apr' => 4,
+            'mei' => 5, 'may' => 5,
+            'juni' => 6, 'june' => 6, 'jun' => 6,
+            'juli' => 7, 'july' => 7, 'jul' => 7,
+            'agustus' => 8, 'august' => 8, 'agu' => 8, 'agt' => 8, 'aug' => 8,
+            'september' => 9, 'sep' => 9, 'sept' => 9,
+            'oktober' => 10, 'october' => 10, 'okt' => 10, 'oct' => 10,
+            'november' => 11, 'nopember' => 11, 'nov' => 11, 'nop' => 11,
+            'desember' => 12, 'december' => 12, 'des' => 12, 'dec' => 12,
+        ];
+
+        if (preg_match('/(\d{1,2})\s+([A-Za-z]+)\.?\s+(20\d{2})/', $trimmed, $m)) {
+            $day = (int) $m[1];
+            $month = $monthMap[strtolower($m[2])] ?? null;
+            $year = (int) $m[3];
+            if ($month !== null && checkdate($month, $day, $year)) {
+                return sprintf('%02d/%02d/%04d', $day, $month, $year);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Extract Nomor Faktur Pajak (Coretax 16-17 digit or e-Faktur 010.xxx-xx.xxxxxxxx) and Tanggal Faktur Pajak (DD/MM/YYYY)
+     * deterministically from a Faktur Pajak file's extracted PDF text.
+     *
+     * @param  array<string, mixed>  $fakturInfo
+     * @return array{no_faktur: ?string, tgl_faktur: ?string}
+     */
+    public function extractFakturMetaFromInfo(array $fakturInfo): array
+    {
+        $text = trim((string) ($fakturInfo['text'] ?? ''));
+        if ($text === '') {
+            return ['no_faktur' => null, 'tgl_faktur' => null];
+        }
+
+        $noFaktur = null;
+
+        // 1. Labeled Nomor Seri Faktur Pajak (handles both Coretax 16-17 digits and classic e-Faktur dotted format)
+        if (preg_match('/(?:Kode\s+dan\s+Nomor\s+Seri\s+Faktur\s+Pajak|No\.?\s*Seri\s+Faktur\s+Pajak|Nomor\s+Faktur\s+Pajak)\s*[:=]?\s*([0-9][0-9.\-\s]{14,24}[0-9])/i', $text, $m)) {
+            $candidate = $this->normalizeNoFaktur($m[1]);
+            if ($candidate !== null) {
+                $noFaktur = $candidate;
+            }
+        }
+
+        // 2. Classic e-Faktur format (e.g. 010.008-24.12345678)
+        if ($noFaktur === null && preg_match('/\b(0[1-9]\d\.\d{3}[-\.]\d{2}[-\.]\d{8})\b/', $text, $m)) {
+            $noFaktur = $m[1];
+        }
+
+        // 3. Unlabeled Coretax 17-digit format (e.g. 04002600547302330 — distinct from 15/16-digit NPWP)
+        if ($noFaktur === null && preg_match('/\b(0[1-9][01]0(?:2[4-9]|3[0-9])\d{11})\b/', $text, $m)) {
+            $noFaktur = $m[1];
+        }
+
+        $tglFaktur = null;
+        $monthsPattern = 'Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Nopember|Desember|January|February|March|May|June|July|August|October|December';
+
+        // 1. Date right before "Ditandatangani secara elektronik" (Coretax / e-Faktur signature block)
+        if (preg_match('/(.{0,260})Ditandatangani\s+secara\s+elektronik/is', $text, $sigMatch)) {
+            $sigBlock = $sigMatch[1];
+            if (preg_match_all('/(\d{1,2}\s+(?:'.$monthsPattern.')\s+20\d{2}|\d{1,2}[\/\-]\d{1,2}[\/\-]20\d{2})/i', $sigBlock, $dateMatches)) {
+                $tglFaktur = $this->normalizeFakturDate((string) end($dateMatches[1]));
+            }
+        }
+
+        // 2. City + comma + date (e.g. "KOTA BENGKALIS, 21 Desember 2026" or "JAKARTA SELATAN, 18 Desember 2026")
+        if ($tglFaktur === null && preg_match_all('/[A-Z][A-Z.\s]{1,40},\s*(\d{1,2}\s+(?:'.$monthsPattern.')\s+20\d{2})/i', $text, $cityMatches)) {
+            $tglFaktur = $this->normalizeFakturDate((string) end($cityMatches[1]));
+        }
+
+        // 3. Labeled "Tanggal Faktur" / "Tanggal :"
+        if ($tglFaktur === null && preg_match('/Tanggal(?:\s+Faktur(?:\s+Pajak)?)?\s*[:=]?\s*(\d{1,2}\s+(?:'.$monthsPattern.')\s+20\d{2}|\d{1,2}[\/\-]\d{1,2}[\/\-]20\d{2}|20\d{2}[\/\-]\d{1,2}[\/\-]\d{1,2})/i', $text, $labelMatch)) {
+            $tglFaktur = $this->normalizeFakturDate($labelMatch[1]);
+        }
+
+        // 4. Last Indonesian/English full date in the Faktur Pajak text
+        if ($tglFaktur === null && preg_match_all('/\b(\d{1,2}\s+(?:'.$monthsPattern.')\s+20\d{2})\b/i', $text, $anyMatches)) {
+            $tglFaktur = $this->normalizeFakturDate((string) end($anyMatches[1]));
+        }
+
+        return [
+            'no_faktur' => $noFaktur,
+            'tgl_faktur' => $tglFaktur,
+        ];
+    }
+
+    /**
+     * Download/read a Faktur Pajak URL or local path and extract its Nomor & Tanggal Faktur Pajak from PDF text.
+     *
+     * @return array{no_faktur: ?string, tgl_faktur: ?string}
+     */
+    public function extractFakturMetaFromUrl(?string $url): array
+    {
+        if (blank($url)) {
+            return ['no_faktur' => null, 'tgl_faktur' => null];
+        }
+
+        return $this->extractFakturMetaFromInfo($this->extractFileContentInfo($url));
+    }
+
+    /**
      * Extract Harga Jual / DPP, Dasar Pengenaan Pajak (DPP Nilai Lain), and Jumlah PPN from a Faktur Pajak's PDF text.
      *
      * @param  array<string, mixed>  $fakturInfo
@@ -1535,9 +1764,15 @@ PROMPT;
         }
         $netPay = $this->amountAfterLabel($cnText, 'NETPAY|TOTALBAYAR|DITERIMA|TOTAL');
 
-        $fakturText = $infos['faktur']['text'].' '.$cnText;
-        if (preg_match('/(010\.\d{3}[-\.]\d{2}[-\.]\d{8})/', $fakturText, $m)) {
-            $noFaktur = $m[1];
+        $fakturMeta = $infos['faktur']['has_file']
+            ? $this->extractFakturMetaFromInfo($infos['faktur'])
+            : ['no_faktur' => null, 'tgl_faktur' => null];
+        $noFaktur = $fakturMeta['no_faktur'];
+        $tglFaktur = $fakturMeta['tgl_faktur'];
+
+        if ($noFaktur === null && $cnText !== '') {
+            $cnMeta = $this->extractFakturMetaFromInfo(['text' => $cnText]);
+            $noFaktur = $cnMeta['no_faktur'];
         }
 
         $fakturAmounts = (! $hasSwapped && ! $hasMerged && $infos['faktur']['has_file'])
@@ -1978,8 +2213,10 @@ PROMPT;
             $netPay = round($dpp + ($ppn ?? 0) - ($nilaiPph ?? 0), 2);
         }
 
-        $noFaktur = ! empty($parsed['no_faktur']) ? trim((string) $parsed['no_faktur']) : ($formData['no_faktur'] ?? null);
-        $tglFaktur = ! empty($parsed['tgl_faktur']) ? trim((string) $parsed['tgl_faktur']) : ($formData['tgl_faktur'] ?? null);
+        $noFaktur = $this->normalizeNoFaktur(isset($parsed['no_faktur']) ? (string) $parsed['no_faktur'] : null)
+            ?? $this->normalizeNoFaktur(isset($formData['no_faktur']) ? (string) $formData['no_faktur'] : null);
+        $tglFaktur = $this->normalizeFakturDate(isset($parsed['tgl_faktur']) ? (string) $parsed['tgl_faktur'] : null)
+            ?? $this->normalizeFakturDate(isset($formData['tgl_faktur']) ? (string) $formData['tgl_faktur'] : null);
 
         $fakturDpp = isset($parsed['faktur_dpp']) && is_numeric($parsed['faktur_dpp']) ? (float) $parsed['faktur_dpp'] : null;
         $fakturDppLain = isset($parsed['faktur_dpp_lain']) && is_numeric($parsed['faktur_dpp_lain']) ? (float) $parsed['faktur_dpp_lain'] : null;
@@ -2255,15 +2492,25 @@ PROMPT;
             }
         }
 
-        // Fallback pembacaan angka Faktur Pajak dari teks PDF apabila AI belum mengembalikan salah satunya
-        if (! $usedHeuristic && ! $hasSwapped && $slotHasUrl['faktur'] && ($docValidation['faktur']['actual_type'] ?? '') !== 'merged'
-            && ($fakturDpp === null || $fakturDppLain === null || $fakturPpn === null)
-        ) {
-            $fakturContentInfo ??= $this->extractFileContentInfo($filesOrUrls['faktur'] ?? null);
-            $fakturTextAmounts = $this->extractFakturAmountsFromInfo($fakturContentInfo);
-            $fakturDpp ??= $fakturTextAmounts['dpp'];
-            $fakturDppLain ??= $fakturTextAmounts['dpp_lain'];
-            $fakturPpn ??= $fakturTextAmounts['ppn'];
+        // Fallback pembacaan angka, nomor, dan tanggal Faktur Pajak dari teks PDF apabila AI belum mengembalikan salah satunya
+        if (! $hasSwapped && $slotHasUrl['faktur'] && ($docValidation['faktur']['actual_type'] ?? '') !== 'merged') {
+            $needsAmounts = ! $usedHeuristic && ($fakturDpp === null || $fakturDppLain === null || $fakturPpn === null);
+            $needsMeta = $noFaktur === null || $tglFaktur === null;
+
+            if ($needsAmounts || $needsMeta) {
+                $fakturContentInfo ??= $this->extractFileContentInfo($filesOrUrls['faktur'] ?? null);
+            }
+            if ($needsAmounts) {
+                $fakturTextAmounts = $this->extractFakturAmountsFromInfo($fakturContentInfo);
+                $fakturDpp ??= $fakturTextAmounts['dpp'];
+                $fakturDppLain ??= $fakturTextAmounts['dpp_lain'];
+                $fakturPpn ??= $fakturTextAmounts['ppn'];
+            }
+            if ($needsMeta) {
+                $fakturTextMeta = $this->extractFakturMetaFromInfo($fakturContentInfo);
+                $noFaktur ??= $fakturTextMeta['no_faktur'];
+                $tglFaktur ??= $fakturTextMeta['tgl_faktur'];
+            }
         }
 
         // Recompute invalid details from docValidation
