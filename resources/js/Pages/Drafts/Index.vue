@@ -840,6 +840,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue';
+import { useRoute } from 'vue-router';
 import axios from 'axios';
 import AreaTabs from '@/components/AreaTabs.vue';
 import { parseDate } from '@internationalized/date';
@@ -879,7 +880,8 @@ import FilamentPagination from '@/components/ui/FilamentPagination.vue';
 const headerButtonClass = 'h-9 px-2 sm:px-3.5 inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-medium text-gray-700 shadow-2xs disabled:opacity-50 transition cursor-pointer whitespace-nowrap';
 const headerDangerButtonClass = 'h-9 px-2 sm:px-3.5 inline-flex items-center justify-center rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-medium text-rose-700 dark:bg-rose-950/40 dark:border-rose-800/80 dark:text-rose-300 dark:hover:bg-rose-900/60 dark:hover:text-rose-100 shadow-2xs disabled:opacity-50 transition cursor-pointer whitespace-nowrap';
 
-const isMsi = companySlug === 'msi';
+const route = useRoute();
+const isMsi = computed(() => companySlug === 'msi' || route.params.brand === 'motopad');
 // Kolom tabel Draft khusus PT MEDIA SELULAR INDONESIA agar sesuai template Excel INV TECNO (Lembar1)
 const msiDraftColumns = [
   { label: 'Shop Code', field: 'kode_bt', fallbackField: 'dealer_code', isLink: true },
@@ -1334,7 +1336,7 @@ const onDraftCreated = (newDraft) => {
 };
 
 const askDeleteSelected = () => {
-  if (!isMsi || !canDelete.value || selectedIds.value.length === 0 || deletingBatch.value) return;
+  if (!isMsi.value || !canDelete.value || selectedIds.value.length === 0 || deletingBatch.value) return;
   const count = selectedIds.value.length;
   confirmState.title = 'Hapus Draft Terpilih';
   confirmState.message = `Apakah Anda yakin ingin menghapus ${count} draft terpilih? Draft yang sudah memiliki invoice tidak akan dihapus. Tindakan ini tidak dapat dibatalkan.`;

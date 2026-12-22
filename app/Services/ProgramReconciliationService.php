@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Area;
+use App\Models\Brand;
 use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\ProgramApprovalLog;
@@ -653,7 +654,7 @@ class ProgramReconciliationService
             return $inspection;
         }
 
-        if (! app(CompanyContext::class)->isLegacy() && ! empty($inspection['cn_items']) && count((array) $inspection['cn_items']) > 1) {
+        if (Brand::usesMsiStyle($brand) && ! empty($inspection['cn_items']) && count((array) $inspection['cn_items']) > 1) {
             return $this->applyMultiProgramFakturValidation($area, $brand, $storeCodes, $dealerName, $inspection);
         }
 
@@ -870,7 +871,7 @@ class ProgramReconciliationService
         $totalFaktur = $this->fakturAmountsForSubmission($submission);
         $raw = is_array($submission->raw_data) ? $submission->raw_data : [];
 
-        if (! app(CompanyContext::class)->isLegacy()
+        if (Brand::usesMsiStyle($dataProgram->brand ?: ($submission->brand ?: null))
             && ! empty($raw['is_multi_program_item'])
             && is_array($raw['item_faktur_amounts'] ?? null)
         ) {
@@ -1094,7 +1095,7 @@ class ProgramReconciliationService
         ?string $dealerName,
         array $programNames,
     ): ?bool {
-        if (app(CompanyContext::class)->isLegacy()) {
+        if (! Brand::usesMsiStyle($brand)) {
             return null;
         }
 
@@ -1270,7 +1271,7 @@ class ProgramReconciliationService
         $dpDpp = (float) ($dataProgram->dpp ?? 0);
         $subDpp = (float) ($sub->dpp ?? 0);
 
-        $isMsiMultiItem = ! app(CompanyContext::class)->isLegacy() && ! empty($sub->raw_data['is_multi_program_item']);
+        $isMsiMultiItem = Brand::usesMsiStyle($dataProgram->brand ?: ($sub->brand ?: null)) && ! empty($sub->raw_data['is_multi_program_item']);
         if ($isMsiMultiItem && (($dpDpp > 0 && $subDpp > 0) || ($dpNet > 0 && $subNet > 0))) {
             $dppMatches = $dpDpp > 0 && $subDpp > 0 && abs($dpDpp - $subDpp) <= self::FINANCIAL_TOLERANCE;
             $netMatches = $dpNet > 0 && $subNet > 0 && abs($dpNet - $subNet) <= self::FINANCIAL_TOLERANCE;

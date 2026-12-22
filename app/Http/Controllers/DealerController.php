@@ -112,9 +112,10 @@ class DealerController extends Controller
         );
 
         try {
-            $result = ! app(CompanyContext::class)->isLegacy() && $request->filled('brand')
+            $explicitBrand = $request->filled('brand') ? Brand::slugFromInput($request->input('brand')) : null;
+            $result = Brand::usesMsiStyle($explicitBrand) && $request->filled('brand')
                 ? app(BrandContext::class)->run(
-                    Brand::slugFromInput($request->input('brand')) ?? app(BrandContext::class)->resolve(),
+                    $explicitBrand ?? app(BrandContext::class)->resolve(),
                     $runImport
                 )
                 : $runImport();
@@ -142,7 +143,7 @@ class DealerController extends Controller
     {
         $area = $areaContext->resolve();
 
-        if (! app(CompanyContext::class)->isLegacy()) {
+        if (Brand::usesMsiStyle()) {
             $rowNumber = 0;
             $rows = $this->filteredQuery($request)->orderBy('dealer_name')->lazy()->map(function (Dealer $dealer) use (&$rowNumber): array {
                 $rowNumber++;
@@ -258,7 +259,7 @@ class DealerController extends Controller
                     ->orWhere('gs_name', 'like', "%{$search}%")
                     ->orWhere('telemarketing', 'like', "%{$search}%")
                     ->orWhere('sales_person', 'like', "%{$search}%")
-                    ->when(! app(CompanyContext::class)->isLegacy(), fn ($sub) => $sub
+                    ->when(Brand::usesMsiStyle(), fn ($sub) => $sub
                         ->orWhere('asm', 'like', "%{$search}%")
                         ->orWhere('reffnote', 'like', "%{$search}%")
                         ->orWhere('city', 'like', "%{$search}%")
@@ -476,13 +477,13 @@ class DealerController extends Controller
     public function store(Request $request): JsonResponse
     {
         $payload = $this->validateDealer($request) + ['is_active' => true];
-        if (! app(CompanyContext::class)->isLegacy()) {
+        if (Brand::usesMsiStyle($payload['brand'] ?? null)) {
             $payload = $this->applyMsiRegionTelemarketingFallback($payload);
         }
 
         $dealer = Dealer::create($payload);
 
-        if (! app(CompanyContext::class)->isLegacy() && ! empty($dealer->region) && ! empty($dealer->telemarketing)) {
+        if (Brand::usesMsiStyle($dealer->brand ?: null) && ! empty($dealer->region) && ! empty($dealer->telemarketing)) {
             Dealer::fillMissingTelemarketingByRegion($dealer->region);
         }
 
@@ -500,13 +501,13 @@ class DealerController extends Controller
     {
         $dealer = Dealer::findOrFail($id);
         $payload = $this->validateDealer($request, $dealer);
-        if (! app(CompanyContext::class)->isLegacy()) {
+        if (Brand::usesMsiStyle($payload['brand'] ?? ($dealer->brand ?: null))) {
             $payload = $this->applyMsiRegionTelemarketingFallback($payload);
         }
 
         $dealer->update($payload);
 
-        if (! app(CompanyContext::class)->isLegacy() && ! empty($dealer->region) && ! empty($dealer->telemarketing)) {
+        if (Brand::usesMsiStyle($dealer->brand ?: null) && ! empty($dealer->region) && ! empty($dealer->telemarketing)) {
             Dealer::fillMissingTelemarketingByRegion($dealer->region);
         }
 
@@ -550,11 +551,11 @@ class DealerController extends Controller
     protected function validateDealer(Request $request, ?Dealer $dealer = null): array
     {
         $request->merge(['kode_bt' => Dealer::normalizeKodeBt($request->input('kode_bt'))]);
-        $isLegacy = app(CompanyContext::class)->isLegacy();
         $explicitBrand = $request->filled('brand') ? Brand::slugFromInput($request->input('brand')) : null;
-        $targetBrand = $isLegacy
-            ? ''
-            : ($explicitBrand ?? ($dealer?->brand ?: app(BrandContext::class)->resolve()));
+        $usesMsiStyle = Brand::usesMsiStyle($explicitBrand ?? ($dealer?->brand ?: null));
+        $targetBrand = $usesMsiStyle
+            ? ($explicitBrand ?? ($dealer?->brand ?: app(BrandContext::class)->resolve()))
+            : '';
 
         $validated = $request->validate([
             'brand' => ['nullable', 'string', 'max:50'],
@@ -656,7 +657,7 @@ class DealerController extends Controller
         $dealer = Dealer::findOrFail($id);
         $dealer->is_active = ! $dealer->is_active;
 
-        if (! app(CompanyContext::class)->isLegacy()) {
+        if (Brand::usesMsiStyle($dealer->brand ?: null)) {
             if (! $dealer->is_active) {
                 $dealer->dealer_status = 'INACTIVE';
             } elseif (in_array(strtoupper((string) $dealer->dealer_status), ['', 'INACTIVE', 'NONAKTIF', 'NON AKTIF', 'DISABLED', 'TUTUP'], true)) {

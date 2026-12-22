@@ -794,7 +794,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, watch } from 'vue';
+import { ref, reactive, computed, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import axios from 'axios';
 import { useAuth } from '@/composables/useAuth';
 import { companySlug } from '@/composables/useCompany';
@@ -818,7 +819,8 @@ const emit = defineEmits(['close', 'saved']);
 
 // Selain Admin & SCM, modal ini hanya untuk melihat: isian dikunci, tanpa tombol simpan
 const { canEdit } = useAuth();
-const isMsi = companySlug === 'msi';
+const route = useRoute();
+const isMsi = computed(() => companySlug === 'msi' || route.params.brand === 'motopad');
 
 const activeTab = ref('dealer');
 const isSubmitting = ref(false);
@@ -984,7 +986,7 @@ watch(
 
 // Hitung otomatis Net Pay
 const autoCalculateFinancials = () => {
-  if (isMsi && form.wajib_pajak) {
+  if (isMsi.value && form.wajib_pajak) {
     recalculateMsiFromRebate();
     return;
   }

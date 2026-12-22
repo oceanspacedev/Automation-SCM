@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\CompanyContext;
+use App\Models\Brand;
 use App\Services\DraftImportService;
 use App\Services\SpreadsheetExport;
 use Exception;
@@ -63,7 +63,7 @@ class DraftImportController extends Controller
         }
 
         try {
-            $fallbackType = ! app(CompanyContext::class)->isLegacy() ? 'REGULAR' : 'NPS FL';
+            $fallbackType = Brand::usesMsiStyle() ? 'REGULAR' : 'NPS FL';
             $defaultType = $request->input('invoice_type') ?: $fallbackType;
             // preview=1: cek isi file tanpa menyimpan, untuk ditampilkan sebelum import
             $preview = $request->boolean('preview');
@@ -87,7 +87,7 @@ class DraftImportController extends Controller
      */
     public function template(SpreadsheetExport $export): StreamedResponse
     {
-        if (! app(CompanyContext::class)->isLegacy()) {
+        if (Brand::usesMsiStyle()) {
             return $this->downloadMsiTemplate();
         }
 

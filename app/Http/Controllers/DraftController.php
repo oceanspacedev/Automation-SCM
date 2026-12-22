@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Area;
+use App\Models\Brand;
 use App\Models\DataProgram;
 use App\Models\Draft;
 use App\Models\MasterProgram;
@@ -32,7 +33,7 @@ class DraftController extends Controller
         $query = Draft::query()->with(['invoice', 'dataProgram']);
 
         // Search query
-        $isMsi = ! app(CompanyContext::class)->isLegacy();
+        $isMsi = Brand::usesMsiStyle();
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search, $isMsi) {
                 $q->where('dealer_code', 'like', "%{$search}%")
@@ -210,7 +211,7 @@ class DraftController extends Controller
         $supportAmount = (float) $validated['support_amount'];
         $pphType = $validated['pph_type'] ?? 'BADAN';
         $npwpType = $validated['npwp_type'] ?? 'BADAN';
-        $fallbackType = ! app(CompanyContext::class)->isLegacy() ? 'REGULAR' : 'NPS FL';
+        $fallbackType = Brand::usesMsiStyle() ? 'REGULAR' : 'NPS FL';
         $invoiceType = strtoupper(trim((string) ($validated['invoice_type'] ?? $fallbackType)));
         if (! in_array($invoiceType, ['DSA', 'NPS FL', 'REGULAR'], true)) {
             $invoiceType = $fallbackType;
@@ -285,7 +286,7 @@ class DraftController extends Controller
     {
         $draft = Draft::with(['invoice', 'dataProgram'])->findOrFail($id);
         $companyId = app(CompanyContext::class)->id();
-        $isLegacy = app(CompanyContext::class)->isLegacy();
+        $isLegacy = ! Brand::usesMsiStyle($draft->brand);
 
         $cnRules = $isLegacy
             ? ['nullable', 'string', 'max:100']
@@ -544,7 +545,7 @@ class DraftController extends Controller
      */
     public function destroyBatch(Request $request): JsonResponse
     {
-        abort_if(app(CompanyContext::class)->isLegacy(), 403, 'Fitur hapus massal draft hanya tersedia untuk PT Media Selular Indonesia (MSI).');
+        abort_if(! Brand::usesMsiStyle(), 403, 'Fitur hapus massal draft hanya tersedia untuk PT Media Selular Indonesia (MSI) dan MOTOPAD.');
 
         $validated = $request->validate([
             'ids' => ['required', 'array', 'min:1'],

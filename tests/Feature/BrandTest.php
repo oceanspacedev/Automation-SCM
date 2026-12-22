@@ -52,6 +52,8 @@ class BrandTest extends TestCase
 
     public function test_brand_with_data_cannot_be_deleted_and_the_last_active_brand_stays_active(): void
     {
+        Brand::where('slug', '!=', Brand::DEFAULT_SLUG)->update(['is_active' => false]);
+
         $realme = Brand::where('slug', Brand::DEFAULT_SLUG)->first();
         $this->deleteJson("/api/brands/{$realme->id}")->assertStatus(422);
         $this->patchJson("/api/brands/{$realme->id}/toggle-status")->assertStatus(422);

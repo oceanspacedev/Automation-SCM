@@ -135,7 +135,7 @@
     </div>
 
     <!-- Header Dealer -->
-    <div class="dealer-title">{{ $invoice->dealer_name ?? '-' }} ({{ $invoice->dealer_code ?? '-' }})</div>
+    <div class="dealer-title">{{ $invoice->dealer_name ?? '-' }} ({{ $invoice->displayDealerCode() }})</div>
     <div class="dealer-line">{{ $invoice->address ?? '-' }}</div>
     <div class="dealer-line">NPWP: {{ $invoice->npwp ?? '-' }}</div>
 

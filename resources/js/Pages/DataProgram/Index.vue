@@ -1284,6 +1284,7 @@ import {
   Upload as UploadIcon,
   Trash2 as Trash2Icon,
 } from 'lucide-vue-next';
+import { useRoute } from 'vue-router';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import FilamentPagination from '@/components/ui/FilamentPagination.vue';
 import ReconciliationHistoryModal from '@/components/ReconciliationHistoryModal.vue';
@@ -1526,7 +1527,8 @@ const formatDateTime = (value) => {
     : `${date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })} ${date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`;
 };
 
-const isMsi = companySlug === 'msi';
+const route = useRoute();
+const isMsi = computed(() => companySlug === 'msi' || route.params.brand === 'motopad');
 const msiColumns = [
   { label: 'CODE SHOP', field: 'kode_bt' },
   { label: 'DEALER', field: 'dealer_name' },
@@ -1863,7 +1865,7 @@ const testComparisonRows = computed(() => {
   const rows = [
     { label: 'Region', dataProgram: row.region || row.big_region, form: form?.region, result: result(criteria.region) },
     {
-      label: isMsi ? 'Kode Cust' : 'Kode BT / ID Realme',
+      label: isMsi.value ? 'Kode Cust' : 'Kode BT / ID Realme',
       dataProgram: row.kode_bt,
       form: form?.id_real,
       result: !form ? '-' : criteria.kode_bt === true ? 'Cocok' : criteria.kode_bt === false ? 'Beda' : 'Opsional',
@@ -1917,9 +1919,9 @@ const testResultClass = (result) => {
 const normalizePurchaseStatus = (status) => String(status || '').trim().toUpperCase();
 const canSendWaRow = (row) => {
   const purchase = normalizePurchaseStatus(row?.status_potong_purchase);
-  if (isMsi && purchase === 'REJECT / AJUKAN ULANG') return true;
+  if (isMsi.value && purchase === 'REJECT / AJUKAN ULANG') return true;
   if (purchase !== 'BISA DI POTONG') return false;
-  if (isMsi) {
+  if (isMsi.value) {
     const ar = normalizePurchaseStatus(row?.status_potong_ar);
     if (['DEALER SETUJU (PROSES AR)', 'DEALER SETUJU (PROSES TRANSFER)', 'DONE', 'SUDAH POTONG', 'DONE TRANSFER'].includes(ar)) {
       return false;
@@ -1980,7 +1982,7 @@ const sendWaToTelemarketing = async (row) => {
       const res = await axios.post(`/api/data-program/${row.id}/send-wa-tax`);
       notify.success(res.data.message || `Notifikasi cek pajak ${row.dealer_name || row.kode_bt} berhasil dikirim ke WhatsApp Tim Pajak.`, { title: 'WhatsApp terkirim ke Tim Pajak' });
       row.tax_notified_at = new Date().toISOString();
-      if (isMsi) {
+      if (isMsi.value) {
         row.status_potong_purchase = 'BISA DI POTONG';
         row.msi_approval_label = 'DICEK PAJAK';
       }

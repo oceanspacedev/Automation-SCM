@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Area;
+use App\Models\Brand;
 use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\Region;
@@ -165,8 +166,8 @@ class DealerImportService
     public function import(string $path, bool $replaceExisting = true, ?string $brand = null): array
     {
         // Baris header dicek dulu, supaya file lain (mis. Draft Program puluhan MB) ditolak tanpa memuat seluruh isinya
-        $isLegacy = app(CompanyContext::class)->isLegacy();
         $targetBrand = Dealer::resolveBrandForCurrentCompany($brand);
+        $isLegacy = ! Brand::usesMsiStyle($targetBrand);
         $targetSheet = null;
 
         if (! $isLegacy) {
@@ -372,9 +373,7 @@ class DealerImportService
 
         DB::transaction(function () use ($dealers, $replaceExisting, $isLegacy, $targetBrand, &$regionsCreated): void {
             // Agreement & email toko tidak ada di file master: saat "Ganti semua", simpan dulu lalu pasang lagi ke kode BT pada brand yang sama
-            $brandScope = static fn ($query) => $isLegacy
-                ? $query->withoutGlobalScopes(['area', 'brand'])
-                : $query->withoutGlobalScope('area')->where('brand', $targetBrand);
+            $brandScope = static fn ($query) => $query->withoutGlobalScopes(['area', 'brand'])->where('brand', $targetBrand);
 
             $kept = collect();
             if ($replaceExisting) {

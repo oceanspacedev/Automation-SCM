@@ -80,22 +80,35 @@
                         </router-link>
                       </div>
 
-                      <!-- CV TOP (2 area): Brand dari Master Brand, masing-masing Jawa Barat & Jawa Tengah -->
+                      <!-- CV TOP (2 area): Brand dari Master Brand; Motopad tanpa Jabar/Jateng -->
                       <template v-else>
                         <div v-for="(brand, index) in navBrands" :key="brand.slug" :class="index > 0 && 'mt-1.5 pt-1.5 border-t border-gray-100 dark:border-slate-800'">
-                          <p class="px-3 pt-1 pb-1 text-[11px] font-semibold text-gray-400 dark:text-slate-500">{{ brand.name }}</p>
                           <router-link
-                            v-for="area in AREAS"
-                            :key="area.value"
-                            :to="`${menu.path}/${brand.slug}/${area.value}`"
+                            v-if="brand.slug === 'motopad'"
+                            :to="`${menu.path}/${brand.slug}/${AREAS[0].value}`"
                             @click="openAreaMenu = null"
                             :class="[
-                              'block px-3 py-1.5 rounded-lg transition-colors text-xs font-medium truncate',
-                              isActive(`${menu.path}/${brand.slug}/${area.value}`) ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
+                              'block px-3 py-2 rounded-lg transition-colors text-xs font-medium truncate',
+                              isActive(`${menu.path}/${brand.slug}`) ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
                             ]"
                           >
-                            {{ area.label }}
+                            {{ brand.name }}
                           </router-link>
+                          <template v-else>
+                            <p class="px-3 pt-1 pb-1 text-[11px] font-semibold text-gray-400 dark:text-slate-500">{{ brand.name }}</p>
+                            <router-link
+                              v-for="area in AREAS"
+                              :key="area.value"
+                              :to="`${menu.path}/${brand.slug}/${area.value}`"
+                              @click="openAreaMenu = null"
+                              :class="[
+                                'block px-3 py-1.5 rounded-lg transition-colors text-xs font-medium truncate',
+                                isActive(`${menu.path}/${brand.slug}/${area.value}`) ? 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white font-semibold' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
+                              ]"
+                            >
+                              {{ area.label }}
+                            </router-link>
+                          </template>
                         </div>
                       </template>
                     </PopoverContent>
@@ -715,7 +728,7 @@ const areaMenus = computed(() => [
 ].filter((menu) => canAccess(menu.feature)));
 const openAreaMenu = ref(null);
 
-const activeAreaShort = computed(() => findArea(route.params.area).short);
+const activeAreaShort = computed(() => (route.params.brand === 'motopad' ? '' : findArea(route.params.area).short));
 
 // Brand dari Master Brand (yang aktif) untuk menu; Realme tetap tampil selama daftar belum termuat
 const { activeBrands, loadBrands } = useBrands();
@@ -803,10 +816,12 @@ const openMobileGroup = ref(null);
 
 const mobileNavGroups = computed(() => {
   const areaLinks = (path) => HAS_MULTI_AREA
-    ? navBrands.value.flatMap((brand) => AREAS.map((area) => ({
-        label: `${brand.name} · ${area.label}`,
-        to: `${path}/${brand.slug}/${area.value}`,
-      })))
+    ? navBrands.value.flatMap((brand) => brand.slug === 'motopad'
+        ? [{ label: brand.name, to: `${path}/${brand.slug}/${AREAS[0].value}` }]
+        : AREAS.map((area) => ({
+            label: `${brand.name} · ${area.label}`,
+            to: `${path}/${brand.slug}/${area.value}`,
+          })))
     : navBrands.value.map((brand) => ({
         label: brand.name,
         to: `${path}/${brand.slug}/${AREAS[0].value}`,

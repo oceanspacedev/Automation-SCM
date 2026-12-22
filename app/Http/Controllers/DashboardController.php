@@ -3,11 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Area;
+use App\Models\Brand;
 use App\Models\DataProgram;
+use App\Models\Dealer;
 use App\Models\Draft;
 use App\Models\Invoice;
 use App\Models\ProgramSubmission;
-use App\Services\CompanyContext;
+use App\Models\Region;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,20 +25,55 @@ class DashboardController extends Controller
     public function index(Request $request): JsonResponse
     {
         $validated = $request->validate([
+            'brand' => ['nullable', 'string', 'max:50'],
             'area' => ['nullable', Rule::in(array_column(Area::forCompany(), 'value'))],
             'region' => ['nullable', 'string', 'max:100'],
         ]);
-        $area = $validated['area'] ?? null;
+        $brand = Brand::slugFromInput($validated['brand'] ?? null);
+        $area = ($brand !== null && Brand::usesMsiStyle($brand)) ? null : ($validated['area'] ?? null);
         $region = isset($validated['region']) && trim($validated['region']) !== '' ? strtoupper(trim($validated['region'])) : null;
 
         $query = fn (string $model): Builder => $model::withoutGlobalScopes(['area', 'brand'])
+            ->when($brand, fn (Builder $q) => $q->where('brand', $brand))
             ->when($area, fn (Builder $q) => $q->where('area', $area))
             ->when($region, fn (Builder $q) => $model === Invoice::class
                 ? $q->whereHas('draft', fn (Builder $draft) => $draft->withoutGlobalScopes(['area', 'brand'])->where('region', $region))
                 : $q->where('region', $region));
 
+        $availableRegions = Brand::usesMsiStyle($brand)
+            ? Region::withoutGlobalScope('area')
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->pluck('name')
+                ->merge(
+                    $brand
+                        ? Dealer::withoutGlobalScopes(['area', 'brand'])
+                            ->where('brand', $brand)
+                            ->whereNotNull('region')
+                            ->where('region', '!=', '')
+                            ->distinct()
+                            ->pluck('region')
+                        : collect()
+                )
+                ->merge(
+                    DataProgram::withoutGlobalScopes(['area', 'brand'])
+                        ->when($brand, fn (Builder $q) => $q->where('brand', $brand))
+                        ->whereNotNull('region')
+                        ->where('region', '!=', '')
+                        ->distinct()
+                        ->pluck('region')
+                )
+                ->map(fn ($r): string => strtoupper(trim((string) $r)))
+                ->filter(fn (string $r): bool => $r !== '' && $r !== '-')
+                ->unique()
+                ->sort()
+                ->values()
+                ->all()
+            : [];
+
         return response()->json([
-            'program' => $this->programStats($query(DataProgram::class), $query(ProgramSubmission::class)),
+            'program' => $this->programStats($query(DataProgram::class), $query(ProgramSubmission::class), $brand),
+            'available_regions' => $availableRegions,
             'total_draft' => $query(Draft::class)->count(),
             'draft_ready' => $query(Draft::class)->where('status', 'ready')->count(),
             'draft_error' => $query(Draft::class)->where('status', 'error')->count(),
@@ -59,15 +96,15 @@ class DashboardController extends Controller
      *     regions: list<array{area: string, region: string, data_program: int, form_program: int, bisa_potong: int, sudah_potong: int, done_transfer: int, belum_potong: int}>
      * }
      */
-    private function programStats(Builder $dataPrograms, Builder $submissions): array
+    private function programStats(Builder $dataPrograms, Builder $submissions, ?string $brand = null): array
     {
-        $isLegacy = app(CompanyContext::class)->isLegacy();
+        $showAreaLabel = ! Brand::usesMsiStyle($brand);
         $regions = [];
-        $row = function (string $area, ?string $region) use (&$regions, $isLegacy): string {
+        $row = function (string $area, ?string $region) use (&$regions, $showAreaLabel): string {
             $name = strtoupper(trim((string) $region));
             $name = $name === '' || $name === '-' ? 'TANPA REGION' : $name;
-            $key = "{$area}|{$name}";
-            $regions[$key] ??= ['area' => $isLegacy ? Area::from($area)->label() : '', 'region' => $name, 'data_program' => 0, 'form_program' => 0, 'bisa_potong' => 0, 'sudah_potong' => 0, 'done_transfer' => 0, 'belum_potong' => 0];
+            $key = $showAreaLabel ? "{$area}|{$name}" : $name;
+            $regions[$key] ??= ['area' => $showAreaLabel ? Area::from($area)->label() : '', 'region' => $name, 'data_program' => 0, 'form_program' => 0, 'bisa_potong' => 0, 'sudah_potong' => 0, 'done_transfer' => 0, 'belum_potong' => 0];
 
             return $key;
         };

@@ -5,7 +5,6 @@ namespace App\Models;
 use App\Models\Concerns\BelongsToArea;
 use App\Models\Concerns\BelongsToCompany;
 use App\Services\BrandContext;
-use App\Services\CompanyContext;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -30,17 +29,19 @@ class Dealer extends Model
     protected static function booted(): void
     {
         static::addGlobalScope('brand', function (Builder $query): void {
-            if (app(CompanyContext::class)->isLegacy()) {
+            if (Brand::usesMsiStyle()) {
+                if ($brand = app(BrandContext::class)->current()) {
+                    $query->where($query->getModel()->qualifyColumn('brand'), $brand);
+                }
+
                 return;
             }
 
-            if ($brand = app(BrandContext::class)->current()) {
-                $query->where($query->getModel()->qualifyColumn('brand'), $brand);
-            }
+            $query->where($query->getModel()->qualifyColumn('brand'), '');
         });
 
         static::creating(function (self $dealer): void {
-            if (app(CompanyContext::class)->isLegacy()) {
+            if (! Brand::usesMsiStyle($dealer->brand ?: null)) {
                 $dealer->brand = '';
 
                 return;
@@ -57,7 +58,7 @@ class Dealer extends Model
      */
     public static function resolveBrandForCurrentCompany(?string $explicitBrand = null): string
     {
-        if (app(CompanyContext::class)->isLegacy()) {
+        if (! Brand::usesMsiStyle($explicitBrand)) {
             return '';
         }
 
@@ -174,7 +175,7 @@ class Dealer extends Model
      */
     public static function defaultTelemarketingForRegion(?string $region): ?array
     {
-        if (app(CompanyContext::class)->isLegacy()) {
+        if (! Brand::usesMsiStyle()) {
             return null;
         }
 
@@ -232,7 +233,7 @@ class Dealer extends Model
      */
     public static function fillMissingTelemarketingByRegion(?string $onlyRegion = null): int
     {
-        if (app(CompanyContext::class)->isLegacy()) {
+        if (! Brand::usesMsiStyle()) {
             return 0;
         }
 

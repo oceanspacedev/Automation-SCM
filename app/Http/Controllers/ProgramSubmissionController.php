@@ -62,7 +62,7 @@ class ProgramSubmissionController extends Controller
         $query = ProgramSubmission::query();
 
         if ($search = trim((string) $request->input('search'))) {
-            $matchedDcrIds = ! app(CompanyContext::class)->isLegacy()
+            $matchedDcrIds = Brand::usesMsiStyle()
                 ? Dealer::query()
                     ->where('kode_bt', 'like', "%{$search}%")
                     ->whereNotNull('id_realme')
@@ -177,7 +177,7 @@ class ProgramSubmissionController extends Controller
             $regions = [];
         }
 
-        if (! app(CompanyContext::class)->isLegacy()) {
+        if (Brand::usesMsiStyle()) {
             $regions = Region::where('is_active', true)
                 ->orderBy('name')
                 ->pluck('name')
@@ -226,7 +226,7 @@ class ProgramSubmissionController extends Controller
         $query = ProgramSubmission::query();
 
         if ($search = trim((string) $request->input('search'))) {
-            $matchedDcrIds = ! app(CompanyContext::class)->isLegacy()
+            $matchedDcrIds = Brand::usesMsiStyle()
                 ? Dealer::query()
                     ->where('kode_bt', 'like', "%{$search}%")
                     ->whereNotNull('id_realme')
@@ -278,7 +278,7 @@ class ProgramSubmissionController extends Controller
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Form Program');
 
-        $isMsi = ! app(CompanyContext::class)->isLegacy();
+        $isMsi = Brand::usesMsiStyle();
         $headers = [
             'No',
             'Waktu Submission',
@@ -465,7 +465,7 @@ class ProgramSubmissionController extends Controller
                     $rawData[$syncField] = $validated[$syncField];
                 }
             }
-            if (! app(CompanyContext::class)->isLegacy() && array_key_exists('id_real', $validated)) {
+            if (Brand::usesMsiStyle() && array_key_exists('id_real', $validated)) {
                 $rawData['kode_bt'] = $validated['id_real'];
             }
             $validated['raw_data'] = $rawData;
@@ -1141,6 +1141,25 @@ class ProgramSubmissionController extends Controller
             ->pluck('name')
             ->all();
 
+        if (Brand::usesMsiStyle($brand?->slug) && app(CompanyContext::class)->isLegacy()) {
+            $dealerRegions = Dealer::withoutGlobalScope('area')
+                ->where('is_active', true)
+                ->whereNotNull('region')
+                ->where('region', '!=', '')
+                ->distinct()
+                ->pluck('region')
+                ->map(fn ($r): string => strtoupper(trim((string) $r)))
+                ->filter(fn (string $r): bool => $r !== '' && $r !== '-')
+                ->all();
+
+            $regions = collect($regions)
+                ->merge($dealerRegions)
+                ->unique()
+                ->sort()
+                ->values()
+                ->all();
+        }
+
         // Sales dari Master Dealer (Sales Area toko aktif), ditambah nama sales yang pernah dipakai di pengajuan
         $sales = Cache::remember(Brand::settingKey('program_submissions_sales_list_v3', $area, $brand->slug), 300, function () use ($area) {
             return Dealer::withoutGlobalScope('area')
@@ -1170,7 +1189,10 @@ class ProgramSubmissionController extends Controller
             ->values()
             ->all();
 
-        if (! empty($masterPrograms)) {
+        if (Brand::usesMsiStyle($brand?->slug)) {
+            // Untuk MSI & Motopad, pilihan program di formulir selalu bersumber ketat dari Master Program aktif brand tersebut
+            $allPrograms = $masterPrograms;
+        } elseif (! empty($masterPrograms)) {
             $allPrograms = $masterPrograms;
         } else {
             $dbPrograms = ProgramSubmission::withoutGlobalScope('area')
@@ -1206,7 +1228,7 @@ class ProgramSubmissionController extends Controller
      */
     private function resolveMsiKodeCustForSubmissions(Collection $items): void
     {
-        if (app(CompanyContext::class)->isLegacy() || $items->isEmpty()) {
+        if (! Brand::usesMsiStyle() || $items->isEmpty()) {
             return;
         }
 
@@ -1282,7 +1304,7 @@ class ProgramSubmissionController extends Controller
      */
     private function dataProgramOfAmounts(Request $request, array $formData, array $inspection): ?string
     {
-        if (! app(CompanyContext::class)->isLegacy() && (! empty($formData['auto_detect_programs']) || count((array) ($inspection['cn_items'] ?? [])) > 1 || count((array) ($formData['program_names'] ?? [])) > 1)) {
+        if (Brand::usesMsiStyle() && (! empty($formData['auto_detect_programs']) || count((array) ($inspection['cn_items'] ?? [])) > 1 || count((array) ($formData['program_names'] ?? [])) > 1)) {
             return null;
         }
 
@@ -1333,7 +1355,7 @@ class ProgramSubmissionController extends Controller
      */
     private function resolveMsiDpRequiresFaktur(Request $request, array $formData, array $programNames): ?bool
     {
-        if (app(CompanyContext::class)->isLegacy()) {
+        if (! Brand::usesMsiStyle()) {
             return null;
         }
 
@@ -1357,7 +1379,7 @@ class ProgramSubmissionController extends Controller
     {
         $masterDealer = $this->masterDealer($request);
 
-        $isMsi = ! app(CompanyContext::class)->isLegacy();
+        $isMsi = Brand::usesMsiStyle();
         $programNames = $isMsi ? $this->extractProgramNamesInput($request) : [];
         $autoDetectPrograms = $isMsi && $request->boolean('auto_detect_programs', false);
 
@@ -1459,7 +1481,7 @@ class ProgramSubmissionController extends Controller
             }
         }
 
-        $isMsi = ! app(CompanyContext::class)->isLegacy();
+        $isMsi = Brand::usesMsiStyle();
         $programNames = $isMsi ? $this->extractProgramNamesInput($request) : [];
         $autoDetectPrograms = $isMsi && $request->boolean('auto_detect_programs', false);
 

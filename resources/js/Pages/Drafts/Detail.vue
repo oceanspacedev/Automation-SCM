@@ -367,7 +367,7 @@ const props = defineProps({
 const router = useRouter();
 // AR & Telemarketing hanya melihat: tombol validasi & generate disembunyikan
 const { canEdit } = useAuth();
-const isMsi = companySlug === 'msi';
+const isMsi = computed(() => companySlug === 'msi' || draft.value?.brand === 'motopad');
 const draft = ref({});
 const comparison = ref(null);
 const loading = ref(true);

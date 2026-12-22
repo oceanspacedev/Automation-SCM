@@ -379,7 +379,7 @@ class DataProgramSyncService
     {
         $programName = trim((string) $draft->program_name);
         if ($preloadedPrograms !== null) {
-            $keyPrefix = app(CompanyContext::class)->isLegacy() ? '' : (string) $draft->brand;
+            $keyPrefix = (string) $draft->brand;
             $master = $preloadedPrograms->get($keyPrefix.'|'.$programName)
                 ?? $preloadedPrograms->first(fn (MasterProgram $program): bool => trim((string) $program->name) === $programName);
         } else {
@@ -412,8 +412,7 @@ class DataProgramSyncService
      */
     public function findDealerForDraft(Draft $draft, ?array $preloadedDealers = null): ?Dealer
     {
-        $isLegacy = app(CompanyContext::class)->isLegacy();
-        $brandKey = ! $isLegacy && filled($draft->brand) ? (string) $draft->brand : '';
+        $brandKey = Brand::usesMsiStyle($draft->brand) && filled($draft->brand) ? (string) $draft->brand : '';
 
         if ($preloadedDealers !== null) {
             $kodeBt = Dealer::normalizeKodeBt($draft->kode_bt);
@@ -465,10 +464,9 @@ class DataProgramSyncService
             return [];
         }
 
-        $isLegacy = app(CompanyContext::class)->isLegacy();
         $programs = MasterProgram::withoutGlobalScope('brand')
             ->get(['id', 'brand', 'code', 'name', 'period'])
-            ->keyBy(fn (MasterProgram $program): string => ($isLegacy ? '' : (string) $program->brand).'|'.trim((string) $program->name));
+            ->keyBy(fn (MasterProgram $program): string => ((string) $program->brand).'|'.trim((string) $program->name));
 
         $synced = [];
         foreach ($draftList->chunk(200) as $batch) {
@@ -516,7 +514,7 @@ class DataProgramSyncService
             $dealersByKodeBt = collect();
             $dealersByIdRealme = collect();
             foreach ($dealers as $dealer) {
-                $brandKey = $isLegacy ? '' : (string) $dealer->brand;
+                $brandKey = (string) $dealer->brand;
                 if (filled($dealer->kode_bt)) {
                     $dealersByKodeBt->put($brandKey.'|'.Dealer::normalizeKodeBt($dealer->kode_bt), $dealer);
                 }

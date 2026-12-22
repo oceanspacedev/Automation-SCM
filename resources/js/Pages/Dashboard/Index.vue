@@ -1,11 +1,30 @@
 <template>
   <div :class="['dashboard-viz space-y-4 font-sans', isMsi && 'dashboard-msi']">
-    <!-- Header & filter area (berlaku untuk semua kartu dan grafik di bawahnya) -->
+    <!-- Header & filter brand / area / region (berlaku untuk semua kartu dan grafik di bawahnya) -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Dashboard</h1>
 
-      <div class="flex items-center gap-2">
-        <div v-if="!HAS_MULTI_AREA" class="relative flex-1 sm:flex-none sm:w-52">
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Filter Brand (Semua / Realme / Motopad di CV TOP, atau semua brand aktif di MSI) -->
+        <div
+          v-if="activeBrands.length > 1"
+          class="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-xs overflow-x-auto max-w-full"
+        >
+          <button
+            v-for="option in brandOptions"
+            :key="option.value || 'all'"
+            type="button"
+            @click="selectBrand(option.value)"
+            :class="[
+              'h-8 px-3 rounded-md font-medium transition cursor-pointer whitespace-nowrap',
+              selectedBrand === option.value ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500 hover:text-gray-800',
+            ]"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+
+        <div v-if="!showMultiAreaFilter" class="relative flex-1 sm:flex-none sm:w-52">
           <select
             :value="selectedRegion"
             @change="selectRegion($event.target.value)"
@@ -290,9 +309,11 @@ import axios from 'axios';
 import { RefreshCw as RefreshCwIcon } from 'lucide-vue-next';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
 import { AREAS, HAS_MULTI_AREA } from '@/composables/useArea';
+import { useBrands } from '@/composables/useBrands';
 import { companySlug } from '@/composables/useCompany';
 import PieChart3D from '@/components/PieChart3D.vue';
 
+const { activeBrands, loadBrands } = useBrands();
 const isMsi = companySlug === 'msi';
 const cardSurfaceClass = isMsi
   ? 'rounded-none border border-gray-200 bg-white shadow-2xs'
@@ -322,12 +343,20 @@ const STATUSES = [
 
 const metrics = ref({});
 const loading = ref(true);
+const selectedBrand = ref('');
 const selectedArea = ref('');
 const selectedRegion = ref('');
 const regionOptions = ref([]);
-// Area dari data yang sedang tampil (berganti setelah data area baru selesai dimuat)
+// Area & brand dari data yang sedang tampil (berganti setelah data selesai dimuat)
 const loadedArea = ref('');
+const loadedBrand = ref('');
 const tip = ref(null);
+
+const brandOptions = computed(() => [
+  { value: '', label: 'Semua' },
+  ...activeBrands.value.map((brand) => ({ value: brand.slug, label: brand.name })),
+]);
+const showMultiAreaFilter = computed(() => HAS_MULTI_AREA && selectedBrand.value !== 'motopad');
 
 const readSavedView = () => {
   try {
@@ -356,7 +385,7 @@ const rows = computed(() => (metrics.value.program?.regions || [])
   .map((row) => ({
     ...row,
     key: `${row.area}-${row.region}`,
-    areaShort: loadedArea.value ? '' : (AREAS.find((area) => area.label === row.area)?.short || ''),
+    areaShort: (loadedArea.value || loadedBrand.value === 'motopad') ? '' : (AREAS.find((area) => area.label === row.area)?.short || ''),
   }))
   .sort((a, b) => b.data_program - a.data_program || b.form_program - a.form_program || a.region.localeCompare(b.region)));
 
@@ -445,23 +474,40 @@ const hideTip = () => {
 
 const fetchMetrics = async ({ silent = false } = {}) => {
   if (!silent) loading.value = true;
+  const brand = selectedBrand.value;
   const area = selectedArea.value;
   const region = selectedRegion.value;
   try {
     const params = {};
+    if (brand) params.brand = brand;
     if (area) params.area = area;
     if (region) params.region = region;
     const res = await axios.get('/api/dashboard', { params });
-    if (area !== selectedArea.value || region !== selectedRegion.value) {
+    if (brand !== selectedBrand.value || area !== selectedArea.value || region !== selectedRegion.value) {
       return;
     }
     metrics.value = res.data;
     loadedArea.value = area;
+    loadedBrand.value = brand;
+    if (Array.isArray(res.data?.available_regions) && res.data.available_regions.length > 0) {
+      regionOptions.value = res.data.available_regions;
+    }
   } catch (err) {
     console.error('Error fetching dashboard metrics', err);
   } finally {
-    if (!silent && area === selectedArea.value && region === selectedRegion.value) loading.value = false;
+    if (!silent && brand === selectedBrand.value && area === selectedArea.value && region === selectedRegion.value) loading.value = false;
   }
+};
+
+const selectBrand = (value) => {
+  if (selectedBrand.value === value) return;
+  selectedBrand.value = value;
+  if (value === 'motopad') {
+    selectedArea.value = '';
+  } else if (HAS_MULTI_AREA) {
+    selectedRegion.value = '';
+  }
+  fetchMetrics();
 };
 
 const selectArea = (value) => {
@@ -491,6 +537,7 @@ useAutoRefresh(() => fetchMetrics({ silent: true }), {
 });
 
 onMounted(() => {
+  loadBrands();
   fetchRegionOptions();
   fetchMetrics();
 });

@@ -12,7 +12,7 @@ export const BRAND_ROUTE_PATTERN = '[a-z0-9-]+';
 // Halaman yang datanya terpisah per brand: /<halaman>/<brand>[/<area>]
 export const BRAND_PAGES = companySlug === 'msi'
   ? ['drafts', 'invoices', 'form-program', 'data-program', 'riwayat-program', 'riwayat-approval', 'programs', 'dealers']
-  : ['drafts', 'invoices', 'form-program', 'data-program', 'riwayat-program', 'programs'];
+  : ['drafts', 'invoices', 'form-program', 'data-program', 'riwayat-program', 'programs', 'dealers'];
 
 const brands = ref([]);
 let brandsRequest = null;

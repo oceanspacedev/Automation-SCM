@@ -44,7 +44,7 @@
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <p class="text-sm font-medium text-gray-900 break-words">{{ b.name }}</p>
-                <p class="text-gray-500 mt-0.5">{{ companyUrl(isMsi ? `/form/${b.slug}` : `/form/${b.slug}/${DEFAULT_AREA}`) }}</p>
+                <p class="text-gray-500 mt-0.5">{{ b.slug === 'motopad' ? '/form/motopad' : companyUrl(isMsi ? `/form/${b.slug}` : `/form/${b.slug}/${DEFAULT_AREA}`) }}</p>
               </div>
               <button
                 v-if="canEdit"
@@ -99,7 +99,8 @@
               <td class="py-2 px-3 font-medium text-gray-900 border-r border-gray-200 whitespace-nowrap">{{ b.name }}</td>
               <td class="py-2 px-3 text-gray-700 border-r border-gray-200 whitespace-nowrap">{{ b.slug }}</td>
               <td class="py-2 px-3 text-gray-700 border-r border-gray-200 whitespace-nowrap">
-                <template v-if="isMsi">{{ companyUrl(`/form/${b.slug}`) }}</template>
+                <template v-if="b.slug === 'motopad'">/form/motopad</template>
+                <template v-else-if="isMsi">{{ companyUrl(`/form/${b.slug}`) }}</template>
                 <template v-else>{{ companyUrl(`/form/${b.slug}/jabar`) }} · {{ companyUrl(`/form/${b.slug}/jateng`) }}</template>
               </td>
               <td class="py-2 px-3 text-center text-gray-700 border-r border-gray-200">{{ b.sort_order }}</td>
