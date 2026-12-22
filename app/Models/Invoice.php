@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\BelongsToArea;
 use App\Models\Concerns\BelongsToBrand;
 use App\Models\Concerns\BelongsToCompany;
+use App\Services\CompanyContext;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -93,21 +94,31 @@ class Invoice extends Model
     public function dealer(): ?Dealer
     {
         $companyId = $this->company_id ? (int) $this->company_id : app(CompanyContext::class)->id();
+        $usesMsiStyle = $companyId !== 1 || Brand::usesMsiStyle($this->brand);
+        $targetBrand = $usesMsiStyle
+            ? (filled($this->brand) ? $this->brand : null)
+            : '';
+
         $baseQuery = fn () => Dealer::withoutGlobalScopes(['area', 'company', 'brand'])
             ->when($this->company_id, fn ($q) => $q->where('company_id', $this->company_id))
-            ->when($companyId !== 1 && filled($this->brand), fn ($q) => $q->where('brand', $this->brand));
+            ->when($targetBrand !== null, fn ($q) => $q->where('brand', $targetBrand));
 
         foreach (array_filter([$this->draft?->kode_bt, $this->dealer_code ?: $this->draft?->dealer_code]) as $code) {
-            $normalized = Dealer::normalizeKodeBt($code);
+            $trimmed = trim((string) $code);
+            if ($trimmed === '' || $trimmed === '-') {
+                continue;
+            }
+
+            $normalized = Dealer::normalizeKodeBt($trimmed);
             $byKodeBt = $baseQuery()
-                ->whereIn('kode_bt', array_unique(array_filter([$normalized, strtoupper(trim((string) $code))])))
+                ->whereIn('kode_bt', array_unique(array_filter([$normalized, strtoupper($trimmed)])))
                 ->first();
 
             if ($byKodeBt) {
                 return $byKodeBt;
             }
 
-            $byIdReal = $baseQuery()->where('id_realme', strtoupper(trim((string) $code)))->get();
+            $byIdReal = $baseQuery()->where('id_realme', strtoupper($trimmed))->get();
             if ($byIdReal->isNotEmpty()) {
                 $targetName = strtoupper(trim((string) $this->dealer_name));
 
@@ -116,7 +127,36 @@ class Invoice extends Model
             }
         }
 
+        $dealerName = strtoupper(trim((string) $this->dealer_name));
+        if ($dealerName !== '' && $dealerName !== '-') {
+            return $baseQuery()
+                ->whereRaw('UPPER(TRIM(dealer_name)) = ?', [$dealerName])
+                ->first();
+        }
+
         return null;
+    }
+
+    /**
+     * Store code displayed next to the dealer name on CV TOP invoices:
+     * Realme stays strictly on dealer_code; Motopad falls back to kode_bt / Shop Code from the draft or Master Dealer.
+     */
+    public function displayDealerCode(): string
+    {
+        if (! Brand::usesMsiStyle($this->brand)) {
+            return $this->dealer_code ?? '-';
+        }
+
+        $clean = static function (?string $value): ?string {
+            $trimmed = trim((string) $value);
+
+            return ($trimmed === '' || $trimmed === '-') ? null : $trimmed;
+        };
+
+        return $clean($this->dealer_code)
+            ?? $clean($this->draft?->kode_bt)
+            ?? $clean($this->dealer()?->kode_bt)
+            ?? '-';
     }
 
     /**

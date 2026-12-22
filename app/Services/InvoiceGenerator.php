@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Brand;
 use App\Models\Dealer;
 use App\Models\Draft;
 use App\Models\Invoice;
@@ -111,10 +112,27 @@ class InvoiceGenerator
                     : null;
             }
 
+            $cleanCode = static function (?string $value): ?string {
+                $trimmed = trim((string) $value);
+
+                return ($trimmed === '' || $trimmed === '-') ? null : $trimmed;
+            };
+
+            $usesMsiStyle = Brand::usesMsiStyle($lockedDraft->brand);
+            $dealer = null;
             $dsaName = $lockedDraft->dsa;
-            if (empty($dsaName)) {
+            $resolvedDealerCode = $usesMsiStyle
+                ? ($cleanCode($lockedDraft->dealer_code) ?? $cleanCode($lockedDraft->kode_bt))
+                : $lockedDraft->dealer_code;
+
+            if (empty($dsaName) || ($usesMsiStyle && $resolvedDealerCode === null)) {
                 $dealer = $this->resolveDealerForDraft($lockedDraft, $preloaded['dealers'] ?? null);
-                $dsaName = $dealer?->sales_person;
+                if (empty($dsaName)) {
+                    $dsaName = $dealer?->sales_person;
+                }
+                if ($usesMsiStyle && $resolvedDealerCode === null) {
+                    $resolvedDealerCode = $cleanCode($dealer?->kode_bt);
+                }
             }
 
             // 5. Create or regenerate Invoice record in-place (preserving invoice_id, logs, and DataProgram link)
@@ -126,7 +144,7 @@ class InvoiceGenerator
                 'invoice_type' => $invoiceType,
                 'rsm' => $lockedDraft->rsm,
                 'dsa' => $dsaName,
-                'dealer_code' => $lockedDraft->dealer_code,
+                'dealer_code' => $resolvedDealerCode,
                 'dealer_name' => $lockedDraft->dealer_name,
                 'customer_name' => $customerName,
                 'customer_address' => $customerAddress,
@@ -187,26 +205,54 @@ class InvoiceGenerator
      */
     private function resolveDealerForDraft(Draft $draft, ?Collection $preloadedDealers = null): ?Dealer
     {
-        $isLegacy = app(CompanyContext::class)->isLegacy();
+        $usesMsiStyle = Brand::usesMsiStyle($draft->brand);
+        $targetBrand = $usesMsiStyle ? (filled($draft->brand) ? (string) $draft->brand : null) : '';
+        $draftDealerName = strtoupper(trim((string) $draft->dealer_name));
 
         if ($preloadedDealers !== null) {
-            return $preloadedDealers->first(function (Dealer $dealer) use ($draft, $isLegacy): bool {
-                if (! $isLegacy && filled($draft->brand) && $dealer->brand !== $draft->brand) {
+            return $preloadedDealers->first(function (Dealer $dealer) use ($draft, $targetBrand, $draftDealerName): bool {
+                if ($targetBrand !== null && (string) $dealer->brand !== $targetBrand) {
                     return false;
                 }
 
-                return (filled($draft->kode_bt) && $dealer->kode_bt === $draft->kode_bt)
-                    || (filled($draft->dealer_code) && $dealer->id_realme === $draft->dealer_code);
+                if ((filled($draft->kode_bt) && $dealer->kode_bt === $draft->kode_bt)
+                    || (filled($draft->dealer_code) && $dealer->id_realme === $draft->dealer_code)) {
+                    return true;
+                }
+
+                return ! filled($draft->kode_bt)
+                    && ! filled($draft->dealer_code)
+                    && $draftDealerName !== ''
+                    && strtoupper(trim((string) $dealer->dealer_name)) === $draftDealerName;
             });
         }
 
-        return Dealer::withoutGlobalScope('brand')
-            ->when(! $isLegacy && filled($draft->brand), fn ($q) => $q->where('brand', $draft->brand))
-            ->where(function ($q) use ($draft): void {
-                $q->where('kode_bt', $draft->kode_bt)
-                    ->orWhere('id_realme', $draft->dealer_code);
-            })
-            ->first();
+        $query = Dealer::withoutGlobalScopes(['area', 'brand'])
+            ->when($targetBrand !== null, fn ($q) => $q->where('brand', $targetBrand));
+
+        if (filled($draft->kode_bt) || filled($draft->dealer_code)) {
+            $byCode = (clone $query)
+                ->where(function ($q) use ($draft): void {
+                    if (filled($draft->kode_bt)) {
+                        $q->where('kode_bt', $draft->kode_bt);
+                    }
+                    if (filled($draft->dealer_code)) {
+                        filled($draft->kode_bt)
+                            ? $q->orWhere('id_realme', $draft->dealer_code)
+                            : $q->where('id_realme', $draft->dealer_code);
+                    }
+                })
+                ->first();
+            if ($byCode) {
+                return $byCode;
+            }
+        }
+
+        if ($draftDealerName !== '' && $draftDealerName !== '-') {
+            return $query->whereRaw('UPPER(TRIM(dealer_name)) = ?', [$draftDealerName])->first();
+        }
+
+        return null;
     }
 
     /**
