@@ -666,17 +666,25 @@ class DataProgramController extends Controller
     }
 
     /**
-     * Attach Tgl FP from matching Program Submission for PKP Data Program rows.
+     * Attach Tgl FP (and missing No. Faktur Pajak when matched by Faktur URL) from matching Program Submission for PKP Data Program rows.
      *
      * @param  Collection<int, DataProgram>  $rows
      */
     protected function attachTglFp(Collection $rows): void
     {
         $invoiceNumbers = $rows->pluck('no_faktur_pajak')
-            ->filter(fn (?string $number): bool => filled($number) && $number !== '-')
-            ->unique();
+            ->map(fn (?string $number): string => trim((string) $number))
+            ->filter(fn (string $number): bool => $number !== '' && $number !== '-')
+            ->unique()
+            ->values();
 
-        if ($invoiceNumbers->isEmpty()) {
+        $fakturUrls = $rows->pluck('cek_fp')
+            ->map(fn (?string $url): string => trim((string) $url))
+            ->filter(fn (string $url): bool => $url !== '' && $url !== '-' && str_starts_with($url, 'http'))
+            ->unique()
+            ->values();
+
+        if ($invoiceNumbers->isEmpty() && $fakturUrls->isEmpty()) {
             foreach ($rows as $row) {
                 $row->tgl_fp = null;
             }
@@ -684,18 +692,64 @@ class DataProgramController extends Controller
             return;
         }
 
-        $invoices = ProgramSubmission::whereIn('no_faktur', $invoiceNumbers)
-            ->whereNotNull('tgl_faktur')
-            ->where('tgl_faktur', '!=', '')
+        $submissions = ProgramSubmission::query()
+            ->where(function (Builder $query) use ($invoiceNumbers, $fakturUrls): void {
+                if ($invoiceNumbers->isNotEmpty()) {
+                    $query->whereIn('no_faktur', $invoiceNumbers);
+                }
+                if ($fakturUrls->isNotEmpty()) {
+                    $invoiceNumbers->isNotEmpty()
+                        ? $query->orWhereIn('tax_invoice_url', $fakturUrls)
+                        : $query->whereIn('tax_invoice_url', $fakturUrls);
+                }
+            })
             ->orderBy('id')
-            ->get(['area', 'brand', 'no_faktur', 'tgl_faktur', 'ppn'])
-            ->keyBy(fn (ProgramSubmission $invoice): string => "{$invoice->area}|{$invoice->brand}|{$invoice->no_faktur}");
+            ->get(['area', 'brand', 'no_faktur', 'tgl_faktur', 'tax_invoice_url', 'ppn']);
+
+        $byNumber = [];
+        $byUrl = [];
+
+        foreach ($submissions as $invoice) {
+            $noFaktur = trim((string) $invoice->no_faktur);
+            if ($noFaktur !== '' && $noFaktur !== '-') {
+                $key = "{$invoice->area}|{$invoice->brand}|{$noFaktur}";
+                if (! isset($byNumber[$key]) || (blank($byNumber[$key]->tgl_faktur) && filled($invoice->tgl_faktur))) {
+                    $byNumber[$key] = $invoice;
+                }
+            }
+
+            $url = trim((string) $invoice->tax_invoice_url);
+            if ($url !== '' && $url !== '-') {
+                $urlKey = "{$invoice->area}|{$invoice->brand}|{$url}";
+                if (! isset($byUrl[$urlKey])
+                    || (blank($byUrl[$urlKey]->tgl_faktur) && filled($invoice->tgl_faktur))
+                    || (blank($byUrl[$urlKey]->no_faktur) && filled($invoice->no_faktur))
+                ) {
+                    $byUrl[$urlKey] = $invoice;
+                }
+            }
+        }
 
         foreach ($rows as $row) {
-            $invoice = $invoices->get("{$row->area}|{$row->brand}|{$row->no_faktur_pajak}");
-            $row->tgl_fp = $invoice && $this->reconciliationService->isPkp($row, $invoice)
-                ? $invoice->tgl_faktur
+            $rowNoFaktur = trim((string) $row->no_faktur_pajak);
+            $rowUrl = trim((string) $row->cek_fp);
+
+            $invoice = ($rowNoFaktur !== '' && $rowNoFaktur !== '-')
+                ? ($byNumber["{$row->area}|{$row->brand}|{$rowNoFaktur}"] ?? null)
                 : null;
+
+            if ($invoice === null && $rowUrl !== '' && $rowUrl !== '-') {
+                $invoice = $byUrl["{$row->area}|{$row->brand}|{$rowUrl}"] ?? null;
+            }
+
+            if ($invoice && $this->reconciliationService->isPkp($row, $invoice)) {
+                if (($rowNoFaktur === '' || $rowNoFaktur === '-') && filled($invoice->no_faktur) && trim((string) $invoice->no_faktur) !== '-') {
+                    $row->no_faktur_pajak = trim((string) $invoice->no_faktur);
+                }
+                $row->tgl_fp = filled($invoice->tgl_faktur) ? $invoice->tgl_faktur : null;
+            } else {
+                $row->tgl_fp = null;
+            }
         }
     }
 
