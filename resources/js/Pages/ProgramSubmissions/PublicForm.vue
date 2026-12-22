@@ -386,7 +386,7 @@
               </div>
             </label>
 
-            <div class="sm:columns-2 sm:gap-x-4" :class="form.auto_detect_programs ? 'opacity-50' : ''">
+            <div v-if="defaultProgramsList.length > 0" class="sm:columns-2 sm:gap-x-4" :class="form.auto_detect_programs ? 'opacity-50' : ''">
               <label
                 v-for="prog in defaultProgramsList"
                 :key="prog"
@@ -407,6 +407,12 @@
                 </span>
               </label>
             </div>
+            <p
+              v-else-if="!isUnifiedCompanyBrand || selectedCompanySlug"
+              class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"
+            >
+              Belum ada Master Program aktif untuk brand <strong>{{ brand.name }}</strong>. Tambahkan terlebih dahulu di menu Master Program (tab {{ brand.name }}), atau aktifkan deteksi otomatis di atas.
+            </p>
           </div>
 
           <!-- CV TOP SELULAR (Legacy): Tetap radio pilihan tunggal seperti semula -->

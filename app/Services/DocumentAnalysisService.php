@@ -2974,8 +2974,7 @@ PROMPT;
         try {
             $area = app(AreaContext::class)->resolve();
             $brandSlug = app(BrandContext::class)->resolve();
-            $masterPrograms = MasterProgram::withoutGlobalScope('area')
-                ->where('area', $area->value)
+            $masterPrograms = MasterProgram::query()
                 ->where('brand', $brandSlug)
                 ->where('is_active', true)
                 ->pluck('name')

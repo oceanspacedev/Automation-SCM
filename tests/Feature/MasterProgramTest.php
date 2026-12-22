@@ -2,10 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Models\Company;
 use App\Models\DataProgram;
 use App\Models\Draft;
 use App\Models\MasterProgram;
+use App\Models\ProgramSubmission;
 use App\Models\User;
+use App\Services\CompanyContext;
 use App\Services\DataProgramSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -193,6 +196,54 @@ class MasterProgramTest extends TestCase
 
         $response->assertStatus(200);
         $this->assertContains('PROGRAM INCLUDED IN FORM OPTIONS 2026', $response->json('programs'));
+    }
+
+    public function test_msi_form_options_strictly_uses_active_master_programs_and_never_falls_back_to_submissions(): void
+    {
+        $msiId = Company::query()->where('slug', 'msi')->value('id') ?? 2;
+
+        app(CompanyContext::class)->run((int) $msiId, function (): void {
+            // Submission history dengan nama program berantakan untuk TECNO
+            ProgramSubmission::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'dealer_name' => 'AXEL CELL PAINAN',
+                'program_name' => 'MARKETING SERVICE FEE Key Model Sell Through Program 2026 AXEL CELL PAINAN',
+                'row_hash' => 'msi_dirty_sub_1',
+            ]);
+
+            // Master Program ada di ITEL, tapi TECNO masih kosong -> form TECNO TIDAK boleh menarik nama dari ProgramSubmission
+            MasterProgram::withoutGlobalScopes(['brand'])->create([
+                'brand' => 'itel',
+                'code' => 'PROGRAM 1',
+                'name' => 'ITEL ONLY PROGRAM 2026',
+                'is_active' => true,
+            ]);
+        });
+
+        $this->getJson('/api/program-submissions/form-options', ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('programs', []);
+
+        // Setelah Master Program aktif ditambahkan di tab TECNO, form TECNO menampilkan persis daftar Master Program TECNO
+        app(CompanyContext::class)->run((int) $msiId, function (): void {
+            MasterProgram::withoutGlobalScopes(['brand'])->create([
+                'brand' => 'tecno',
+                'code' => 'PROGRAM 1',
+                'name' => 'July 2026 POVA 8 5G Pre-Order Price Protection',
+                'is_active' => true,
+            ]);
+            MasterProgram::withoutGlobalScopes(['brand'])->create([
+                'brand' => 'tecno',
+                'code' => 'PROGRAM 2',
+                'name' => 'INACTIVE TECNO PROGRAM 2026',
+                'is_active' => false,
+            ]);
+        });
+
+        $this->getJson('/api/program-submissions/form-options', ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('programs', ['July 2026 POVA 8 5G Pre-Order Price Protection']);
     }
 
     public function test_new_program_gets_next_sequential_code_when_code_is_empty(): void
