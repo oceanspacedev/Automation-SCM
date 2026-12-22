@@ -9,6 +9,7 @@ use App\Models\DataProgram;
 use App\Models\Dealer;
 use App\Models\ProgramApprovalLog;
 use App\Models\ProgramSubmission;
+use App\Models\Region;
 use App\Models\User;
 use App\Services\CompanyContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -176,5 +177,125 @@ class ArContactTest extends TestCase
         Http::assertSent(fn ($request) => str_contains($request->url(), '/api/v1/messages')
             && $request['recipient']['value'] === '6281224290502'
             && str_contains($request['message']['text'], 'Halo Tim AR'));
+    }
+
+    public function test_cv_top_motopad_nasional_master_region_and_ar_routing_for_kiki_serin_dina(): void
+    {
+        config(['services.wag.token' => 'fake-token-test', 'services.wag.ar_phone' => '081224290502']);
+        Http::fake(['*/api/v1/messages' => Http::response(['data' => ['id' => 'msg-1']], 201)]);
+
+        // 1. Master Region Nasional CV TOP sudah ter-seed 8 region Nasional (Dina) & terpisah dari Jawa Barat/Jateng
+        $nasionalRes = $this->getJson('/api/regions', ['X-Area' => 'nasional'])->assertOk();
+        $nasionalNames = collect($nasionalRes->json('data'))->pluck('name')->all();
+        foreach (Region::CV_TOP_MOTOPAD_DEFAULT_REGIONS as $regionName) {
+            $this->assertContains($regionName, $nasionalNames);
+        }
+        $this->assertNotContains('JAWA BARAT', $nasionalNames);
+        $this->assertNotContains('JAWA TENGAH', $nasionalNames);
+
+        // Tambah region baru ke Master Region Nasional tidak mencemari Jawa Barat (Realme)
+        $createdRegion = $this->postJson('/api/regions', ['name' => 'KALIMANTAN BARAT'], ['X-Area' => 'nasional'])
+            ->assertCreated()
+            ->assertJsonPath('data.area', 'nasional')
+            ->assertJsonPath('data.name', 'KALIMANTAN BARAT');
+
+        $jabarNames = collect($this->getJson('/api/regions', ['X-Area' => 'jabar'])->assertOk()->json('data'))->pluck('name')->all();
+        $this->assertNotContains('KALIMANTAN BARAT', $jabarNames);
+        $this->assertNotContains('JABODETABEK', $jabarNames);
+
+        // Toggle & hapus region Nasional berjalan normal
+        $this->patchJson('/api/regions/'.$createdRegion->json('data.id').'/toggle-status', [], ['X-Area' => 'nasional'])
+            ->assertOk()
+            ->assertJsonPath('data.is_active', false);
+        $this->deleteJson('/api/regions/'.$createdRegion->json('data.id'), [], ['X-Area' => 'nasional'])
+            ->assertOk();
+
+        // Form options Motopad CV TOP hanya mengambil region Nasional (bukan Jawa Barat / Jawa Tengah milik Realme)
+        $motopadFormRegions = $this->getJson('/api/program-submissions/form-options', ['X-Company' => 'top', 'X-Brand' => 'motopad', 'X-Area' => 'jabar'])
+            ->assertOk()
+            ->json('regions');
+        $this->assertContains('JABODETABEK', $motopadFormRegions);
+        $this->assertContains('SULAWESI SELATAN', $motopadFormRegions);
+        $this->assertNotContains('JAWA BARAT', $motopadFormRegions);
+        $this->assertNotContains('JAWA TENGAH', $motopadFormRegions);
+        $this->assertNotContains('BIG BANDUNG', $motopadFormRegions);
+
+        // 2. Master AR CV TOP mendukung 3 area: Jawa Barat (KIKI - Realme), Jawa Tengah (SERIN - Realme), Nasional (DINA - Motopad)
+        $this->postJson('/api/ar-contacts', ['area' => 'jabar', 'name' => 'KIKI', 'whatsapp' => '081100000001'])->assertCreated();
+        $this->postJson('/api/ar-contacts', ['area' => 'jateng', 'name' => 'SERIN', 'whatsapp' => '081100000002'])->assertCreated();
+        $this->postJson('/api/ar-contacts', ['area' => 'nasional', 'name' => 'DINA', 'whatsapp' => '081100000003'])
+            ->assertCreated()
+            ->assertJsonPath('data.area', 'nasional');
+
+        // Nasional tetap 1 AR di CV TOP (duplikat ditolak)
+        $this->postJson('/api/ar-contacts', ['area' => 'nasional', 'name' => 'DUPLIKAT', 'whatsapp' => '081100000099'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['area']);
+
+        // Search "nasional" & Export Excel menampilkan label Nasional
+        $this->getJson('/api/ar-contacts?search=nasional')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'DINA');
+
+        $rows = $this->downloadedSpreadsheetRows($this->get('/api/ar-contacts/export')->assertOk());
+        $this->assertSame([
+            ['AREA', 'NAMA AR', 'NO WHATSAPP', 'STATUS'],
+            ['Jawa Barat', 'KIKI', '081100000001', 'Aktif'],
+            ['Jawa Tengah', 'SERIN', '081100000002', 'Aktif'],
+            ['Nasional', 'DINA', '081100000003', 'Aktif'],
+        ], $rows);
+
+        // 3. Routing WA & Riwayat Approval Motopad CV TOP seluruhnya ke AR Nasional (DINA)
+        foreach (Region::CV_TOP_MOTOPAD_DEFAULT_REGIONS as $region) {
+            $dp = DataProgram::create([
+                'area' => 'jabar',
+                'brand' => 'motopad',
+                'row_hash' => 'motopad_ar_'.md5($region),
+                'dealer_name' => 'TOKO '.$region,
+                'region' => $region,
+                'status_potong_purchase' => 'BISA DI POTONG',
+            ]);
+
+            $this->assertSame('DINA 081100000003', ProgramApprovalLog::arRecipient($dp), "Region {$region}");
+        }
+
+        // Verifikasi Riwayat Approval Motopad CV TOP menampilkan DINA di setiap baris
+        $approvalItems = collect(
+            $this->getJson('/api/data-program/approval-history?per_page=50', ['X-Company' => 'top', 'X-Brand' => 'motopad', 'X-Area' => 'jabar'])
+                ->assertOk()
+                ->json('data')
+        )->keyBy('region');
+
+        foreach (Region::CV_TOP_MOTOPAD_DEFAULT_REGIONS as $region) {
+            $this->assertSame('DINA', $approvalItems->get($region)['ar'] ?? null, "Riwayat Approval AR untuk {$region}");
+        }
+
+        // Verifikasi pengiriman WA konfirmasi setuju Motopad (SULAWESI SELATAN) ke DINA
+        $sulselDp = DataProgram::withoutGlobalScopes(['area', 'brand'])->where('region', 'SULAWESI SELATAN')->firstOrFail();
+        $this->post(URL::temporarySignedRoute('data-programs.confirm', now()->addDays(7), ['id' => $sulselDp->id, 'role' => 'telemarketing']), ['action' => 'setuju'])
+            ->assertOk();
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/api/v1/messages')
+            && $request['recipient']['value'] === '6281100000003'
+            && str_contains($request['message']['text'], 'Halo DINA'));
+
+        // Realme CV TOP tetap ikut area (Jawa Barat -> KIKI, Jawa Tengah -> SERIN)
+        $realmeJabar = DataProgram::create([
+            'area' => 'jabar',
+            'brand' => 'realme',
+            'row_hash' => 'realme_jabar_keep',
+            'dealer_name' => 'TOKO REALME BANDUNG',
+            'region' => 'BIG BANDUNG',
+        ]);
+        $realmeJateng = DataProgram::create([
+            'area' => 'jateng',
+            'brand' => 'realme',
+            'row_hash' => 'realme_jateng_keep',
+            'dealer_name' => 'TOKO REALME SEMARANG',
+            'region' => 'BIG SEMARANG',
+        ]);
+        $this->assertSame('KIKI 081100000001', ProgramApprovalLog::arRecipient($realmeJabar));
+        $this->assertSame('SERIN 081100000002', ProgramApprovalLog::arRecipient($realmeJateng));
     }
 }

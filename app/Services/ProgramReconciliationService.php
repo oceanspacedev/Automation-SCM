@@ -1322,7 +1322,10 @@ class ProgramReconciliationService
         }
 
         $isPkp = $this->isPkp($dataProgram, $sub);
-        $requireAgr = (int) ($dataProgram->company_id ?: $sub->company_id ?: app(CompanyContext::class)->id()) === 1;
+        $requireAgr = Brand::requiresAgreement(
+            $dataProgram->brand ?: $sub->brand,
+            (int) ($dataProgram->company_id ?: $sub->company_id ?: app(CompanyContext::class)->id())
+        );
         if ($isPkp && $hasFaktur) {
             $fakturComparison = $this->compareFakturForSubmission($dataProgram, $sub);
             if ($fakturComparison['evaluated']) {
@@ -1670,9 +1673,12 @@ class ProgramReconciliationService
         }
 
         // 4. Missing Documents Summary based on PKP status
-        // PKP (Badan & Pribadi PKP) requires CN and FAKTUR (plus AGR in CV TOP; optional in MSI).
-        // NON-PKP requires CN (plus AGR in CV TOP; Faktur Pajak is not required).
-        $requireAgr = (int) ($dataProgram->company_id ?: $submission->company_id ?: app(CompanyContext::class)->id()) === 1;
+        // PKP (Badan & Pribadi PKP) requires CN and FAKTUR (plus AGR in CV TOP Realme; optional in MSI & Motopad).
+        // NON-PKP requires CN (plus AGR in CV TOP Realme; Faktur Pajak is not required).
+        $requireAgr = Brand::requiresAgreement(
+            $dataProgram->brand ?: $submission->brand,
+            (int) ($dataProgram->company_id ?: $submission->company_id ?: app(CompanyContext::class)->id())
+        );
         $missingDocs = [];
         if (! $hasCn) {
             $missingDocs[] = 'CN';
@@ -1891,6 +1897,7 @@ class ProgramReconciliationService
             'selisih' => $reportedSelisih,
             'is_financial_match' => $hasFinancialMatch,
             'is_faktur_match' => $hasFakturMatch,
+            'requires_agreement' => $requireAgr,
             'faktur_comparison' => $fakturComparison,
             'log_id' => $log->id,
             'match_status' => $matchLogStatus,

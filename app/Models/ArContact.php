@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Area;
 use App\Models\Concerns\BelongsToArea;
 use App\Models\Concerns\BelongsToCompany;
+use App\Services\CompanyContext;
 use Database\Factories\ArContactFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -145,5 +146,57 @@ class ArContact extends Model
         }
 
         return $contacts->first(fn (self $contact): bool => $contact->handlesAllRegions()) ?? $contacts->first();
+    }
+
+    /**
+     * Resolve the active AR for a DataProgram or ProgramSubmission record, taking brand into account:
+     * - PT MSI: match by region within the company's Nasional area.
+     * - CV TOP Realme: Jawa Barat → AR Jawa Barat, Jawa Tengah → AR Jawa Tengah.
+     * - CV TOP Motopad: always uses AR Nasional (Jawa Barat & Jawa Tengah are strictly for Realme).
+     */
+    public static function forRecord(Area $area, ?string $brand = null, ?string ...$regions): ?self
+    {
+        if (! self::usesCvTopNationalRouting($brand)) {
+            return self::forArea($area, ...$regions);
+        }
+
+        $contacts = static::withoutGlobalScope('area')
+            ->where('area', Region::NATIONAL_AREA)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get();
+
+        return self::matchFromCollection($contacts, ...$regions);
+    }
+
+    /**
+     * Resolve the active AR from a preloaded map of contacts grouped by area.
+     *
+     * @param  Collection<string, Collection<int, self>>  $contactsByArea
+     */
+    public static function matchForRecord(
+        Collection $contactsByArea,
+        string $area,
+        ?string $brand = null,
+        ?string ...$regions,
+    ): ?self {
+        $targetArea = self::usesCvTopNationalRouting($brand)
+            ? Region::NATIONAL_AREA
+            : $area;
+
+        $contacts = $contactsByArea->get($targetArea);
+
+        return $contacts !== null ? self::matchFromCollection($contacts, ...$regions) : null;
+    }
+
+    /**
+     * Whether a record uses CV TOP's Motopad Nasional AR bucket.
+     */
+    private static function usesCvTopNationalRouting(?string $brand): bool
+    {
+        return app(CompanyContext::class)->isLegacy()
+            && $brand !== null
+            && trim($brand) !== ''
+            && Brand::usesMsiStyle($brand);
     }
 }

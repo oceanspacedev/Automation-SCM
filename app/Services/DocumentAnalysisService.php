@@ -154,7 +154,10 @@ class DocumentAnalysisService
         $hasFaktur = ! empty($submission->tax_invoice_url) && str_starts_with(trim((string) $submission->tax_invoice_url), 'http');
 
         $isPkp = app(ProgramReconciliationService::class)->isPkpFromSubmission($submission);
-        $requireAgr = (int) ($submission->company_id ?: app(CompanyContext::class)->id()) === 1;
+        $requireAgr = Brand::requiresAgreement(
+            $submission->brand,
+            (int) ($submission->company_id ?: app(CompanyContext::class)->id())
+        );
 
         $missing = [];
         if (! $hasCn) {

@@ -14,7 +14,7 @@
         <p class="text-xs text-gray-500 mt-0.5">
           {{ isMsi
             ? 'Penerima WhatsApp klaim yang disetujui. Atur pembagian region per staff AR.'
-            : 'Penerima WhatsApp klaim yang disetujui dealer, satu per area.' }}
+            : 'Penerima WhatsApp klaim yang disetujui dealer, satu per area (Jawa Barat, Jawa Tengah, dan Nasional untuk Motopad).' }}
         </p>
       </div>
 
@@ -269,6 +269,9 @@
                 {{ option.label }}{{ option.taken ? ' (sudah ada AR)' : '' }}
               </option>
             </select>
+            <p v-if="formData.area === 'nasional'" class="mt-1.5 text-[11px] text-gray-500 dark:text-slate-400">
+              Khusus brand Motopad CV TOP (Jawa Barat & Jawa Tengah khusus Realme).
+            </p>
           </div>
 
           <!-- MSI: Area dropdown hanya muncul jika perusahaan punya > 1 area -->
@@ -547,7 +550,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import axios from 'axios';
 import { notify } from '@/composables/useNotify';
-import { AREAS } from '@/composables/useArea';
+import { MASTER_AREAS as AREAS } from '@/composables/useArea';
 import { companySlug } from '@/composables/useCompany';
 import { useAuth } from '@/composables/useAuth';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
