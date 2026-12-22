@@ -2248,6 +2248,28 @@ class ProgramSubmissionTest extends TestCase
 
         // Bagian "Telemarketing ..." & kata "Realme" bukan nama dealer
         $this->assertSame('Cv Top', $service->extractDealerNameFromAgr($doc('Agreement Realme CV Top - Telemarketing Big Karawang.pdf')));
+
+        // Nama program MSI yang kata "Program"-nya di tengah (tidak terpotong jadi "Program October 2026")
+        $msiNamed = $doc('Key Model Sell Out Program - October 2026.pdf');
+        $this->assertSame('KEY MODEL SELL OUT PROGRAM-OCTOBER 2026', $service->extractProgramNameFromDoc($msiNamed));
+        $this->assertTrue($service->isProgramNameMatching('Key Model Sell Out Program – October 2026', $service->extractProgramNameFromDoc($msiNamed)));
+
+        $msiUnderscore = $doc('CN_Key_Model_Sell_Out_Program_October_2026.pdf');
+        $this->assertSame('KEY MODEL SELL OUT PROGRAM OCTOBER 2026', $service->extractProgramNameFromDoc($msiUnderscore));
+        $this->assertTrue($service->isProgramNameMatching('Key Model Sell Out Program – October 2026', $service->extractProgramNameFromDoc($msiUnderscore)));
+
+        // Teks invoice MSI dengan "Program - October 2026" di tengah kalimat tidak terpotong menjadi "October 2026 ..."
+        $msiTextDoc = [
+            'has_file' => true,
+            'name' => 'CamScanner 22-12-2026.pdf',
+            'text' => 'INVOICE MAXIMUS PONSEL INHUL MARKETING SERVICE FEE Key Model Sell Out Program - October 2026 MAXIMUS PONSEL INHUL',
+        ];
+        $this->assertSame('Key Model Sell Out Program - October 2026', $service->extractProgramNameFromDoc($msiTextDoc));
+
+        // Nama file generik "Program October 2026.pdf" tetap cocok untuk bulan/tahun yang sama, tapi tetap menolak bulan berbeda atau Sell Through vs Sell Out
+        $this->assertTrue($service->isProgramNameMatching('Key Model Sell Out Program – October 2026', 'Program October 2026'));
+        $this->assertFalse($service->isProgramNameMatching('Key Model Sell Out Program – September 2026', 'Program October 2026'));
+        $this->assertFalse($service->isProgramNameMatching('Key Model Sell Out Program – October 2026', 'Key Model Sell Through Program – October 2026'));
     }
 
     public function test_document_inspection_reuses_ai_result_for_same_documents_and_input(): void

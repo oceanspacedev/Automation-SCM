@@ -739,7 +739,7 @@ PROMPT;
      */
     protected function filenameSegments(string $filename): array
     {
-        $parts = preg_split('/\s*-\s*/', pathinfo($filename, PATHINFO_FILENAME)) ?: [];
+        $parts = preg_split('/\s*[\-–—]\s*/u', pathinfo($filename, PATHINFO_FILENAME)) ?: [];
 
         $parts = array_map(fn (string $part) => trim(preg_replace('/\s+/', ' ', preg_replace('/\([^)]*\)/', ' ', $part))), $parts);
 
@@ -747,23 +747,42 @@ PROMPT;
     }
 
     /**
-     * Read program & dealer from the standard filename "INVOICE-PROGRAM <program>-<DEALER> (<ID>)".
+     * Read program & dealer from standard filenames such as:
+     * - "INVOICE-PROGRAM <program>-<DEALER> (<ID>)"
+     * - "Key Model Sell Out Program - October 2026.pdf"
+     * - "INVOICE - Key Model Sell Out Program - October 2026 - MAXIMUS PONSEL INHUL.pdf"
      *
      * @return array{program: ?string, dealer: ?string}
      */
     protected function parseProgramFilename(string $filename): array
     {
         $segments = $this->filenameSegments($filename);
+        $monthOrYearPattern = '/^(?:JANUARI|JANUARY|FEBRUARI|FEBRUARY|MARET|MARCH|APRIL|MEI|MAY|JUNI|JUNE|JULI|JULY|AGUSTUS|AUGUST|SEPTEMBER|OKTOBER|OCTOBER|NOVEMBER|DESEMBER|DECEMBER|\d{4})\b/i';
 
         foreach ($segments as $index => $segment) {
-            if (! preg_match('/^PROGRAM\b/i', $segment)) {
+            if (! preg_match('/(?:^|[^A-Za-z0-9])PROGRAM(?:$|[^A-Za-z0-9])/i', $segment)) {
                 continue;
             }
 
-            // Program names may contain a dash, e.g. "PROGRAM ST Q2 REALME MEI-JUNI 2026"
-            $program = $segment;
+            // Strip leading document-type prefix if glued without a dash (e.g. "CN Key Model Sell Out Program" or "CN_Key_Model...")
+            $normalizedSegment = trim((string) preg_replace('/^(?:CN|CREDIT[\s_]+NOTE|NOTA[\s_]+KREDIT|AGR|AGREEMENT|PERJANJIAN|INV|INVOICE)[\s_]+/i', '', $segment));
+            $normalizedSegment = trim((string) preg_replace('/\s+/', ' ', str_replace('_', ' ', $normalizedSegment)));
+            if ($normalizedSegment === '') {
+                continue;
+            }
+
+            // If "PROGRAM" is followed by program type keywords (e.g. "OCCEAN SPACE PROGRAM DSA FERUARI"),
+            // the words before "PROGRAM" are the dealer name, so take from "PROGRAM ..." onwards.
+            // Otherwise (e.g. "Key Model Sell Out Program" or "Key Model Sell Out Program October 2026"), keep the full title.
+            if (preg_match('/\b(PROGRAM\s+(?!(?:JANUARI|JANUARY|FEBRUARI|FEBRUARY|MARET|MARCH|APRIL|MEI|MAY|JUNI|JUNE|JULI|JULY|AGUSTUS|AUGUST|SEPTEMBER|OKTOBER|OCTOBER|NOVEMBER|DESEMBER|DECEMBER|\d{4})\b)[A-Za-z0-9].*)$/i', $normalizedSegment, $programMatch)) {
+                $program = trim($programMatch[1]);
+            } else {
+                $program = $normalizedSegment;
+            }
+
+            // Program names may contain a dash before month/year, e.g. "PROGRAM ST Q2 REALME MEI-JUNI 2026" or "Key Model Sell Out Program - October 2026"
             $next = $index + 1;
-            while (isset($segments[$next]) && preg_match('/^(?:JANUARI|FEBRUARI|MARET|APRIL|MEI|JUNI|JULI|AGUSTUS|SEPTEMBER|OKTOBER|NOVEMBER|DESEMBER|\d{4})\b/i', $segments[$next])) {
+            while (isset($segments[$next]) && preg_match($monthOrYearPattern, $segments[$next])) {
                 $program .= '-'.$segments[$next];
                 $next++;
             }
@@ -1458,28 +1477,33 @@ PROMPT;
 
         // 1. Try regex on text
         if (! empty($text)) {
-            if (preg_match('/(?:(?:nama\s*program|judul\s*program|perjanjian\s*program|pelaksanaan\s*program|kerjasama\s*program|perihal|klaim\s*(?:program)?)\s*[:=\-]?\s*|(?:program|keterangan|deskripsi|description)\s*[:=\-]\s*)([A-Za-z0-9\s\.\,\&\-\'\(\)\/]{3,60})/i', $text, $m)) {
+            if (preg_match('/(?:(?:nama\s*program|judul\s*program|perjanjian\s*program|pelaksanaan\s*program|kerjasama\s*program|perihal|klaim\s*(?:program)?)\s*[:=\-]?\s*|(?:keterangan|deskripsi|description)\s*[:=\-]\s*|(?:^|[\r\n])\s*program\s*[:=]\s*)([A-Za-z0-9\s\.\,\&\-\–\—\'\(\)\/]{3,90})/iu', $text, $m)) {
                 $candidate = trim(preg_replace('/\s+/', ' ', $m[1]));
                 if (! preg_match('/^(?:tanggal|no\b|nomor|pihak|pasal|pada\s*hari|realme|alamat|telepon|jumlah\b|harga\b|satuan\b|total\b|qty\b)/i', $candidate)) {
                     return $candidate;
                 }
             }
 
-            if (preg_match('/\b(PROGRAM\s+(?:DSA|NPS|FL|REGULAR|HERO|SELL\s*OUT)[A-Za-z0-9\s\.\-\(\)\/]{2,50})/i', $text, $m)) {
+            // MSI-style program name in text where "Program" appears in the middle/end (e.g. "Key Model Sell Out Program - October 2026")
+            if (preg_match('/\b((?:(?:JANUARI|JANUARY|FEBRUARI|FEBRUARY|MARET|MARCH|APRIL|MEI|MAY|JUNI|JUNE|JULI|JULY|AGUSTUS|AUGUST|SEPTEMBER|OKTOBER|OCTOBER|NOVEMBER|DESEMBER|DECEMBER)\s+20\d{2}\s+)?(?:KEY\s+MODEL\s+)?(?:SELL\s*(?:OUT|THROUGH)|PRICE\s+PROTECTION|PRE[\-\s]*ORDER)[A-Za-z0-9\s\.\-\–\—\(\)\/]{0,50}?\bPROGRAM(?:\s*[\-–—]\s*(?:JANUARI|JANUARY|FEBRUARI|FEBRUARY|MARET|MARCH|APRIL|MEI|MAY|JUNI|JUNE|JULI|JULY|AGUSTUS|AUGUST|SEPTEMBER|OKTOBER|OCTOBER|NOVEMBER|DESEMBER|DECEMBER)\s+20\d{2})?)/iu', $text, $m)) {
+                return trim(preg_replace('/\s+/', ' ', $m[1]));
+            }
+
+            if (preg_match('/\b(PROGRAM\s+(?:DSA|NPS|FL|REGULAR|HERO|SELL\s*OUT|SELL\s*THROUGH|KEY\s*MODEL)[A-Za-z0-9\s\.\-\(\)\/]{2,60})/i', $text, $m)) {
                 return trim(preg_replace('/\s+/', ' ', $m[1]));
             }
         }
 
-        // 2. Try regex on filename (e.g. "CN_PROGRAM_DSA_FERUARI.pdf", "AGR_PROGRAM_DSA_JULI_2026.pdf", etc.)
+        // 2. Try regex on filename (e.g. "CN_PROGRAM_DSA_FERUARI.pdf", "Key Model Sell Out Program - October 2026.pdf", etc.)
         if (! empty($filename)) {
             if ($program = $this->parseProgramFilename($filename)['program']) {
                 return $program;
             }
 
             $nameWithoutExt = pathinfo($filename, PATHINFO_FILENAME);
-            if (preg_match('/(?:PROGRAM[_\-\s].*)/i', $nameWithoutExt, $m)) {
-                $clean = preg_replace('/^(?:CN|CREDIT[\s_\-]*NOTE|NOTA[\s_\-]*KREDIT|AGR|AGREEMENT|PERJANJIAN|INV|INVOICE)[_\-\s]+/i', '', $m[0]);
-                $clean = trim(str_replace(['_', '-'], ' ', $clean));
+            if (preg_match('/(?:^|[^A-Za-z0-9])PROGRAM(?:$|[^A-Za-z0-9])/i', $nameWithoutExt)) {
+                $clean = preg_replace('/^(?:CN|CREDIT[\s_\-]*NOTE|NOTA[\s_\-]*KREDIT|AGR|AGREEMENT|PERJANJIAN|INV|INVOICE)(?:[\s_\-]+\d{8,})?[\s_\-]+/i', '', $nameWithoutExt);
+                $clean = trim((string) preg_replace('/\s+/', ' ', str_replace(['_', '-', '–', '—'], ' ', (string) $clean)));
                 if (strlen($clean) >= 4 && ! preg_match('/^(?:document|file|pdf|scan)$/i', $clean)) {
                     return ucwords(strtolower($clean));
                 }
@@ -1580,9 +1604,18 @@ PROMPT;
         $docTokens = $stripPunct($doc);
 
         if (! empty($formTokens) && ! empty($docTokens)) {
-            $diff = array_diff($formTokens, $docTokens);
-            if (! empty($diff)) {
-                return false;
+            // If the document label only contains a month/year (e.g. "Program October 2026" from a short filename)
+            // and already matched the form's year, month, and core program types above, do not reject it as a mismatch.
+            $nonDateDocTokens = array_values(array_filter(
+                $docTokens,
+                fn (string $token): bool => ! preg_match('/^(?:202\d|januari|january|februari|february|maret|march|april|mei|may|juni|june|juli|july|agustus|august|september|oktober|october|november|desember|december)$/', $token)
+            ));
+
+            if ($nonDateDocTokens !== []) {
+                $diff = array_diff($formTokens, $docTokens);
+                if (! empty($diff)) {
+                    return false;
+                }
             }
         }
 
