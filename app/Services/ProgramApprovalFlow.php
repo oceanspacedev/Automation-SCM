@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Brand;
 use App\Models\DataProgram;
 use App\Models\ProgramApprovalLog;
 use Illuminate\Database\Eloquent\Builder;
@@ -37,7 +38,7 @@ class ProgramApprovalFlow
      */
     public function stagesForCurrentCompany(): array
     {
-        if (app(CompanyContext::class)->isLegacy()) {
+        if (! Brand::usesMsiStyle()) {
             return self::STAGES;
         }
 
@@ -111,22 +112,27 @@ class ProgramApprovalFlow
         $taxChecked = fn (Builder $q) => $q->whereNotNull('tax_checked_at')
             ->orWhere(fn (Builder $q) => $q->whereNotNull('cek_pajak_tarif')->whereNotIn('cek_pajak_tarif', ['', '-']));
 
+        $msiBrands = Brand::MSI_STYLE_BRANDS;
+        $isMsiSql = fn (Builder $q) => $q->where('company_id', '!=', 1)->orWhereIn('brand', $msiBrands);
+        $isLegacySql = fn (Builder $q) => $q->where('company_id', 1)
+            ->where(fn (Builder $b) => $b->whereNull('brand')->orWhereNotIn('brand', $msiBrands));
+
         return match ($stage) {
             'tax_checked' => $cut($query)->where($taxChecked),
             'cut' => $cut($query)->whereNot($taxChecked),
             'approved' => $notCut($query->where('status_potong_ar', self::APPROVED)),
             'awaiting_transfer' => $notCut($query->where('status_potong_ar', DataProgram::TRANSFER_APPROVED)),
             'postponed' => $notCut($query->where('status_potong_ar', self::POSTPONED)),
-            'tax_rejected' => $notCut($query->where('company_id', '!=', 1)->where('status_potong_purchase', DataProgram::TAX_REJECTED)),
+            'tax_rejected' => $notCut($query->where($isMsiSql)->where('status_potong_purchase', DataProgram::TAX_REJECTED)),
             'waiting_tax' => $unanswered($query)
                 ->whereNot($taxChecked)
                 ->whereNull('telemarketing_notified_at')
-                ->where(fn (Builder $q) => $q->where('company_id', 1)
-                    ->orWhere(fn (Builder $msi) => $msi->where('company_id', '!=', 1)
+                ->where(fn (Builder $q) => $q->where($isLegacySql)
+                    ->orWhere(fn (Builder $msi) => $msi->where($isMsiSql)
                         ->where(fn (Builder $notRejected) => $notRejected->whereNull('status_potong_purchase')->orWhere('status_potong_purchase', '!=', DataProgram::TAX_REJECTED))
                         ->where(fn (Builder $ready) => $ready->where('status_potong_purchase', self::READY)->orWhereNotNull('tax_notified_at')))),
             'waiting_approval' => $unanswered($query->whereNotNull('telemarketing_notified_at')),
-            'waiting_telemarketing' => $unanswered($query->where('company_id', 1)->whereNull('telemarketing_notified_at')->where($taxChecked)),
+            'waiting_telemarketing' => $unanswered($query->where($isLegacySql)->whereNull('telemarketing_notified_at')->where($taxChecked)),
             default => $query,
         };
     }
@@ -150,7 +156,7 @@ class ProgramApprovalFlow
             return 'postponed';
         }
 
-        if ((int) $row->company_id !== 1) {
+        if ($row->usesMsiFlow()) {
             if ($purchase === DataProgram::TAX_REJECTED) {
                 return 'tax_rejected';
             }
@@ -257,7 +263,7 @@ class ProgramApprovalFlow
 
         $isTransfer = $row->isTransfer();
         $directFromForm = $telemarketing === null && $row->telemarketing_notified_at === null && $answer?->actor === 'Form Program';
-        $isMsiTaxFirst = (int) $row->company_id !== 1 && ($directFromForm || $row->tax_notified_at !== null || in_array($stage, ['waiting_tax', 'tax_rejected'], true) || in_array(strtoupper(trim((string) $row->tf_status)), ['POTONG', 'TF'], true));
+        $isMsiTaxFirst = $row->usesMsiFlow() && ($directFromForm || $row->tax_notified_at !== null || in_array($stage, ['waiting_tax', 'tax_rejected'], true) || in_array(strtoupper(trim((string) $row->tf_status)), ['POTONG', 'TF'], true));
         $taxChecked = $this->taxChecked($row);
         $taxReject = $latest(ProgramApprovalLog::TAX_REJECTED);
         $isTaxRejected = $stage === 'tax_rejected';

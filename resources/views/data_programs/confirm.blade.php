@@ -11,7 +11,8 @@
     $tarif = is_numeric($dp->trf_pph) && (float) $dp->trf_pph > 0 && (float) $dp->trf_pph < 1
         ? str_replace('.', ',', rtrim(rtrim(number_format((float) $dp->trf_pph * 100, 2, '.', ''), '0'), '.')).'%'
         : $dp->trf_pph;
-    $pphDisplay = (int) $dp->company_id !== 1
+    $isMsi = $dp->usesMsiFlow();
+    $pphDisplay = $isMsi
         ? $dp->msiPphDisplay()
         : ['label' => 'PPh', 'amount' => (float) ($dp->nilai_pph ?? 0), 'rate' => null];
     $periode = preg_replace('/^periode\s+/i', '', (string) $dp->periode);
@@ -20,7 +21,6 @@
 
     $stage ??= app(\App\Services\ProgramApprovalFlow::class)->stage($dp);
     $settled = in_array($stage, ['cut', 'tax_checked'], true);
-    $isMsi = (int) $dp->company_id !== 1;
     $isPkp ??= app(\App\Services\ProgramReconciliationService::class)->isPkp($dp);
     $isCvTopPkp = ! $isMsi && $isPkp;
     $isPreSettlementMsi = $isMsi && ! $settled;
@@ -67,7 +67,7 @@
         default => [
             ['label' => 'Program', 'value' => $program, 'sub' => $periode, 'wide' => true],
             ['label' => 'Nominal Potongan', 'value' => $rupiah($dp->net_pay), 'strong' => true],
-            ...((int) $dp->company_id !== 1 ? [['label' => $pphDisplay['label'], 'value' => $rupiah($pphDisplay['amount'])]] : []),
+            ...($isMsi ? [['label' => $pphDisplay['label'], 'value' => $rupiah($pphDisplay['amount'])]] : []),
             ['label' => 'Status Dokumen', 'value' => $dp->cek_dokumen ?: 'LENGKAP'],
         ],
     };
@@ -181,8 +181,8 @@
 
         @if($role === 'pajak')
             <div class="space-y-3">
-                <div class="grid grid-cols-1 {{ (int) $dp->company_id !== 1 ? 'sm:grid-cols-3' : 'sm:grid-cols-2' }} gap-2.5">
-                    @if((int) $dp->company_id !== 1)
+                <div class="grid grid-cols-1 {{ $isMsi ? 'sm:grid-cols-3' : 'sm:grid-cols-2' }} gap-2.5">
+                    @if($isMsi)
                         <div>
                             <label for="cek_ppn" class="block text-xs font-medium text-gray-700 mb-1">Cek PPN</label>
                             <input type="text" id="cek_ppn" name="cek_ppn" maxlength="100" autocomplete="off"
@@ -196,7 +196,7 @@
                     @endif
 
                     <div>
-                        <label for="cek_pajak_tarif" class="block text-xs font-medium text-gray-700 mb-1">{{ (int) $dp->company_id !== 1 ? 'Cek PPh' : 'Cek Pajak' }}</label>
+                        <label for="cek_pajak_tarif" class="block text-xs font-medium text-gray-700 mb-1">{{ $isMsi ? 'Cek PPh' : 'Cek Pajak' }}</label>
                         <input type="text" id="cek_pajak_tarif" name="cek_pajak_tarif" required maxlength="100" autocomplete="off"
                                value="{{ old('cek_pajak_tarif', $dp->cek_pajak_tarif) }}"
                                placeholder="mis. {{ number_format((float) ($dp->nilai_pph ?? 0), 0, ',', '.') }}"
@@ -395,7 +395,7 @@
                 })();
             </script>
         @elseif($role === 'ar')
-            @php($isMsi = (int) $dp->company_id !== 1)
+            @php($isMsi = $dp->usesMsiFlow())
             @php($showPaymentForm = $errors->hasAny(['no_pembayaran', 'tgl_potong_tf']) || old('no_pembayaran') || old('tgl_potong_tf'))
             @php($defaultCutDate = old('tgl_potong_tf') ?: (preg_match('/^\d{1,2}\/\d{1,2}\/\d{4}$/', trim((string) $dp->tgl_potong_tf)) ? \Illuminate\Support\Carbon::createFromFormat('n/j/Y', trim((string) $dp->tgl_potong_tf))->format('Y-m-d') : date('Y-m-d')))
 

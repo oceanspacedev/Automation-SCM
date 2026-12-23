@@ -133,6 +133,17 @@ class InvoiceCalculatorTest extends TestCase
         $this->assertEquals(1802, $nonPkpBadan['pph']);
         $this->assertEquals(88288, $nonPkpBadan['netpay']);
 
+        // PKP PP.55 (0,5% — MSI) & BADAN PP.55 (0,5% — CV TOP): Rebate 100.000 -> DPP 90.090, DPP Lain 0, PPN 0, PPh Final 0,5% = 450, Netpay 89.640
+        foreach ([['PP.55', 'PKP PP.55'], ['BADAN PP.55', 'BADAN PP.55']] as [$pphType, $npwpType]) {
+            $pp55 = $this->calculator->calculateFromValues(100000, $pphType, $npwpType);
+            $this->assertEquals(0.005, $pp55['pph_rate']);
+            $this->assertEquals(90090, $pp55['dpp']);
+            $this->assertEquals(0, $pp55['dpp_lain']);
+            $this->assertEquals(0, $pp55['ppn']);
+            $this->assertEquals(450, $pp55['pph']);
+            $this->assertEquals(89640, $pp55['netpay']);
+        }
+
         // REFUND: Rebate 100.000 -> DPP 0, PPN 0, PPh 0, Netpay 100.000
         $refund = $this->calculator->calculateFromValues(100000, 'REFUND', 'REFUND');
         $this->assertEquals(0, $refund['pph_rate']);

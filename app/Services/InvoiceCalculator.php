@@ -34,6 +34,9 @@ class InvoiceCalculator
             $pphRate = 0.15;
             $dpp = $supportAmount;
         } else {
+            if ($this->isPp55($normalizedNpwpType, $normalizedPphType)) {
+                $pphRate = 0.005;
+            }
             $dpp = (float) round($supportAmount / 1.11, 0);
         }
 
@@ -88,9 +91,12 @@ class InvoiceCalculator
     {
         $type = strtoupper(trim((string) $pphType));
 
-        // If numeric like 0.02 or 0.025
+        // If numeric like 0.005, 0.02 or 0.025
         if (is_numeric($type)) {
             $val = (float) $type;
+            if ($val == 0.5) {
+                return 0.005;
+            }
             if ($val > 0 && $val < 1) {
                 return $val;
             }
@@ -107,11 +113,25 @@ class InvoiceCalculator
 
         return match ($type) {
             'REFUND', '0%', '0' => 0.0,
+            'PP.55', 'PP 55', 'PP55', 'PKP PP.55', 'PKP PP 55', 'PKP PP55', 'BADAN PP.55', 'BADAN PP 55', 'BADAN PP55', 'PPH FINAL', 'PPH FINAL 0,5%', 'PPH FINAL 0.5%', '0.5%', '0,5%', '0.005', '0,005' => 0.005,
             'BADAN', 'BADAN NON', 'NON PKP BADAN', 'BADAN NON PKP', 'PPH 23 2%', '2%', '2', '0.02', '0,02' => 0.02,
             'BONUS', 'PPH 23 15%', '15%', '15', '0.15', '0,15' => 0.15,
             'PRIBADI', 'PKP PRIBADI', 'PRIBADI PKP', 'NON PKP', 'PPH 21 2,5%', 'PPH 21 2.5%', '2.5%', '2,5%', '0.025', '0,025' => 0.025,
             default => 0.025,
         };
+    }
+
+    /**
+     * Check whether the given NPWP / PPh type represents PKP PP.55 (PPh Final 0.5%, without PPN / DPP Lain).
+     */
+    public function isPp55(?string $npwpType, ?string $pphType = null): bool
+    {
+        $combined = strtoupper(trim((string) $npwpType.' '.(string) $pphType));
+
+        return str_contains($combined, 'PP.55')
+            || str_contains($combined, 'PP 55')
+            || str_contains($combined, 'PP55')
+            || str_contains($combined, 'PPH FINAL');
     }
 
     /**
@@ -123,6 +143,10 @@ class InvoiceCalculator
         $pph = strtoupper(trim((string) $pphType));
 
         if (in_array($npwp, ['BONUS', 'REFUND'], true) || in_array($pph, ['BONUS', 'REFUND'], true)) {
+            return false;
+        }
+
+        if ($this->isPp55($npwp, $pph)) {
             return false;
         }
 

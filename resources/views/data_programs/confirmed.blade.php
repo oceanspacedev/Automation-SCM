@@ -8,12 +8,13 @@
 @php
     $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
     $alreadyTaxChecked = $dp->tax_checked_at !== null || ! in_array(trim((string) $dp->cek_pajak_tarif), ['', '-'], true);
-    $apSuccessTitle = (int) $dp->company_id !== 1 ? 'Hasil terkirim ke WhatsApp Tim AP' : 'Hasil cek pajak terkirim ke WhatsApp Tim AP';
+    $isMsi = $dp->usesMsiFlow();
+    $apSuccessTitle = $isMsi ? 'Hasil terkirim ke WhatsApp Tim AP' : 'Hasil cek pajak terkirim ke WhatsApp Tim AP';
     $wasSettled = $wasSettledBeforeTaxCheck ?? ($wasSettledBeforeCheck ?? false);
 
     $isTransfer = in_array($action, ['setuju_transfer', 'transfer'], true) || $dp->isTransfer();
-    $forwardedToMsiTeamFromTax = $action === 'cek_pajak' && (int) $dp->company_id !== 1 && ! $wasSettled;
-    $forwardedToTelemarketingFromTax = $action === 'cek_pajak' && (int) $dp->company_id === 1 && ! $wasSettled;
+    $forwardedToMsiTeamFromTax = $action === 'cek_pajak' && $isMsi && ! $wasSettled;
+    $forwardedToTelemarketingFromTax = $action === 'cek_pajak' && ! $isMsi && ! $wasSettled;
 
     [$title, $description, $status] = match ($action) {
         'setuju' => ['Dealer setuju dipotong', 'Pengajuan dicatat dan otomatis diteruskan ke WhatsApp Tim AR untuk proses pemotongan piutang.', ['label' => 'DEALER SETUJU (PROSES AR)', 'tone' => 'blue']],
@@ -105,13 +106,13 @@
     };
     $rows = [['label' => 'Program', 'value' => $dp->program_name ?: $dp->program, 'sub' => preg_replace('/^periode\s+/i', '', (string) $dp->periode), 'wide' => true]];
     if ($action === 'cek_pajak') {
-        if ((int) $dp->company_id !== 1 && filled($dp->ket_faktur_pajak)) {
+        if ($isMsi && filled($dp->ket_faktur_pajak)) {
             $rows[] = ['label' => 'Cek PPN', 'value' => $dp->ket_faktur_pajak];
         }
         $rows[] = ['label' => 'Cek Pajak (PPh)', 'value' => $dp->cek_pajak_tarif];
         $rows[] = ['label' => 'Selisih', 'value' => $rupiah($dp->selisih)];
         $rows[] = ['label' => 'Note PPh', 'value' => $dp->note_pph, 'wide' => true];
-        if ((int) $dp->company_id === 1 && (filled($dp->cek_ppn) || $dp->selisih_ppn !== null || filled($dp->note_ppn))) {
+        if (! $isMsi && (filled($dp->cek_ppn) || $dp->selisih_ppn !== null || filled($dp->note_ppn))) {
             if (filled($dp->cek_ppn)) {
                 $rows[] = ['label' => 'Cek PPN', 'value' => $dp->cek_ppn];
             }
@@ -135,8 +136,8 @@
     }
     $rows[] = match ($action) {
         'potong' => [
-            'label' => (int) $dp->company_id !== 1 ? 'No. Referensi CN' : 'No. Pembayaran',
-            'value' => (int) $dp->company_id !== 1 ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran,
+            'label' => $isMsi ? 'No. Referensi CN' : 'No. Pembayaran',
+            'value' => $isMsi ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran,
         ],
         'transfer' => ['label' => 'No. Referensi', 'value' => $dp->no_pembayaran],
         default => ['label' => 'Waktu (WIB)', 'value' => date('d/m/Y H:i')],

@@ -293,9 +293,9 @@ class ProgramClaimConfirmationController extends Controller
                 $this->pushDpToSpreadsheet($dp);
 
                 // Alur setelah SCM transfer:
-                // - CV TOP: info ke Manager SCM & Telemarketing, lalu terakhir hasil cek pajak ke Tim AP (atau ke Tim Pajak dulu bila belum dicek)
-                // - MSI: tetap ke Tim AP & info ke Telemarketing (atau ke Tim Pajak dulu bila belum dicek)
-                if ((int) $dp->company_id === 1) {
+                // - CV TOP (Realme): info ke Manager SCM & Telemarketing, lalu terakhir hasil cek pajak ke Tim AP (atau ke Tim Pajak dulu bila belum dicek)
+                // - MSI & Motopad CV TOP: ke Tim AP & info ke Telemarketing (atau ke Tim Pajak dulu bila belum dicek)
+                if (! $dp->usesMsiFlow()) {
                     $scmManagerCutNotification = $this->notifyManagerScmCut($dp);
                     $telemarketingCutNotification = $this->notifyTelemarketingCut($dp);
                     if ($alreadyTaxChecked) {
@@ -337,7 +337,7 @@ class ProgramClaimConfirmationController extends Controller
                 // Kirim perubahan status_potong_ar ke Google Spreadsheet
                 $this->pushDpToSpreadsheet($dp);
             } elseif ($action === 'potong') {
-                $isMsi = (int) $dp->company_id !== 1;
+                $isMsi = $dp->usesMsiFlow();
                 $validated = $request->validate([
                     'no_pembayaran' => ['required', 'string', 'max:255'],
                     'tgl_potong_tf' => ['nullable', 'string', 'max:50'],
@@ -398,7 +398,7 @@ class ProgramClaimConfirmationController extends Controller
                 // Kirim status PENDING DEALER ke Google Spreadsheet
                 $this->pushDpToSpreadsheet($dp);
             } elseif ($action === 'cek_pajak') {
-                $isMsi = (int) $dp->company_id !== 1;
+                $isMsi = $dp->usesMsiFlow();
                 $isCvTopPkp = ! $isMsi && $this->reconciliationService->isPkp($dp);
 
                 $validated = $request->validate([
@@ -455,8 +455,8 @@ class ProgramClaimConfirmationController extends Controller
                 ]));
                 ProgramApprovalLog::record($dp, ProgramApprovalLog::TAX_CHECKED, actor: $this->linkActor($role), note: $taxNote);
 
-                // Khusus MSI: setelah Tim Pajak cek PPN & PPh sebelum potong/transfer, teruskan otomatis ke AR atau SCM
-                if ((int) $dp->company_id !== 1 && ! $wasSettledBeforeCheck) {
+                // Khusus MSI & Motopad CV TOP: setelah Tim Pajak cek PPN & PPh sebelum potong/transfer, teruskan otomatis ke AR atau SCM
+                if ($isMsi && ! $wasSettledBeforeCheck) {
                     if ($dp->isTransfer()) {
                         $dp->update([
                             'status_potong_ar' => DataProgram::TRANSFER_APPROVED,
@@ -502,7 +502,7 @@ class ProgramClaimConfirmationController extends Controller
                     'status_potong_purchase' => 'BISA DI POTONG',
                     'status_potong_ar' => 'DEALER SETUJU (PROSES AR)',
                     'no_pembayaran' => null,
-                    ...((int) $dp->company_id !== 1 ? ['msi_no_referensi_cn' => null] : []),
+                    ...($dp->usesMsiFlow() ? ['msi_no_referensi_cn' => null] : []),
                     'tgl_potong_tf' => null,
                     'tax_checked_at' => null,
                     'cek_pajak_tarif' => null,
@@ -524,7 +524,7 @@ class ProgramClaimConfirmationController extends Controller
 
                 $this->pushDpToSpreadsheet($dp, withTaxCheck: true);
             } elseif ($action === 'tolak_pajak') {
-                abort_if((int) $dp->company_id === 1, 403, 'Aksi penolakan pajak hanya berlaku untuk PT MSI.');
+                abort_if(! $dp->usesMsiFlow(), 403, 'Aksi penolakan pajak hanya berlaku untuk PT MSI dan Motopad.');
 
                 $validated = $request->validate([
                     'alasan_tolak' => ['required', 'string', 'max:500'],
@@ -603,7 +603,7 @@ class ProgramClaimConfirmationController extends Controller
 
         return [
             ['label' => 'CN', 'url' => $link($dp->cn), 'note' => 'Belum ada'],
-            ['label' => 'Agreement', 'url' => $link($dp->agrement), 'note' => (int) $dp->company_id !== 1 ? 'Opsional' : 'Belum ada'],
+            ['label' => 'Agreement', 'url' => $link($dp->agrement), 'note' => $dp->usesMsiFlow() ? 'Opsional' : 'Belum ada'],
             ['label' => 'Faktur Pajak', 'url' => $link($dp->cek_fp), 'note' => $this->reconciliationService->isPkp($dp) ? 'Belum ada' : 'Tidak wajib'],
             // KTP / NPWP pemilik rekening dan bukti transfer dari Tim SCM hanya untuk klaim yang ditransfer
             ...($dp->isTransfer() ? [

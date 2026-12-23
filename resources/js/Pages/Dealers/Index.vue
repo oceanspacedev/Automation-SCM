@@ -885,7 +885,7 @@
                 class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900 uppercase"
               />
               <datalist id="npwp-type-datalist">
-                <option v-for="t in (isMsi ? ['PKP', 'NON PKP'] : ['PRIBADI', 'PRIBADI PKP', 'BADAN', 'BADAN NON', 'NON'])" :key="t" :value="t" />
+                <option v-for="t in (isMsi ? ['PKP', 'NON PKP', 'PKP PRIBADI', 'NON PKP BADAN', 'PKP PP.55'] : ['PRIBADI', 'PRIBADI PKP', 'BADAN', 'BADAN NON', 'BADAN PP.55', 'NON'])" :key="t" :value="t" />
               </datalist>
             </div>
           </div>
