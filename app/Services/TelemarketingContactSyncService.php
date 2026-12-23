@@ -28,7 +28,10 @@ class TelemarketingContactSyncService
         $dataProgramsUpdated = 0;
 
         if ($contact->is_active) {
+            $brand = trim((string) $contact->brand);
+
             $dealersUpdated = Dealer::withoutGlobalScopes(['area', 'brand'])
+                ->when($brand !== '', fn ($query) => $query->where('brand', $brand))
                 ->whereRaw('UPPER(TRIM(region)) = ?', [$contact->region])
                 ->update([
                     'telemarketing' => $contact->name,
@@ -36,6 +39,7 @@ class TelemarketingContactSyncService
                 ]);
 
             $dataProgramsUpdated = DataProgram::withoutGlobalScopes(['area', 'brand'])
+                ->when($brand !== '', fn ($query) => $query->where('brand', $brand))
                 ->whereRaw('UPPER(TRIM(region)) = ?', [$contact->region])
                 ->where(function ($query): void {
                     $query->whereNull('status_potong_purchase')

@@ -515,7 +515,12 @@ class WhatsAppService
         ];
 
         foreach ($shown as $index => $invoice) {
-            $lines[] = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah($invoice->netpay)}";
+            $program = trim((string) ($invoice->program_name ?: ($invoice->draft?->program_name ?? '')));
+            $line = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah($invoice->netpay)}";
+            if ($program !== '' && $program !== '-') {
+                $line .= "\n   {$program}";
+            }
+            $lines[] = $line;
         }
         if ($invoices->count() > $shown->count()) {
             $lines[] = '… dan '.($invoices->count() - $shown->count()).' invoice lainnya (lihat ZIP).';
@@ -594,7 +599,12 @@ class WhatsAppService
         $shown = $invoices->take(15);
         foreach ($shown as $index => $invoice) {
             $rupiah = 'Rp '.number_format((float) ($invoice->netpay ?? 0), 0, ',', '.');
-            $lines[] = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah}";
+            $program = trim((string) ($invoice->program_name ?: ($invoice->draft?->program_name ?? '')));
+            $line = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah}";
+            if ($program !== '' && $program !== '-') {
+                $line .= "\n   {$program}";
+            }
+            $lines[] = $line;
         }
         if ($invoices->count() > $shown->count()) {
             $lines[] = '… dan '.($invoices->count() - $shown->count()).' invoice lainnya.';
@@ -626,7 +636,8 @@ class WhatsAppService
             ? app(BrandContext::class)->run($invoice->brand, $lookupDealer)
             : $lookupDealer();
         $region = $invoice->draft?->region ?: $dealer?->region;
-        $telemarketingPhone = $dealer?->telemarketing_phone ?: TelemarketingContact::forRegion($region)?->whatsapp;
+        $telemarketingPhone = $dealer?->telemarketing_phone
+            ?: TelemarketingContact::forRegion($region, $invoice->brand, $invoice->company_id ? (int) $invoice->company_id : null)?->whatsapp;
 
         $phone = $overridePhone ?: ($telemarketingPhone ?: config('services.wag.telemarketing_phone'));
         $text = $this->buildInvoiceUploadReminderMessage($invoice, $invoice->documentUploadUrl());
@@ -793,7 +804,7 @@ class WhatsAppService
     public function sendProgramClaimNotificationToAr(ProgramSubmission $submission, ?string $overridePhone = null): array
     {
         // AR tujuan: AR region/area pengajuan di Master AR; bila tidak ada AR aktif yang menangani, pakai nomor AR default
-        $arContact = $overridePhone ? null : ArContact::forArea($submission->areaEnum(), $submission->region);
+        $arContact = $overridePhone ? null : ArContact::forRecord($submission->areaEnum(), $submission->brand, $submission->region);
         $phone = $overridePhone ?: ($arContact?->whatsapp ?: config('services.wag.ar_phone', '081224290502'));
         $cleanPhone = $this->formatPhone($phone);
 
@@ -1089,7 +1100,7 @@ class WhatsAppService
     public function sendDataProgramClaimNotificationToAr(DataProgram $dp, ?string $overridePhone = null): array
     {
         // AR tujuan: AR region/area baris di Master AR; bila tidak ada AR aktif yang menangani, pakai nomor AR default
-        $arContact = $overridePhone ? null : ArContact::forArea($dp->areaEnum(), $dp->region, $dp->big_region);
+        $arContact = $overridePhone ? null : ArContact::forRecord($dp->areaEnum(), $dp->brand, $dp->region, $dp->big_region);
         $phone = $overridePhone ?: ($arContact?->whatsapp ?: config('services.wag.ar_phone', '081224290502'));
         $cleanPhone = $this->formatPhone($phone);
 
@@ -1551,7 +1562,7 @@ class WhatsAppService
     {
         $rupiah = static fn (float $amount): string => 'Rp '.number_format($amount, 0, ',', '.');
 
-        if ((int) $dp->company_id !== 1) {
+        if ($dp->usesMsiFlow()) {
             $display = $dp->msiPphDisplay();
 
             return [
@@ -1577,7 +1588,7 @@ class WhatsAppService
         $npwp = trim(($dp->npwp ?: '').' '.($dp->nama_npwp ? "({$dp->nama_npwp})" : ''));
         $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
-        $isMsi = (int) $dp->company_id !== 1;
+        $isMsi = $dp->usesMsiFlow();
         $settled = in_array(strtoupper(trim((string) $dp->status_potong_purchase)), ['SUDAH POTONG', DataProgram::DONE_TRANSFER], true)
             || in_array(strtoupper(trim((string) $dp->status_potong_ar)), ['DONE', 'SUDAH POTONG', DataProgram::DONE_TRANSFER], true);
         $cutRef = $isMsi ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
@@ -1640,7 +1651,7 @@ class WhatsAppService
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
         $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
-        $isMsi = (int) $dp->company_id !== 1;
+        $isMsi = $dp->usesMsiFlow();
         $refNumber = ($isMsi && ! $transfer) ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
         $alreadyTaxChecked = $dp->tax_checked_at !== null || ! in_array(trim((string) $dp->cek_pajak_tarif), ['', '-'], true);
         $refLabel = $transfer
@@ -1681,7 +1692,7 @@ class WhatsAppService
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
         $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
-        $isMsiCut = (int) $dp->company_id !== 1 && ! $transfer;
+        $isMsiCut = $dp->usesMsiFlow() && ! $transfer;
         $refNumber = $isMsiCut ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
         $refLabel = $transfer
             ? '*Tgl Transfer / No. Referensi:* '
@@ -1717,7 +1728,8 @@ class WhatsAppService
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
         $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
-        $isMsiCut = (int) $dp->company_id !== 1 && ! $transfer;
+        $isMsiFlow = $dp->usesMsiFlow();
+        $isMsiCut = $isMsiFlow && ! $transfer;
         $refNumber = $isMsiCut ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
 
         $lines = [
@@ -1734,13 +1746,13 @@ class WhatsAppService
             ($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsiCut ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ')).($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-'),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '',
-            ...((int) $dp->company_id !== 1 && filled($dp->ket_faktur_pajak) ? ['*Cek PPN:* '.$dp->ket_faktur_pajak] : []),
+            ...($isMsiFlow && filled($dp->ket_faktur_pajak) ? ['*Cek PPN:* '.$dp->ket_faktur_pajak] : []),
             '*Cek Pajak:* '.($dp->cek_pajak_tarif ?: '-'),
             '*Selisih:* '.$rupiah($dp->selisih),
             '*Note PPh:* '.($dp->note_pph ?: '-'),
-            ...((int) $dp->company_id === 1 && filled($dp->cek_ppn) ? ['*Cek PPN:* '.$dp->cek_ppn] : []),
-            ...((int) $dp->company_id === 1 && $dp->selisih_ppn !== null ? ['*Selisih PPN:* '.$rupiah($dp->selisih_ppn)] : []),
-            ...((int) $dp->company_id === 1 && filled($dp->note_ppn) ? ['*Note PPN:* '.$dp->note_ppn] : []),
+            ...(! $isMsiFlow && filled($dp->cek_ppn) ? ['*Cek PPN:* '.$dp->cek_ppn] : []),
+            ...(! $isMsiFlow && $dp->selisih_ppn !== null ? ['*Selisih PPN:* '.$rupiah($dp->selisih_ppn)] : []),
+            ...(! $isMsiFlow && filled($dp->note_ppn) ? ['*Note PPN:* '.$dp->note_ppn] : []),
             '*Dicek:* '.($dp->tax_checked_at?->format('d/m/Y H:i') ?? now()->format('d/m/Y H:i')).' WIB',
             '',
             '_Pesan otomatis dari Sistem SCM_',
@@ -1757,7 +1769,8 @@ class WhatsAppService
         $rupiah = fn ($amount) => 'Rp '.number_format((float) ($amount ?? 0), 0, ',', '.');
         $pph = $this->formatDataProgramPph($dp);
         $transfer = $dp->isTransfer();
-        $isMsiCut = (int) $dp->company_id !== 1 && ! $transfer;
+        $isMsiFlow = $dp->usesMsiFlow();
+        $isMsiCut = $isMsiFlow && ! $transfer;
         $isPreCutMsi = $isMsiCut
             && ! in_array(strtoupper(trim((string) $dp->status_potong_purchase)), ['SUDAH POTONG', DataProgram::DONE_TRANSFER], true);
         $refNumber = $isMsiCut ? ($dp->msi_no_referensi_cn ?: $dp->no_pembayaran) : $dp->no_pembayaran;
@@ -1780,13 +1793,13 @@ class WhatsAppService
                 : [($transfer ? '*Tgl Transfer / No. Referensi:* ' : ($isMsiCut ? '*Tgl Potong / No. Referensi CN:* ' : '*Tgl Potong / No. Pembayaran:* ')).($dp->tgl_potong_tf ?: '-').' / '.($refNumber ?: '-')]),
             '*'.$pph['label'].':* '.$pph['formatted'],
             '',
-            ...((int) $dp->company_id !== 1 && filled($dp->ket_faktur_pajak) ? ['*Cek PPN:* '.$dp->ket_faktur_pajak] : []),
+            ...($isMsiFlow && filled($dp->ket_faktur_pajak) ? ['*Cek PPN:* '.$dp->ket_faktur_pajak] : []),
             '*Cek Pajak:* '.($dp->cek_pajak_tarif ?: '-'),
             '*Selisih:* '.$rupiah($dp->selisih),
             '*Note PPh:* '.($dp->note_pph ?: '-'),
-            ...((int) $dp->company_id === 1 && filled($dp->cek_ppn) ? ['*Cek PPN:* '.$dp->cek_ppn] : []),
-            ...((int) $dp->company_id === 1 && $dp->selisih_ppn !== null ? ['*Selisih PPN:* '.$rupiah($dp->selisih_ppn)] : []),
-            ...((int) $dp->company_id === 1 && filled($dp->note_ppn) ? ['*Note PPN:* '.$dp->note_ppn] : []),
+            ...(! $isMsiFlow && filled($dp->cek_ppn) ? ['*Cek PPN:* '.$dp->cek_ppn] : []),
+            ...(! $isMsiFlow && $dp->selisih_ppn !== null ? ['*Selisih PPN:* '.$rupiah($dp->selisih_ppn)] : []),
+            ...(! $isMsiFlow && filled($dp->note_ppn) ? ['*Note PPN:* '.$dp->note_ppn] : []),
             '*Dicek:* '.($dp->tax_checked_at?->format('d/m/Y H:i') ?? now()->format('d/m/Y H:i')).' WIB',
             '',
             '_Pesan otomatis dari Sistem SCM_',
@@ -1935,7 +1948,7 @@ class WhatsAppService
             "*Region:* {$region}",
             "*Program:* {$programName}",
             "*Sales:* {$salesName}",
-            ...((int) $dp->company_id !== 1 ? ["*{$pph['label']}:* {$pph['formatted']}"] : []),
+            ...($dp->usesMsiFlow() ? ["*{$pph['label']}:* {$pph['formatted']}"] : []),
             "*Nominal Potongan (Net Pay):* {$netPayFormatted}",
             '*No. PO/SJ:* '.($dp->no_po_sj ?: '-'),
             '*Status Telemarketing:* DEALER SETUJU (PROSES AR)',

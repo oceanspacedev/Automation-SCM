@@ -662,4 +662,40 @@ class InvoiceNotificationTest extends TestCase
 
         $this->assertSame('sent', $inv3->refresh()->status);
     }
+
+    public function test_region_invoice_and_reminder_whatsapp_messages_include_program_name(): void
+    {
+        $service = app(WhatsAppService::class);
+
+        $invWithProgram = $this->regionInvoice('SUMATERA BAG. UTARA', 'BT10377', 'DEA STAR PONSEL', 'MOTOPAD/XII/2026/0108', 'dea@example.com');
+        $invWithProgram->update(['program_name' => 'PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026']);
+
+        $invFromDraftProgram = $this->regionInvoice('BIG BANDUNG', 'BT07238', '6003 MOBILE', 'CN-REALME-001', 'mobile@example.com');
+        $invFromDraftProgram->draft()->update(['program_name' => 'PROGRAM DSA DESEMBER 2026']);
+        $invFromDraftProgram->update(['program_name' => null]);
+        $invFromDraftProgram->load('draft');
+
+        $regionMessage = $service->buildRegionInvoiceMessage(
+            'SUMATERA BAG. UTARA',
+            'SUBUR SIMANULLANG',
+            collect([$invWithProgram, $invFromDraftProgram]),
+            'https://staging-scm-customer.oceanspace.co.id/invoices/regions/test.zip',
+        );
+
+        $this->assertStringContainsString('1. MOTOPAD/XII/2026/0108 · DEA STAR PONSEL ·', $regionMessage);
+        $this->assertStringContainsString("\n   PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026", $regionMessage);
+        $this->assertStringContainsString("\n   PROGRAM DSA DESEMBER 2026", $regionMessage);
+        $this->assertStringNotContainsString('Program:', $regionMessage);
+
+        $reminderMessage = $service->buildRegionUploadReminderMessage(
+            'SUMATERA BAG. UTARA',
+            'SUBUR SIMANULLANG',
+            collect([$invWithProgram, $invFromDraftProgram]),
+            'https://staging-scm-customer.oceanspace.co.id/form/motopad',
+        );
+
+        $this->assertStringContainsString("\n   PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026", $reminderMessage);
+        $this->assertStringContainsString("\n   PROGRAM DSA DESEMBER 2026", $reminderMessage);
+        $this->assertStringNotContainsString('Program:', $reminderMessage);
+    }
 }

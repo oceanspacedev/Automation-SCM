@@ -43,10 +43,11 @@ class TelemarketingContactTest extends TestCase
         ]);
 
         $this->msi(function (): void {
-            Region::create(['area' => 'jabar', 'name' => 'SUMATERA SELATAN', 'is_active' => true]);
-            Region::create(['area' => 'jabar', 'name' => 'LAMPUNG', 'is_active' => true]);
+            Region::create(['brand' => 'tecno', 'area' => 'jabar', 'name' => 'SUMATERA SELATAN', 'is_active' => true]);
+            Region::create(['brand' => 'tecno', 'area' => 'jabar', 'name' => 'LAMPUNG', 'is_active' => true]);
 
             Dealer::create([
+                'brand' => 'tecno',
                 'area' => 'jabar',
                 'kode_bt' => '028.028',
                 'dealer_name' => 'CV ATHENS CELULLAR',
@@ -55,6 +56,7 @@ class TelemarketingContactTest extends TestCase
                 'telemarketing_phone' => '081224290502',
             ]);
             Dealer::create([
+                'brand' => 'tecno',
                 'area' => 'jabar',
                 'kode_bt' => '028.999',
                 'dealer_name' => 'LAMPUNG STORE',
@@ -92,9 +94,10 @@ class TelemarketingContactTest extends TestCase
             'name' => 'TRIA LESTARI',
             'whatsapp' => '081377778888',
             'is_active' => true,
-        ], ['X-Company' => 'msi'])->assertCreated();
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])->assertCreated();
 
-        $createRes->assertJsonPath('data.region', 'SUMATERA SELATAN')
+        $createRes->assertJsonPath('data.brand', 'tecno')
+            ->assertJsonPath('data.region', 'SUMATERA SELATAN')
             ->assertJsonPath('sync.dealers_updated', 1)
             ->assertJsonPath('sync.data_programs_updated', 1)
             ->assertJsonPath('sync.user_action', 'created');
@@ -143,12 +146,12 @@ class TelemarketingContactTest extends TestCase
             ->assertOk()
             ->assertJsonFragment(['name' => 'TRIA LESTARI', 'whatsapp' => '6281377778888']);
 
-        // Duplicate region within MSI is rejected
+        // Duplicate region within the same MSI brand is rejected
         $this->postJson('/api/telemarketing-masters', [
             'region' => 'SUMATERA SELATAN',
             'name' => 'LAINNYA',
             'whatsapp' => '081300001111',
-        ], ['X-Company' => 'msi'])->assertUnprocessable()->assertJsonValidationErrors(['region']);
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])->assertUnprocessable()->assertJsonValidationErrors(['region']);
 
         // Updating name & phone updates the synced dealer, unsettled DataProgram, and existing User without duplicating
         $contactId = $createRes->json('data.id');
@@ -157,7 +160,7 @@ class TelemarketingContactTest extends TestCase
             'name' => 'TRIA LESTARI BARU',
             'whatsapp' => '081399990000',
             'is_active' => true,
-        ], ['X-Company' => 'msi'])->assertOk()->assertJsonPath('sync.user_action', 'updated');
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])->assertOk()->assertJsonPath('sync.user_action', 'updated');
 
         $this->assertSame(1, User::where('role', 'telemarketing')->count());
         $this->assertDatabaseHas('users', [
@@ -172,12 +175,12 @@ class TelemarketingContactTest extends TestCase
             'telemarketing_phone' => '081399990000',
         ]);
 
-        // New MSI dealer in SUMATERA SELATAN created with blank telemarketing inherits Master Telemarketing
+        // New MSI dealer in SUMATERA SELATAN (same brand) created with blank telemarketing inherits Master Telemarketing
         $this->postJson('/api/dealers', [
             'kode_bt' => '028.777',
             'dealer_name' => 'TOKO BARU SUMSEL',
             'region' => 'SUMATERA SELATAN',
-        ], ['X-Company' => 'msi'])->assertCreated();
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])->assertCreated();
 
         $this->assertDatabaseHas('dealers', [
             'company_id' => 2,
@@ -190,6 +193,7 @@ class TelemarketingContactTest extends TestCase
     public function test_can_list_export_toggle_delete_and_enforce_permissions(): void
     {
         $this->msi(fn () => TelemarketingContact::create([
+            'brand' => 'itel',
             'region' => 'JAMBI',
             'name' => 'SINTA',
             'whatsapp' => '081211112222',
@@ -273,5 +277,75 @@ class TelemarketingContactTest extends TestCase
         $this->assertSame(2, User::where('role', 'telemarketing')->count());
         $this->assertDatabaseHas('users', ['name' => 'DEA LESTARI', 'whatsapp' => '6285117742291']);
         $this->assertDatabaseHas('users', ['name' => 'TRIA LESTARI', 'whatsapp' => '6285117763913']);
+    }
+
+    public function test_msi_master_telemarketing_is_isolated_per_brand(): void
+    {
+        $this->msi(function (): void {
+            Dealer::create(['brand' => 'tecno', 'area' => 'jabar', 'kode_bt' => 'T-001', 'dealer_name' => 'TECNO STORE', 'region' => 'LAMPUNG', 'telemarketing' => 'OLD TECNO', 'telemarketing_phone' => '081100000001']);
+            Dealer::create(['brand' => 'motopad', 'area' => 'jabar', 'kode_bt' => 'M-001', 'dealer_name' => 'MOTOPAD STORE', 'region' => 'LAMPUNG', 'telemarketing' => 'OLD MOTOPAD', 'telemarketing_phone' => '081100000002']);
+
+            DataProgram::create(['brand' => 'tecno', 'area' => 'jabar', 'row_hash' => 'tm-iso-tecno', 'dealer_name' => 'TECNO STORE', 'region' => 'LAMPUNG', 'status_potong_purchase' => 'BISA DI POTONG', 'telemarketing' => 'OLD TECNO', 'telemarketing_phone' => '081100000001']);
+            DataProgram::create(['brand' => 'motopad', 'area' => 'jabar', 'row_hash' => 'tm-iso-motopad', 'dealer_name' => 'MOTOPAD STORE', 'region' => 'LAMPUNG', 'status_potong_purchase' => 'BISA DI POTONG', 'telemarketing' => 'OLD MOTOPAD', 'telemarketing_phone' => '081100000002']);
+        });
+
+        // Region LAMPUNG bisa punya telemarketing berbeda untuk tecno dan motopad
+        $this->postJson('/api/telemarketing-masters', [
+            'region' => 'LAMPUNG',
+            'name' => 'TM TECNO',
+            'whatsapp' => '081300001111',
+            'is_active' => true,
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertCreated()
+            ->assertJsonPath('data.brand', 'tecno')
+            ->assertJsonPath('sync.dealers_updated', 1)
+            ->assertJsonPath('sync.data_programs_updated', 1);
+
+        // Sync tecno tidak menyentuh dealer / data_program motopad
+        $this->assertDatabaseHas('dealers', ['company_id' => 2, 'kode_bt' => 'T-001', 'telemarketing' => 'TM TECNO', 'telemarketing_phone' => '081300001111']);
+        $this->assertDatabaseHas('dealers', ['company_id' => 2, 'kode_bt' => 'M-001', 'telemarketing' => 'OLD MOTOPAD', 'telemarketing_phone' => '081100000002']);
+        $this->assertDatabaseHas('data_programs', ['company_id' => 2, 'row_hash' => 'tm-iso-tecno', 'telemarketing' => 'TM TECNO']);
+        $this->assertDatabaseHas('data_programs', ['company_id' => 2, 'row_hash' => 'tm-iso-motopad', 'telemarketing' => 'OLD MOTOPAD']);
+
+        $this->postJson('/api/telemarketing-masters', [
+            'region' => 'LAMPUNG',
+            'name' => 'TM MOTOPAD',
+            'whatsapp' => '081300002222',
+            'is_active' => true,
+        ], ['X-Company' => 'msi', 'X-Brand' => 'motopad'])
+            ->assertCreated()
+            ->assertJsonPath('data.brand', 'motopad')
+            ->assertJsonPath('sync.dealers_updated', 1)
+            ->assertJsonPath('sync.data_programs_updated', 1);
+
+        $this->assertDatabaseHas('dealers', ['company_id' => 2, 'kode_bt' => 'M-001', 'telemarketing' => 'TM MOTOPAD', 'telemarketing_phone' => '081300002222']);
+        $this->assertDatabaseHas('dealers', ['company_id' => 2, 'kode_bt' => 'T-001', 'telemarketing' => 'TM TECNO', 'telemarketing_phone' => '081300001111']);
+
+        // List & export terisolasi per brand
+        $this->getJson('/api/telemarketing-masters', ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'TM TECNO');
+
+        $this->getJson('/api/telemarketing-masters', ['X-Company' => 'msi', 'X-Brand' => 'motopad'])
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'TM MOTOPAD');
+
+        $motopadRows = $this->downloadedSpreadsheetRows(
+            $this->get('/api/telemarketing-masters/export?company=msi&brand=motopad')->assertOk()
+        );
+        $this->assertSame([
+            ['REGION', 'NAMA TELEMARKETING', 'NO WHATSAPP', 'STATUS'],
+            ['LAMPUNG', 'TM MOTOPAD', '081300002222', 'Aktif'],
+        ], $motopadRows);
+
+        // TelemarketingContact::forRegion & Dealer::defaultTelemarketingForRegion mengikuti brand
+        $this->msi(function (): void {
+            $this->assertSame('TM TECNO', TelemarketingContact::forRegion('LAMPUNG', 'tecno')?->name);
+            $this->assertSame('TM MOTOPAD', TelemarketingContact::forRegion('LAMPUNG', 'motopad')?->name);
+            $this->assertSame('TM TECNO', Dealer::defaultTelemarketingForRegion('LAMPUNG', 'tecno')['telemarketing'] ?? null);
+            $this->assertSame('TM MOTOPAD', Dealer::defaultTelemarketingForRegion('LAMPUNG', 'motopad')['telemarketing'] ?? null);
+        });
     }
 }

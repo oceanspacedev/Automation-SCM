@@ -845,6 +845,7 @@ class ProgramApprovalHistoryTest extends TestCase
                 'is_active' => true,
             ]);
             ArContact::create([
+                'brand' => 'tecno',
                 'area' => 'jabar',
                 'regions' => ['JAWA BARAT'],
                 'name' => 'Staff AR MSI',
@@ -947,6 +948,7 @@ class ProgramApprovalHistoryTest extends TestCase
 
         app(CompanyContext::class)->run(2, function (): void {
             ArContact::create([
+                'brand' => 'tecno',
                 'area' => 'jabar',
                 'regions' => ['BENGKULU', 'JAMBI', 'KEPULAUAN BANGKA BELITUNG', 'LAMPUNG', 'SUMATERA SELATAN'],
                 'name' => 'Dewi Ernawati',
@@ -954,6 +956,7 @@ class ProgramApprovalHistoryTest extends TestCase
                 'is_active' => true,
             ]);
             ArContact::create([
+                'brand' => 'tecno',
                 'area' => 'jabar',
                 'regions' => ['RIAU', 'SUMATERA BARAT'],
                 'name' => 'Jenyver Mulidawati',
@@ -961,6 +964,7 @@ class ProgramApprovalHistoryTest extends TestCase
                 'is_active' => true,
             ]);
             ArContact::create([
+                'brand' => 'tecno',
                 'area' => 'jabar',
                 'regions' => ['HEAD OFFICE', 'JAWA BARAT', 'JAWA TENGAH', 'JAWA TIMUR'],
                 'name' => 'TUNISA',
@@ -1002,5 +1006,95 @@ class ProgramApprovalHistoryTest extends TestCase
         $this->assertSame('Dewi Ernawati', $arStepPerson('JACK CELL'));
         $this->assertSame('Jenyver Mulidawati', $arStepPerson('RIAU CELL'));
         $this->assertSame('TUNISA', $arStepPerson('BANDUNG CELL'));
+    }
+
+    public function test_cv_top_motopad_uses_msi_approval_flow_while_realme_keeps_legacy_flow(): void
+    {
+        $motopadHeaders = ['X-Company' => 'top', 'X-Area' => 'jabar', 'X-Brand' => 'motopad'];
+        $realmeHeaders = ['X-Company' => 'top', 'X-Area' => 'jabar', 'X-Brand' => 'realme'];
+
+        TeamContact::create(['team' => TeamContact::TAX, 'name' => 'Tim Pajak Test', 'whatsapp' => '081200000010', 'is_active' => true]);
+        TeamContact::create(['team' => TeamContact::SCM, 'name' => 'Tim SCM Test', 'whatsapp' => '081200000011', 'is_active' => true]);
+        TeamContact::create(['team' => TeamContact::SCM_MANAGER, 'name' => 'Manager SCM Test', 'whatsapp' => '081200000012', 'is_active' => true]);
+        TeamContact::create(['team' => TeamContact::AP, 'name' => 'Tim AP Test', 'whatsapp' => '081200000013', 'is_active' => true]);
+        ArContact::create(['area' => 'nasional', 'name' => 'DINA', 'whatsapp' => '08999395939', 'is_active' => true]);
+        ArContact::create(['area' => 'jabar', 'name' => 'KIKI', 'whatsapp' => '081200000014', 'is_active' => true]);
+
+        $motopadRow = $this->dataProgram([
+            'brand' => 'motopad',
+            'region' => 'JABODETABEK',
+            'dealer_name' => 'TOKO MOTOPAD CV TOP',
+            'kode_bt' => '320.999',
+            'program_name' => 'August 2026 Key Model Sell Through Program',
+            'tf_status' => 'POTONG',
+            'net_pay' => 977477,
+            'tax_notified_at' => now(),
+        ], 'dp_motopad_cv_top_flow');
+
+        $realmeRow = $this->dataProgram([
+            'brand' => 'realme',
+            'region' => 'BIG BANDUNG',
+            'dealer_name' => 'TOKO REALME CV TOP',
+            'kode_bt' => 'BT09999',
+            'program_name' => 'PROGRAM DSA AGUSTUS 2026',
+            'net_pay' => 500000,
+        ], 'dp_realme_cv_top_legacy');
+
+        // 1. Motopad CV TOP memakai urutan 10 langkah MSI & stages MSI (termasuk tax_rejected, tanpa waiting_telemarketing)
+        $motopadRes = $this->getJson('/api/data-program/approval-history', $motopadHeaders)->assertOk();
+        $this->assertArrayHasKey('tax_rejected', $motopadRes->json('stages'));
+        $this->assertArrayNotHasKey('waiting_telemarketing', $motopadRes->json('stages'));
+        $this->assertSame(1, $motopadRes->json('counts.waiting_tax'));
+
+        $motopadItem = $motopadRes->json('data.0');
+        $this->assertSame('waiting_tax', $motopadItem['stage']);
+        $this->assertSame('Menunggu Tim Pajak', $motopadItem['stage_label']);
+        $this->assertSame(
+            ['ready', 'approval', 'tax', 'tax_check', 'scm_cut', 'ar', 'cut', 'scm_manager_cut', 'telemarketing_cut', 'ap'],
+            array_column($motopadItem['steps'], 'key')
+        );
+        $this->assertSame('DINA', collect($motopadItem['steps'])->firstWhere('key', 'cut')['person']);
+
+        // 2. Tolak Tim Pajak & ajukan ulang berfungsi pada Motopad CV TOP
+        $this->confirm($motopadRow->fresh(), 'pajak', [
+            'action' => 'tolak_pajak',
+            'alasan_tolak' => 'Nominal PPh tidak sesuai',
+        ])->assertOk();
+        $this->assertSame(DataProgram::TAX_REJECTED, $motopadRow->fresh()->status_potong_purchase);
+
+        $this->postJson("/api/data-program/{$motopadRow->id}/send-wa-tax", [], $motopadHeaders)->assertOk();
+        $this->assertSame('BISA DI POTONG', $motopadRow->fresh()->status_potong_purchase);
+
+        // 3. Tim Pajak menyetujui -> otomatis diteruskan ke SCM & AR (DINA)
+        $this->confirm($motopadRow->fresh(), 'pajak', [
+            'action' => 'cek_pajak',
+            'cek_ppn' => 'OK',
+            'cek_pajak_tarif' => '2252',
+            'selisih' => '0',
+            'note_pph' => 'OK',
+        ])->assertOk();
+        $this->assertSame('DEALER SETUJU (PROSES AR)', $motopadRow->fresh()->status_potong_ar);
+
+        // 4. AR memotong dengan No. Referensi CN -> otomatis info Manager SCM, Telemarketing, dan Tim AP
+        $this->confirm($motopadRow->fresh(), 'ar', [
+            'action' => 'potong',
+            'no_pembayaran' => 'CN-MOTOPAD-001',
+        ])->assertOk();
+        $this->assertSame('CN-MOTOPAD-001', $motopadRow->fresh()->msi_no_referensi_cn);
+        $this->assertSame('SUDAH POTONG', $motopadRow->fresh()->status_potong_purchase);
+
+        // 5. Realme CV TOP tetap memakai alur lama (stages punya waiting_telemarketing, tidak ada tax_rejected, dan menolak tolak_pajak)
+        $realmeRes = $this->getJson('/api/data-program/approval-history', $realmeHeaders)->assertOk();
+        $this->assertArrayHasKey('waiting_telemarketing', $realmeRes->json('stages'));
+        $this->assertArrayNotHasKey('tax_rejected', $realmeRes->json('stages'));
+
+        $realmeItem = $realmeRes->json('data.0');
+        $this->assertContains('telemarketing', array_column($realmeItem['steps'], 'key'));
+        $this->assertSame('KIKI', collect($realmeItem['steps'])->firstWhere('key', 'cut')['person']);
+
+        $this->confirm($realmeRow->fresh(), 'pajak', [
+            'action' => 'tolak_pajak',
+            'alasan_tolak' => 'Seharusnya ditolak 403',
+        ])->assertStatus(403);
     }
 }

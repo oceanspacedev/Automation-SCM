@@ -7,14 +7,16 @@
       <span class="text-gray-800">Master AR</span>
     </div>
 
+    <BrandTabs v-if="isMsi" />
+
     <!-- Header Page -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
-        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Master AR</h1>
+        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Master AR{{ isMsi ? ` ${brand.name}` : '' }}</h1>
         <p class="text-xs text-gray-500 mt-0.5">
           {{ isMsi
-            ? 'Penerima WhatsApp klaim yang disetujui. Atur pembagian region per staff AR.'
-            : 'Penerima WhatsApp klaim yang disetujui dealer, satu per area.' }}
+            ? `Penerima WhatsApp klaim ${brand.name} yang disetujui. Atur pembagian region per staff AR.`
+            : 'Penerima WhatsApp klaim yang disetujui dealer, satu per area (Jawa Barat, Jawa Tengah, dan Nasional untuk Motopad).' }}
         </p>
       </div>
 
@@ -269,6 +271,9 @@
                 {{ option.label }}{{ option.taken ? ' (sudah ada AR)' : '' }}
               </option>
             </select>
+            <p v-if="formData.area === 'nasional'" class="mt-1.5 text-[11px] text-gray-500 dark:text-slate-400">
+              Khusus brand Motopad CV TOP (Jawa Barat & Jawa Tengah khusus Realme).
+            </p>
           </div>
 
           <!-- MSI: Area dropdown hanya muncul jika perusahaan punya > 1 area -->
@@ -544,10 +549,13 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import axios from 'axios';
+import BrandTabs from '@/components/BrandTabs.vue';
 import { notify } from '@/composables/useNotify';
-import { AREAS } from '@/composables/useArea';
+import { MASTER_AREAS as AREAS } from '@/composables/useArea';
+import { useBrands } from '@/composables/useBrands';
 import { companySlug } from '@/composables/useCompany';
 import { useAuth } from '@/composables/useAuth';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
@@ -563,6 +571,8 @@ import {
 } from 'lucide-vue-next';
 
 const isMsi = companySlug === 'msi';
+const route = useRoute();
+const { brand } = useBrands();
 const { canEdit, canCreate, canDelete } = useAuth();
 
 const contacts = ref([]);
@@ -886,6 +896,18 @@ const executeDelete = async () => {
     isDeleting.value = false;
   }
 };
+
+watch(
+  () => route.params.brand,
+  (nextBrand, prevBrand) => {
+    if (isMsi && nextBrand !== prevBrand) {
+      closeModal();
+      contactToDelete.value = null;
+      regionSearch.value = '';
+      fetchData();
+    }
+  }
+);
 
 onMounted(() => {
   fetchData();

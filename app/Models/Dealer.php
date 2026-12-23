@@ -160,6 +160,7 @@ class Dealer extends Model
         $npwpType = strtoupper(trim((string) $this->npwp_type));
 
         return match (true) {
+            str_contains($npwpType, 'PP.55'), str_contains($npwpType, 'PP 55'), str_contains($npwpType, 'PP55') => false,
             str_contains($npwpType, 'NON') => false,
             str_contains($npwpType, 'PKP'), $npwpType === 'BADAN' => true,
             $npwpType === 'PRIBADI' => false,
@@ -173,9 +174,9 @@ class Dealer extends Model
      *
      * @return array{telemarketing: string, telemarketing_phone: ?string}|null
      */
-    public static function defaultTelemarketingForRegion(?string $region): ?array
+    public static function defaultTelemarketingForRegion(?string $region, ?string $brand = null): ?array
     {
-        if (! Brand::usesMsiStyle()) {
+        if (! Brand::usesMsiStyle($brand)) {
             return null;
         }
 
@@ -184,7 +185,7 @@ class Dealer extends Model
             return null;
         }
 
-        $master = TelemarketingContact::forRegion($region);
+        $master = TelemarketingContact::forRegion($region, $brand);
         if ($master !== null) {
             return [
                 'telemarketing' => $master->name,
@@ -192,7 +193,9 @@ class Dealer extends Model
             ];
         }
 
+        $contactBrand = TelemarketingContact::resolveBrand($brand);
         $rows = static::withoutGlobalScopes(['area', 'brand'])
+            ->when($contactBrand !== '', fn ($q) => $q->where('brand', $contactBrand))
             ->where('region', $region)
             ->whereNotNull('telemarketing')
             ->where('telemarketing', '!=', '')
@@ -231,13 +234,15 @@ class Dealer extends Model
      * Fill missing telemarketing names on dealers using the dominant filled telemarketing of each region
      * within the active company context.
      */
-    public static function fillMissingTelemarketingByRegion(?string $onlyRegion = null): int
+    public static function fillMissingTelemarketingByRegion(?string $onlyRegion = null, ?string $brand = null): int
     {
-        if (! Brand::usesMsiStyle()) {
+        if (! Brand::usesMsiStyle($brand)) {
             return 0;
         }
 
+        $contactBrand = TelemarketingContact::resolveBrand($brand);
         $regionQuery = static::withoutGlobalScopes(['area', 'brand'])
+            ->when($contactBrand !== '', fn ($q) => $q->where('brand', $contactBrand))
             ->whereNotNull('region')
             ->where('region', '!=', '')
             ->where('region', '!=', '-')
@@ -258,12 +263,13 @@ class Dealer extends Model
 
         $updated = 0;
         foreach ($targetRegions as $region) {
-            $resolved = static::defaultTelemarketingForRegion($region);
+            $resolved = static::defaultTelemarketingForRegion($region, $brand);
             if ($resolved === null) {
                 continue;
             }
 
             $updated += static::withoutGlobalScopes(['area', 'brand'])
+                ->when($contactBrand !== '', fn ($q) => $q->where('brand', $contactBrand))
                 ->where('region', $region)
                 ->where(function ($q): void {
                     $q->whereNull('telemarketing')
@@ -276,6 +282,7 @@ class Dealer extends Model
 
             if ($resolved['telemarketing_phone'] !== null) {
                 static::withoutGlobalScopes(['area', 'brand'])
+                    ->when($contactBrand !== '', fn ($q) => $q->where('brand', $contactBrand))
                     ->where('region', $region)
                     ->where('telemarketing', $resolved['telemarketing'])
                     ->where(function ($q): void {

@@ -1059,8 +1059,8 @@ class ProgramReconciliationService
 
         $wp = strtoupper(trim((string) ($dataProgram->wajib_pajak ?? '')));
 
-        // 1. Explicit NON-PKP overrides (e.g. BADAN NON, BADAN NON PKP, NON)
-        if (str_contains($wp, 'NON')) {
+        // 1. Explicit NON-PKP & PP.55 (PPN 0%) overrides (e.g. BADAN NON, BADAN NON PKP, BADAN PP.55, PKP PP.55, NON)
+        if (str_contains($wp, 'NON') || str_contains($wp, 'PP.55') || str_contains($wp, 'PP 55') || str_contains($wp, 'PP55')) {
             return false;
         }
 
@@ -1322,7 +1322,10 @@ class ProgramReconciliationService
         }
 
         $isPkp = $this->isPkp($dataProgram, $sub);
-        $requireAgr = (int) ($dataProgram->company_id ?: $sub->company_id ?: app(CompanyContext::class)->id()) === 1;
+        $requireAgr = Brand::requiresAgreement(
+            $dataProgram->brand ?: $sub->brand,
+            (int) ($dataProgram->company_id ?: $sub->company_id ?: app(CompanyContext::class)->id())
+        );
         if ($isPkp && $hasFaktur) {
             $fakturComparison = $this->compareFakturForSubmission($dataProgram, $sub);
             if ($fakturComparison['evaluated']) {
@@ -1670,9 +1673,12 @@ class ProgramReconciliationService
         }
 
         // 4. Missing Documents Summary based on PKP status
-        // PKP (Badan & Pribadi PKP) requires CN and FAKTUR (plus AGR in CV TOP; optional in MSI).
-        // NON-PKP requires CN (plus AGR in CV TOP; Faktur Pajak is not required).
-        $requireAgr = (int) ($dataProgram->company_id ?: $submission->company_id ?: app(CompanyContext::class)->id()) === 1;
+        // PKP (Badan & Pribadi PKP) requires CN and FAKTUR (plus AGR in CV TOP Realme; optional in MSI & Motopad).
+        // NON-PKP requires CN (plus AGR in CV TOP Realme; Faktur Pajak is not required).
+        $requireAgr = Brand::requiresAgreement(
+            $dataProgram->brand ?: $submission->brand,
+            (int) ($dataProgram->company_id ?: $submission->company_id ?: app(CompanyContext::class)->id())
+        );
         $missingDocs = [];
         if (! $hasCn) {
             $missingDocs[] = 'CN';
@@ -1816,7 +1822,7 @@ class ProgramReconciliationService
         $dataProgram->match_note = $keterangan;
 
         // Salin tanggal pengisian form (KET TGL STATUS) serta data Bank, No. Rekening, Nama Pemilik Rekening & KTP dari Form Program MSI (walau status masih belum bisa potong)
-        $isMsi = (int) ($dataProgram->company_id ?: $submission->company_id ?: app(CompanyContext::class)->id()) !== 1;
+        $isMsi = $dataProgram->usesMsiFlow();
         if ($isMsi) {
             if ($force || DataProgram::isBlankReference($dataProgram->msi_ket_tgl_status)) {
                 $dataProgram->msi_ket_tgl_status = $this->resolveMsiSubmissionDate($submission);
@@ -1891,6 +1897,7 @@ class ProgramReconciliationService
             'selisih' => $reportedSelisih,
             'is_financial_match' => $hasFinancialMatch,
             'is_faktur_match' => $hasFakturMatch,
+            'requires_agreement' => $requireAgr,
             'faktur_comparison' => $fakturComparison,
             'log_id' => $log->id,
             'match_status' => $matchLogStatus,

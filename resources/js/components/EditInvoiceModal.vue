@@ -79,6 +79,7 @@
                       <option value="NON PKP" />
                       <option value="PKP PRIBADI" />
                       <option value="NON PKP BADAN" />
+                      <option value="PKP PP.55" />
                       <option value="BONUS" />
                       <option value="REFUND" />
                       <option value="BADAN" />
@@ -99,6 +100,7 @@
                       <option value="BADAN" />
                       <option value="PRIBADI" />
                       <option value="BADAN NON" />
+                      <option value="PP.55" />
                       <option value="BONUS" />
                       <option value="REFUND" />
                     </datalist>
@@ -296,6 +298,7 @@ const taxPresets = [
   { value: 'NON PKP', label: 'NON PKP (2,5%)', npwp_type: 'NON PKP', pph_type: 'PRIBADI', hint: 'DPP tanpa PPN - PPh 21 2,5%' },
   { value: 'PKP PRIBADI', label: 'PKP PRIBADI (2,5%)', npwp_type: 'PKP PRIBADI', pph_type: 'PRIBADI', hint: 'DPP + PPN 12% - PPh 21 2,5%' },
   { value: 'NON PKP BADAN', label: 'NON PKP BADAN (2%)', npwp_type: 'NON PKP BADAN', pph_type: 'BADAN NON', hint: 'DPP tanpa PPN - PPh 23 2%' },
+  { value: 'PKP PP.55', label: 'PKP PP.55 (0,5%)', npwp_type: 'PKP PP.55', pph_type: 'PP.55', hint: 'DPP tanpa PPN - PPh Final 0,5%' },
   { value: 'BONUS', label: 'BONUS (15%)', npwp_type: 'BONUS', pph_type: 'BONUS', hint: 'DPP = Gross tanpa PPN - PPh 23 15%' },
   { value: 'REFUND', label: 'REFUND (0%)', npwp_type: 'REFUND', pph_type: 'REFUND', hint: 'Bebas pajak (0%)' },
 ];
@@ -374,14 +377,21 @@ watch(
   { immediate: true }
 );
 
+const isPp55Tax = (npwpType, pphType = '') => {
+  const combined = `${String(npwpType || '').trim().toUpperCase()} ${String(pphType || '').trim().toUpperCase()}`;
+  return combined.includes('PP.55') || combined.includes('PP 55') || combined.includes('PP55') || combined.includes('PPH FINAL');
+};
+
 const isActivePreset = (preset) => {
   const npwp = String(form.npwp_type || '').trim().toUpperCase();
+  if (preset.value === 'PKP PP.55') return isPp55Tax(npwp, form.pph_type);
   return npwp === preset.value;
 };
 
 const resolvePphRate = (pphType) => {
   const t = String(pphType || '').trim().toUpperCase();
   if (['REFUND', '0%', '0'].includes(t)) return 0;
+  if (['PP.55', 'PP 55', 'PP55', 'PKP PP.55', 'PKP PP 55', 'PKP PP55', 'BADAN PP.55', 'BADAN PP 55', 'BADAN PP55', 'PPH FINAL', 'PPH FINAL 0,5%', 'PPH FINAL 0.5%', '0.5%', '0,5%', '0.005', '0,005'].includes(t)) return 0.005;
   if (['BADAN', 'BADAN NON', 'NON PKP BADAN', 'BADAN NON PKP', 'PPH 23 2%', '2%', '2', '0.02', '0,02'].includes(t)) return 0.02;
   if (['BONUS', 'PPH 23 15%', '15%', '15', '0.15', '0,15'].includes(t)) return 0.15;
   return 0.025;
@@ -391,6 +401,7 @@ const isDppLainEligible = (npwpType, pphType) => {
   const npwp = String(npwpType || '').trim().toUpperCase();
   const pph = String(pphType || '').trim().toUpperCase();
   if (['BONUS', 'REFUND'].includes(npwp) || ['BONUS', 'REFUND'].includes(pph)) return false;
+  if (isPp55Tax(npwp, pph)) return false;
   if (npwp.includes('NON PKP') || npwp.includes('NON-PKP') || npwp.includes('NON NPWP') || npwp.includes('BADAN NON') || npwp === 'NON') return false;
   const pphNonPkp = pph.includes('NON PKP') || pph.includes('NON-PKP') || pph.includes('NON NPWP') || pph.includes('BADAN NON') || pph === 'NON';
   if (npwp.includes('BADAN') || npwp.includes('PKP')) return true;
@@ -418,6 +429,7 @@ const recalculateTaxes = () => {
     pphRate = 0.15;
     dpp = support;
   } else {
+    if (isPp55Tax(npwp, pphType)) pphRate = 0.005;
     dpp = Math.round(support / 1.11);
   }
 

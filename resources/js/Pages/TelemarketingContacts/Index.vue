@@ -7,12 +7,16 @@
       <span class="text-gray-800">Master Telemarketing</span>
     </div>
 
+    <BrandTabs v-if="isMsi" />
+
     <!-- Header Page -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
-        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Master Telemarketing</h1>
+        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">Master Telemarketing{{ isMsi ? ` ${brand.name}` : '' }}</h1>
         <p class="text-xs text-gray-500 mt-0.5">
-          Kontak WhatsApp telemarketing per region. Perubahan otomatis menyinkronkan Master Dealer, Data Program aktif, dan akun User Telemarketing.
+          {{ isMsi
+            ? `Kontak WhatsApp telemarketing ${brand.name} per region. Perubahan otomatis menyinkronkan Master Dealer, Data Program aktif, dan akun User Telemarketing.`
+            : 'Kontak WhatsApp telemarketing per region. Perubahan otomatis menyinkronkan Master Dealer, Data Program aktif, dan akun User Telemarketing.' }}
         </p>
       </div>
 
@@ -378,11 +382,15 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import axios from 'axios';
+import BrandTabs from '@/components/BrandTabs.vue';
 import { notify } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
+import { useBrands } from '@/composables/useBrands';
+import { companySlug } from '@/composables/useCompany';
 import { downloadExport } from '@/lib/download';
 import {
   ChevronRight as ChevronRightIcon,
@@ -392,6 +400,9 @@ import {
   Trash2 as Trash2Icon,
 } from 'lucide-vue-next';
 
+const isMsi = companySlug === 'msi';
+const route = useRoute();
+const { brand } = useBrands();
 const { canEdit, canCreate, canDelete } = useAuth();
 
 const contacts = ref([]);
@@ -574,6 +585,18 @@ const executeDelete = async () => {
     isDeleting.value = false;
   }
 };
+
+watch(
+  () => route.params.brand,
+  (nextBrand, prevBrand) => {
+    if (isMsi && nextBrand !== prevBrand) {
+      isModalOpen.value = false;
+      isImportModalOpen.value = false;
+      contactToDelete.value = null;
+      fetchData();
+    }
+  }
+);
 
 onMounted(fetchData);
 </script>

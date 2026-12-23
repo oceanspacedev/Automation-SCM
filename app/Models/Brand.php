@@ -38,11 +38,13 @@ class Brand extends Model
     public const MSI_STYLE_BRANDS = ['motopad'];
 
     /**
-     * Whether the active company + brand uses the MSI workflow & layout (all PT MSI brands + MOTOPAD on CV TOP).
+     * Whether the active (or specified) company + brand uses the MSI workflow & layout
+     * (all PT MSI brands + MOTOPAD on CV TOP).
      */
-    public static function usesMsiStyle(?string $brand = null): bool
+    public static function usesMsiStyle(?string $brand = null, ?int $companyId = null): bool
     {
-        if (! app(CompanyContext::class)->isLegacy()) {
+        $resolvedCompanyId = $companyId ?? app(CompanyContext::class)->id();
+        if ($resolvedCompanyId !== 1) {
             return true;
         }
 
@@ -51,6 +53,25 @@ class Brand extends Model
             : strtolower(trim((string) app(BrandContext::class)->current()));
 
         return in_array($resolved, self::MSI_STYLE_BRANDS, true);
+    }
+
+    /**
+     * Whether Agreement is mandatory for a brand & company.
+     * Agreement is optional on all PT MSI brands and on Motopad (both PT MSI and CV TOP),
+     * and remains required only on legacy CV TOP brands (e.g. Realme).
+     */
+    public static function requiresAgreement(?string $brand = null, ?int $companyId = null): bool
+    {
+        $resolvedCompanyId = $companyId ?: app(CompanyContext::class)->id();
+        if ($resolvedCompanyId !== 1) {
+            return false;
+        }
+
+        $resolvedBrand = $brand !== null && trim($brand) !== ''
+            ? strtolower(trim($brand))
+            : strtolower(trim((string) app(BrandContext::class)->current()));
+
+        return ! in_array($resolvedBrand, self::MSI_STYLE_BRANDS, true);
     }
 
     /**

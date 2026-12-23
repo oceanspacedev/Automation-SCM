@@ -5,6 +5,8 @@ namespace App\Models;
 use App\Area;
 use App\Models\Concerns\BelongsToArea;
 use App\Models\Concerns\BelongsToCompany;
+use App\Services\BrandContext;
+use App\Services\CompanyContext;
 use Database\Factories\ArContactFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -84,6 +86,24 @@ class ArContact extends Model
     }
 
     /**
+     * Brand value stored on an AR contact: empty string for CV TOP (shared),
+     * or normalized brand slug for PT MSI (isolated per brand).
+     */
+    public static function resolveBrand(?string $explicitBrand = null, ?int $companyId = null): string
+    {
+        $resolvedCompanyId = $companyId ?? app(CompanyContext::class)->id();
+        if ($resolvedCompanyId === 1) {
+            return '';
+        }
+
+        if ($explicitBrand !== null && trim($explicitBrand) !== '') {
+            return strtolower(trim($explicitBrand));
+        }
+
+        return strtolower(trim(app(BrandContext::class)->resolve()));
+    }
+
+    /**
      * The active AR for an area and optional region(s):
      * 1) Active AR explicitly assigned to one of the given regions (exact match, then BIG-prefix-tolerant match).
      * 2) Active catch-all AR for the area (regions is null / empty).
@@ -91,7 +111,9 @@ class ArContact extends Model
      */
     public static function forArea(Area $area, ?string ...$regions): ?self
     {
+        $contactBrand = self::resolveBrand();
         $contacts = static::withoutGlobalScope('area')
+            ->when($contactBrand !== '', fn ($query) => $query->where('brand', $contactBrand))
             ->where('area', $area->value)
             ->where('is_active', true)
             ->orderBy('id')
@@ -145,5 +167,73 @@ class ArContact extends Model
         }
 
         return $contacts->first(fn (self $contact): bool => $contact->handlesAllRegions()) ?? $contacts->first();
+    }
+
+    /**
+     * Resolve the active AR for a DataProgram or ProgramSubmission record, taking brand into account:
+     * - PT MSI: match by region within the company's Nasional area.
+     * - CV TOP Realme: Jawa Barat → AR Jawa Barat, Jawa Tengah → AR Jawa Tengah.
+     * - CV TOP Motopad: always uses AR Nasional (Jawa Barat & Jawa Tengah are strictly for Realme).
+     */
+    public static function forRecord(Area $area, ?string $brand = null, ?string ...$regions): ?self
+    {
+        if (self::usesCvTopNationalRouting($brand)) {
+            $contacts = static::withoutGlobalScope('area')
+                ->where('area', Region::NATIONAL_AREA)
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->get();
+
+            return self::matchFromCollection($contacts, ...$regions);
+        }
+
+        $contactBrand = self::resolveBrand($brand);
+        $contacts = static::withoutGlobalScope('area')
+            ->when($contactBrand !== '', fn ($query) => $query->where('brand', $contactBrand))
+            ->where('area', $area->value)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get();
+
+        return self::matchFromCollection($contacts, ...$regions);
+    }
+
+    /**
+     * Resolve the active AR from a preloaded map of contacts grouped by area.
+     *
+     * @param  Collection<string, Collection<int, self>>  $contactsByArea
+     */
+    public static function matchForRecord(
+        Collection $contactsByArea,
+        string $area,
+        ?string $brand = null,
+        ?string ...$regions,
+    ): ?self {
+        $targetArea = self::usesCvTopNationalRouting($brand)
+            ? Region::NATIONAL_AREA
+            : $area;
+
+        $contacts = $contactsByArea->get($targetArea);
+        if ($contacts === null) {
+            return null;
+        }
+
+        $contactBrand = self::resolveBrand($brand);
+        if ($contactBrand !== '') {
+            $contacts = $contacts->where('brand', $contactBrand)->values();
+        }
+
+        return self::matchFromCollection($contacts, ...$regions);
+    }
+
+    /**
+     * Whether a record uses CV TOP's Motopad Nasional AR bucket.
+     */
+    private static function usesCvTopNationalRouting(?string $brand): bool
+    {
+        return app(CompanyContext::class)->isLegacy()
+            && $brand !== null
+            && trim($brand) !== ''
+            && Brand::usesMsiStyle($brand);
     }
 }

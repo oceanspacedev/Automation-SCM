@@ -99,6 +99,15 @@ class DataProgram extends Model
     }
 
     /**
+     * Whether this Data Program row follows the MSI workflow & approval flow
+     * (all PT MSI rows, plus Motopad rows under CV TOP).
+     */
+    public function usesMsiFlow(): bool
+    {
+        return Brand::usesMsiStyle($this->brand, $this->company_id ? (int) $this->company_id : null);
+    }
+
+    /**
      * Tgl Input is the day the No PO/SJ came in: today when the number is filled or changed (unless a Tgl Input is set
      * with it), and with $whenMissing also when a row with a number has no Tgl Input yet (e.g. the same number imported
      * again after the dates were moved to Tgl Share CN).
@@ -240,7 +249,36 @@ class DataProgram extends Model
     }
 
     /**
-     * Resolve an MSI tax category (PKP, NON PKP, PKP PRIBADI, NON PKP BADAN, BONUS, REFUND) to its canonical
+     * Explicit tax category strings accepted in MSI Remark II cells.
+     *
+     * @var list<string>
+     */
+    public const MSI_TAX_REMARKS = [
+        'PKP',
+        'NON PKP',
+        'NON-PKP',
+        'PKP PRIBADI',
+        'PRIBADI PKP',
+        'NON PKP BADAN',
+        'NON-PKP BADAN',
+        'BADAN NON PKP',
+        'PKP PP.55',
+        'PKP PP 55',
+        'PKP PP55',
+        'PP.55',
+        'PP 55',
+        'PP55',
+        'BONUS',
+        'REFUND',
+    ];
+
+    public static function isMsiTaxRemark(?string $value): bool
+    {
+        return in_array(strtoupper(trim((string) $value)), self::MSI_TAX_REMARKS, true);
+    }
+
+    /**
+     * Resolve an MSI tax category (PKP, NON PKP, PKP PRIBADI, NON PKP BADAN, PKP PP.55, BONUS, REFUND) to its canonical
      * status, PPh rate bucket, and calculator inputs.
      *
      * @return array{category: string, npwp_type: string, pph_type: string, pph_column: ?string, has_dpp: bool, has_ppn: bool}|null
@@ -254,6 +292,13 @@ class DataProgram extends Model
         if ($combined === '' || $combined === '-') {
             return null;
         }
+
+        $isPp55 = str_contains($combined, 'PP.55')
+            || str_contains($combined, 'PP 55')
+            || str_contains($combined, 'PP55')
+            || str_contains($combined, 'PPH FINAL')
+            || str_contains($second, '0,5%')
+            || str_contains($second, '0.5%');
 
         $isNonPkp = str_contains($first, 'NON PKP')
             || str_contains($first, 'NON-PKP')
@@ -277,6 +322,14 @@ class DataProgram extends Model
                 'pph_type' => 'BONUS',
                 'pph_column' => 'pph23_15',
                 'has_dpp' => false,
+                'has_ppn' => false,
+            ],
+            $isPp55 => [
+                'category' => 'PKP PP.55',
+                'npwp_type' => 'PKP PP.55',
+                'pph_type' => 'PP.55',
+                'pph_column' => 'pph_final_05',
+                'has_dpp' => true,
                 'has_ppn' => false,
             ],
             str_contains($combined, 'NON PKP BADAN') || str_contains($combined, 'NON-PKP BADAN') || str_contains($combined, 'BADAN NON PKP') || str_contains($first, 'BADAN NON') || str_contains($second, 'BADAN NON') => [
@@ -324,9 +377,9 @@ class DataProgram extends Model
     }
 
     /**
-     * Split MSI financial/PPh values across PPH 23 2%, PPH 23 15%, and PPH 21 2,5% columns based on Remark II / tax status.
+     * Split MSI financial/PPh values across PPH 23 2%, PPH 23 15%, PPH 21 2,5%, and PPH Final 0,5% columns based on Remark II / tax status.
      *
-     * @return array{status: ?string, dpp: ?float, dpp_lain: ?float, ppn: ?float, pph23_2: ?float, pph23_15: ?float, pph21: ?float}
+     * @return array{status: ?string, dpp: ?float, dpp_lain: ?float, ppn: ?float, pph23_2: ?float, pph23_15: ?float, pph21: ?float, pph_final_05: ?float}
      */
     public function msiTaxBreakdown(): array
     {
@@ -344,6 +397,7 @@ class DataProgram extends Model
                 'pph23_2' => null,
                 'pph23_15' => null,
                 'pph21' => null,
+                'pph_final_05' => null,
             ];
         }
 
@@ -357,11 +411,12 @@ class DataProgram extends Model
             'pph23_2' => $spec['pph_column'] === 'pph23_2' ? $pph : null,
             'pph23_15' => $spec['pph_column'] === 'pph23_15' ? $pph : null,
             'pph21' => $spec['pph_column'] === 'pph21' ? $pph : null,
+            'pph_final_05' => $spec['pph_column'] === 'pph_final_05' ? $pph : null,
         ];
     }
 
     /**
-     * Resolve the active MSI PPh rate label (PPH 23 2%, PPH 23 15%, or PPH 21 2,5%) and amount.
+     * Resolve the active MSI PPh rate label (PPH 23 2%, PPH 23 15%, PPH 21 2,5%, or PPH Final 0,5%) and amount.
      *
      * @return array{label: string, amount: float, rate: ?string}
      */
@@ -373,19 +428,20 @@ class DataProgram extends Model
             $breakdown['pph23_2'] !== null => ['label' => 'PPH 23 2%', 'amount' => $breakdown['pph23_2'], 'rate' => 'PPH 23 2%'],
             $breakdown['pph23_15'] !== null => ['label' => 'PPH 23 15%', 'amount' => $breakdown['pph23_15'], 'rate' => 'PPH 23 15%'],
             $breakdown['pph21'] !== null => ['label' => 'PPH 21 2,5%', 'amount' => $breakdown['pph21'], 'rate' => 'PPH 21 2,5%'],
+            $breakdown['pph_final_05'] !== null => ['label' => 'PPH Final 0,5%', 'amount' => $breakdown['pph_final_05'], 'rate' => 'PPH Final 0,5%'],
             default => ['label' => 'PPh', 'amount' => (float) ($this->nilai_pph ?? 0), 'rate' => null],
         };
     }
 
     /**
-     * Match Remark II only when it explicitly names one of the 6 tax categories (ignoring program titles stored there).
+     * Match Remark II only when it explicitly names one of the MSI tax categories (ignoring program titles stored there).
      *
      * @return array{category: string, npwp_type: string, pph_type: string, pph_column: ?string, has_dpp: bool, has_ppn: bool}|null
      */
     private function resolveRemarkTaxOnly(): ?array
     {
         $remark = strtoupper(trim((string) $this->msi_remark_ii));
-        if (! in_array($remark, ['PKP', 'NON PKP', 'NON-PKP', 'PKP PRIBADI', 'PRIBADI PKP', 'NON PKP BADAN', 'NON-PKP BADAN', 'BADAN NON PKP', 'BONUS', 'REFUND'], true)) {
+        if (! self::isMsiTaxRemark($remark)) {
             return null;
         }
 
@@ -432,11 +488,19 @@ class DataProgram extends Model
             $region = strtoupper(trim((string) ($this->region ?: $this->big_region)));
             if ($region !== '' && $region !== '-') {
                 $tmQuery = TelemarketingContact::query();
+                $contactBrand = TelemarketingContact::resolveBrand(
+                    $this->brand,
+                    $this->company_id ? (int) $this->company_id : null,
+                );
                 if ($this->company_id) {
                     $tmQuery->withoutGlobalScope('company')->where('company_id', (int) $this->company_id);
                 }
 
-                $master = $tmQuery->where('region', $region)->where('is_active', true)->first();
+                $master = $tmQuery
+                    ->when($contactBrand !== '', fn ($query) => $query->where('brand', $contactBrand))
+                    ->where('region', $region)
+                    ->where('is_active', true)
+                    ->first();
                 if ($master !== null) {
                     $name ??= $clean($master->name);
                     $phone ??= $clean($master->whatsapp);

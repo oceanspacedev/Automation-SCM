@@ -151,12 +151,13 @@ class ProgramApprovalController extends Controller
             ->groupBy('area');
 
         return function (DataProgram $row) use ($contactsByArea): ?string {
-            $contacts = $contactsByArea->get($row->area);
-            if ($contacts === null) {
-                return null;
-            }
-
-            return ArContact::matchFromCollection($contacts, $row->region, $row->big_region)?->name;
+            return ArContact::matchForRecord(
+                $contactsByArea,
+                (string) $row->area,
+                $row->brand,
+                $row->region,
+                $row->big_region,
+            )?->name;
         };
     }
 

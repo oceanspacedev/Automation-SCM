@@ -31,7 +31,7 @@ import LaravelLogsIndex from '../Pages/LaravelLogs/Index.vue';
 import DataResetIndex from '../Pages/DataReset/Index.vue';
 import { useAuth } from '../composables/useAuth';
 import { canOpenRoute, HOME_PATH } from '../lib/access';
-import { AREA_ROUTE_PATTERN, AREAS, DEFAULT_AREA } from '../composables/useArea';
+import { AREA_ROUTE_PATTERN, AREAS, DEFAULT_AREA, MASTER_AREAS, MASTER_AREA_ROUTE_PATTERN } from '../composables/useArea';
 import { BRAND_ROUTE_PATTERN, DEFAULT_BRAND } from '../composables/useBrands';
 
 /**
@@ -92,12 +92,32 @@ const routes = [
   { path: `/programs/:area(${AREA_ROUTE_PATTERN})`, redirect: `/programs/${DEFAULT_BRAND}` },
   { path: `/programs/:brand(${BRAND_ROUTE_PATTERN})`, name: 'programs.index', component: ProgramsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   { path: '/brands', name: 'brands.index', component: BrandsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
-  ...areaRoutes('/regions', 'regions.index', RegionsIndex, 'master_program'),
-  // Master AR satu halaman untuk Jawa Barat & Jawa Tengah (satu AR per area); link lama per area diarahkan ke sini
-  { path: '/ar', name: 'ar-contacts.index', component: ArContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
-  { path: `/ar/:area(${AREA_ROUTE_PATTERN})`, redirect: '/ar' },
-  // Master Telemarketing per region (MSI)
-  { path: '/telemarketing', name: 'telemarketing-contacts.index', component: TelemarketingContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+  // Master Region: di PT MSI terpisah per brand; di CV TOP tetap per area (Jawa Barat, Jawa Tengah, Nasional)
+  ...(companySlug === 'msi'
+    ? [
+        { path: '/regions', redirect: to => ({ path: `/regions/${DEFAULT_BRAND}`, query: to.query }) },
+        { path: `/regions/:area(${MASTER_AREA_ROUTE_PATTERN})`, redirect: to => ({ path: `/regions/${DEFAULT_BRAND}`, query: to.query }) },
+        { path: `/regions/:brand(${BRAND_ROUTE_PATTERN})`, name: 'regions.index', component: RegionsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+      ]
+    : [
+        { path: '/regions', redirect: to => ({ path: `/regions/${DEFAULT_AREA}`, query: to.query }) },
+        { path: `/regions/:area(${MASTER_AREA_ROUTE_PATTERN})`, name: 'regions.index', component: RegionsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+      ]),
+  // Master AR & Telemarketing: di PT MSI terpisah per brand; di CV TOP tetap satu halaman bersama
+  ...(companySlug === 'msi'
+    ? [
+        { path: '/ar', redirect: to => ({ path: `/ar/${DEFAULT_BRAND}`, query: to.query }) },
+        { path: `/ar/:area(${AREA_ROUTE_PATTERN})`, redirect: to => ({ path: `/ar/${DEFAULT_BRAND}`, query: to.query }) },
+        { path: `/ar/:brand(${BRAND_ROUTE_PATTERN})`, name: 'ar-contacts.index', component: ArContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+        { path: '/telemarketing', redirect: to => ({ path: `/telemarketing/${DEFAULT_BRAND}`, query: to.query }) },
+        { path: `/telemarketing/:brand(${BRAND_ROUTE_PATTERN})`, name: 'telemarketing-contacts.index', component: TelemarketingContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+      ]
+    : [
+        // Master AR satu halaman untuk Jawa Barat & Jawa Tengah (satu AR per area); link lama per area diarahkan ke sini
+        { path: '/ar', name: 'ar-contacts.index', component: ArContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+        { path: `/ar/:area(${AREA_ROUTE_PATTERN})`, redirect: '/ar' },
+        { path: '/telemarketing', name: 'telemarketing-contacts.index', component: TelemarketingContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+      ]),
   // Tim Pajak & SCM satu untuk semua area; link per area diarahkan ke halaman yang sama
   { path: '/tim-pajak-scm', name: 'team-contacts.index', component: TeamContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   { path: `/tim-pajak-scm/:area(${AREA_ROUTE_PATTERN})`, redirect: '/tim-pajak-scm' },
@@ -127,7 +147,8 @@ const router = createRouter({
 
 router.beforeEach(async (to, from, next) => {
   if (to.meta.requiresAuth && !to.query.company) return next({ ...to, query: { ...to.query, company: companySlug }, replace: true });
-  if (to.meta.requiresAuth && to.params.area && (!AREAS.some((a) => a.value === to.params.area) || (to.params.brand === 'motopad' && to.params.area !== DEFAULT_AREA))) {
+  const allowedAreas = to.name === 'regions.index' ? MASTER_AREAS : AREAS;
+  if (to.meta.requiresAuth && to.params.area && (!allowedAreas.some((a) => a.value === to.params.area) || (to.params.brand === 'motopad' && to.params.area !== DEFAULT_AREA))) {
     return next({ ...to, params: { ...to.params, area: DEFAULT_AREA }, replace: true });
   }
   // Public standalone routes (like customer/sales form) must proceed immediately without auth checks

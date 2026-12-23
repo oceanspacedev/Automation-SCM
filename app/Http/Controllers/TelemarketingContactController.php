@@ -31,7 +31,10 @@ class TelemarketingContactController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $brand = TelemarketingContact::resolveBrand();
+
         $dealerCounts = Dealer::withoutGlobalScopes(['area', 'brand'])
+            ->when($brand !== '', fn ($q) => $q->where('brand', $brand))
             ->whereNotNull('region')
             ->where('region', '!=', '')
             ->selectRaw('UPPER(TRIM(region)) as region_key, COUNT(*) as total')
@@ -48,11 +51,13 @@ class TelemarketingContactController extends Controller
             });
 
         $regions = Region::withoutGlobalScope('area')
+            ->when($brand !== '', fn ($q) => $q->where('brand', $brand))
             ->where('is_active', true)
             ->orderBy('name')
             ->pluck('name')
             ->merge(
                 Dealer::withoutGlobalScopes(['area', 'brand'])
+                    ->when($brand !== '', fn ($q) => $q->where('brand', $brand))
                     ->whereNotNull('region')
                     ->where('region', '!=', '')
                     ->where('region', '!=', '-')
@@ -129,7 +134,9 @@ class TelemarketingContactController extends Controller
             'skipped' => [],
         ];
 
-        DB::transaction(function () use ($rows, $headerIndex, $columns, &$summary): void {
+        $brand = TelemarketingContact::resolveBrand();
+
+        DB::transaction(function () use ($rows, $headerIndex, $columns, $brand, &$summary): void {
             foreach (array_slice($rows, $headerIndex + 1, preserve_keys: true) as $index => $row) {
                 $region = strtoupper(trim((string) ($row[$columns['region']] ?? '')));
                 $name = Str::squish((string) ($row[$columns['name']] ?? ''));
@@ -159,7 +166,10 @@ class TelemarketingContactController extends Controller
                     }
                 }
 
-                $existing = TelemarketingContact::query()->where('region', $region)->first();
+                $existing = TelemarketingContact::query()
+                    ->when($brand !== '', fn ($q) => $q->where('brand', $brand))
+                    ->where('region', $region)
+                    ->first();
                 $previousWhatsapp = $existing?->whatsapp;
                 $previousName = $existing?->name;
 
@@ -173,6 +183,7 @@ class TelemarketingContactController extends Controller
                     $summary['updated']++;
                 } else {
                     $contact = TelemarketingContact::create([
+                        'brand' => $brand,
                         'region' => $region,
                         'name' => $name,
                         'whatsapp' => $whatsapp,
@@ -230,7 +241,7 @@ class TelemarketingContactController extends Controller
         $contact = TelemarketingContact::findOrFail($id);
         $previousWhatsapp = $contact->whatsapp;
         $previousName = $contact->name;
-        $validated = $this->validateContact($request, $contact->id);
+        $validated = $this->validateContact($request, $contact->id, $contact->brand);
 
         $sync = DB::transaction(function () use ($contact, $validated, $previousWhatsapp, $previousName): array {
             $contact->update($validated);
@@ -287,7 +298,9 @@ class TelemarketingContactController extends Controller
      */
     private function filteredQuery(Request $request): Builder
     {
-        $query = TelemarketingContact::query();
+        $brand = TelemarketingContact::resolveBrand();
+        $query = TelemarketingContact::query()
+            ->when($brand !== '', fn ($q) => $q->where('brand', $brand));
 
         if ($search = trim((string) $request->input('search'))) {
             $query->where(fn ($q) => $q->where('region', 'like', "%{$search}%")
@@ -301,23 +314,26 @@ class TelemarketingContactController extends Controller
     /**
      * Validate and normalize request payload for Master Telemarketing.
      *
-     * @return array{region: string, name: string, whatsapp: string, is_active?: bool}
+     * @return array{brand: string, region: string, name: string, whatsapp: string, is_active?: bool}
      */
-    private function validateContact(Request $request, ?int $ignoreId = null): array
+    private function validateContact(Request $request, ?int $ignoreId = null, ?string $existingBrand = null): array
     {
+        $brand = TelemarketingContact::resolveBrand($existingBrand);
+
         $request->merge([
             'region' => strtoupper(trim((string) $request->input('region'))),
             'name' => Str::squish((string) $request->input('name')),
             'whatsapp' => trim((string) $request->input('whatsapp')),
         ]);
 
-        return $request->validate([
+        $validated = $request->validate([
             'region' => [
                 'required',
                 'string',
                 'max:100',
                 Rule::unique('telemarketing_contacts', 'region')
                     ->where('company_id', app(CompanyContext::class)->id())
+                    ->where('brand', $brand)
                     ->ignore($ignoreId),
             ],
             'name' => ['required', 'string', 'max:255'],
@@ -327,6 +343,10 @@ class TelemarketingContactController extends Controller
             'region.unique' => 'Region ini sudah punya kontak Telemarketing. Edit kontak region tersebut bila ingin mengganti.',
             'whatsapp.regex' => 'No WhatsApp hanya boleh berisi angka (boleh diawali +62 atau 08).',
         ]);
+
+        $validated['brand'] = $brand;
+
+        return $validated;
     }
 
     /**

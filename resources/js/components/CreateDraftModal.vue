@@ -384,6 +384,8 @@
                     >
                       <option value="BADAN">BADAN (2%)</option>
                       <option value="PRIBADI">PRIBADI (2.5%)</option>
+                      <option v-if="isMsi" value="PP.55">PP.55 (0,5%)</option>
+                      <option v-else value="BADAN PP.55">BADAN PP.55 (0,5%)</option>
                       <option value="BONUS">BONUS (15%)</option>
                     </select>
                     <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
@@ -403,6 +405,8 @@
                     >
                       <option value="BADAN">BADAN</option>
                       <option value="PRIBADI">PRIBADI</option>
+                      <option v-if="isMsi" value="PKP PP.55">PKP PP.55</option>
+                      <option v-else value="BADAN PP.55">BADAN PP.55</option>
                       <option value="NON NPWP">NON NPWP</option>
                     </select>
                     <ChevronDownIcon class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
@@ -660,13 +664,14 @@ function recalculateTaxesFromSupport() {
     return;
   }
 
-  const pphRate = form.pph_type === 'PRIBADI' ? 0.025 : (form.pph_type === 'BONUS' ? 0.15 : 0.02);
+  const isPp55 = String(form.pph_type || '').includes('PP.55') || String(form.npwp_type || '').includes('PP.55');
+  const pphRate = isPp55 ? 0.005 : (form.pph_type === 'PRIBADI' ? 0.025 : (form.pph_type === 'BONUS' ? 0.15 : 0.02));
 
   // DPP Calculation
   const dpp = form.pph_type === 'BONUS' ? support : Math.round(support / 1.11);
 
   // DPP Lain Calculation
-  const isDppLain = form.npwp_type !== 'NON NPWP' && form.pph_type !== 'BONUS';
+  const isDppLain = !isPp55 && form.npwp_type !== 'NON NPWP' && form.pph_type !== 'BONUS';
   const dppLain = isDppLain ? Math.round((dpp * 11) / 12) : 0;
 
   // PPN & PPh
@@ -693,9 +698,13 @@ function handleTaxTypeChange() {
 // When user edits DPP manually
 function handleManualDppChange() {
   const dpp = Number(form.dpp) || 0;
-  const pphRate = form.pph_type === 'PRIBADI' ? 0.025 : (form.pph_type === 'BONUS' ? 0.15 : 0.02);
+  const isPp55 = String(form.pph_type || '').includes('PP.55') || String(form.npwp_type || '').includes('PP.55');
+  const pphRate = isPp55 ? 0.005 : (form.pph_type === 'PRIBADI' ? 0.025 : (form.pph_type === 'BONUS' ? 0.15 : 0.02));
   
-  if (form.dpp_lain > 0 || (form.npwp_type !== 'NON NPWP' && form.pph_type !== 'BONUS')) {
+  if (isPp55) {
+    form.dpp_lain = 0;
+    form.ppn = 0;
+  } else if (form.dpp_lain > 0 || (form.npwp_type !== 'NON NPWP' && form.pph_type !== 'BONUS')) {
     form.dpp_lain = Math.round((dpp * 11) / 12);
     form.ppn = Math.round(form.dpp_lain * 0.12);
   }

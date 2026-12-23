@@ -7,16 +7,36 @@
       <span class="text-gray-800">Master Region</span>
     </div>
 
-    <AreaTabs />
+    <BrandTabs v-if="isMsi" />
+    <div
+      v-else
+      class="inline-flex items-center gap-1 p-1 rounded-lg border border-gray-200 bg-gray-50 text-xs"
+    >
+      <router-link
+        v-for="a in MASTER_AREAS"
+        :key="a.value"
+        :to="{ name: route.name, params: { ...route.params, area: a.value }, query: route.query }"
+        :class="[
+          'h-7 px-3 inline-flex items-center rounded-md font-medium transition whitespace-nowrap',
+          a.value === area.value
+            ? 'bg-white text-gray-900 shadow-2xs border border-gray-200'
+            : 'text-gray-500 hover:text-gray-900'
+        ]"
+      >
+        {{ a.label }}
+      </router-link>
+    </div>
 
     <!-- Header Page -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
-        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">{{ isMsi ? 'Master Region' : `Master Region ${area.label}` }}</h1>
+        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">{{ isMsi ? `Master Region ${brand.name}` : `Master Region ${area.label}` }}</h1>
         <p class="text-xs text-gray-500 mt-0.5">
           {{ isMsi
-            ? 'Daftar region PT MEDIA SELULAR INDONESIA yang muncul di form pengajuan program dan Master Dealer.'
-            : `Daftar region ${area.label} yang muncul di form pengajuan program dan Master Dealer.` }}
+            ? `Daftar region ${brand.name} (PT MEDIA SELULAR INDONESIA) yang muncul di form pengajuan program dan Master Dealer.`
+            : area.value === 'nasional'
+              ? 'Daftar region Nasional (Motopad) yang muncul di form pengajuan program, Master Dealer, dan acuan AR Nasional.'
+              : `Daftar region ${area.label} yang muncul di form pengajuan program dan Master Dealer.` }}
         </p>
       </div>
 
@@ -196,7 +216,7 @@
               type="text"
               v-model="formData.name"
               required
-              :placeholder="isMsi ? 'cth: RIAU' : 'cth: BIG SEMARANG'"
+              :placeholder="isMsi ? 'cth: RIAU' : area.value === 'nasional' ? 'cth: JABODETABEK' : 'cth: BIG SEMARANG'"
               class="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-gray-900 uppercase"
             />
           </div>
@@ -265,11 +285,13 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import axios from 'axios';
+import BrandTabs from '@/components/BrandTabs.vue';
 import { notify } from '@/composables/useNotify';
-import AreaTabs from '@/components/AreaTabs.vue';
-import { useArea } from '@/composables/useArea';
+import { MASTER_AREAS, findMasterArea } from '@/composables/useArea';
+import { useBrands } from '@/composables/useBrands';
 import { companySlug } from '@/composables/useCompany';
 import { useAuth } from '@/composables/useAuth';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
@@ -282,7 +304,9 @@ import {
   Trash2 as Trash2Icon,
 } from 'lucide-vue-next';
 
-const { area } = useArea();
+const route = useRoute();
+const area = computed(() => findMasterArea(route.params.area));
+const { brand } = useBrands();
 const isMsi = companySlug === 'msi';
 const { canEdit , canCreate, canDelete } = useAuth();
 
@@ -384,6 +408,21 @@ const executeDelete = async () => {
     isDeleting.value = false;
   }
 };
+
+watch(() => area.value.value, () => {
+  fetchRegions();
+});
+
+watch(
+  () => route.params.brand,
+  (nextBrand, prevBrand) => {
+    if (isMsi && nextBrand !== prevBrand) {
+      isModalOpen.value = false;
+      regionToDelete.value = null;
+      fetchRegions();
+    }
+  }
+);
 
 onMounted(fetchRegions);
 </script>

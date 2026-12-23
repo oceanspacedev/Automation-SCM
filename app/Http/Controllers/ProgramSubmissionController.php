@@ -178,9 +178,7 @@ class ProgramSubmissionController extends Controller
         }
 
         if (Brand::usesMsiStyle()) {
-            $regions = Region::where('is_active', true)
-                ->orderBy('name')
-                ->pluck('name')
+            $regions = Region::activeNamesFor()
                 ->merge($regions)
                 ->unique()
                 ->sort()
@@ -1134,12 +1132,7 @@ class ProgramSubmissionController extends Controller
 
         $area = $this->areaContext->resolve();
         $brand = Brand::query()->where('slug', app(BrandContext::class)->resolve())->first();
-        $regions = Region::withoutGlobalScope('area')
-            ->where('area', $area->value)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->pluck('name')
-            ->all();
+        $regions = Region::activeNamesFor($brand?->slug, $area)->all();
 
         if (Brand::usesMsiStyle($brand?->slug) && app(CompanyContext::class)->isLegacy()) {
             $dealerRegions = Dealer::withoutGlobalScope('area')

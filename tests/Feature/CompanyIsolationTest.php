@@ -305,28 +305,30 @@ class CompanyIsolationTest extends TestCase
         $this->assertSame('PPH 23 2%', $rows[0][10]);
         $this->assertSame('PPH 23 15%', $rows[0][11]);
         $this->assertSame('PPH 21 2,5%', $rows[0][12]);
+        $this->assertSame('PPH FINAL 0,5%', $rows[0][13]);
         $this->assertSame('028.061', $rows[1][0]);
         $this->assertSame('RULLY CELL', $rows[1][1]);
         $this->assertSame('A DESWAN FIRNANDO', $rows[1][3]);
         $this->assertNull($rows[1][10]);
         $this->assertNull($rows[1][11]);
         $this->assertEquals(2702.70, $rows[1][12]);
-        $this->assertSame('MARKETING SERVICE FEE TECNO RULLY CELL', $rows[1][14]);
-        $this->assertSame('12/9/2026', $rows[1][15]);
-        $this->assertSame('NON PKP', $rows[1][17]);
-        $this->assertSame('2612000101', $rows[1][21]);
-        $this->assertSame('TANGGAL FAKTUR PAJAK', $rows[0][23]);
-        $this->assertNull($rows[1][23]);
-        $this->assertSame('KETERANGAN APPROVAL', $rows[0][24]);
-        $this->assertSame('DICEK PAJAK', $rows[1][24]);
-        $this->assertSame('PO / SJ', $rows[0][26]);
-        $this->assertSame('NO TRANSAKSI', $rows[0][27]);
-        $this->assertSame('KTP', $rows[0][32]);
-        $this->assertSame('BANK', $rows[0][33]);
-        $this->assertSame('NO REKENING', $rows[0][34]);
-        $this->assertSame('NAMA PEMILIK BANK', $rows[0][35]);
-        $this->assertNull($rows[1][26]);
+        $this->assertNull($rows[1][13]);
+        $this->assertSame('MARKETING SERVICE FEE TECNO RULLY CELL', $rows[1][15]);
+        $this->assertSame('12/9/2026', $rows[1][16]);
+        $this->assertSame('NON PKP', $rows[1][18]);
+        $this->assertSame('2612000101', $rows[1][22]);
+        $this->assertSame('TANGGAL FAKTUR PAJAK', $rows[0][24]);
+        $this->assertNull($rows[1][24]);
+        $this->assertSame('KETERANGAN APPROVAL', $rows[0][25]);
+        $this->assertSame('DICEK PAJAK', $rows[1][25]);
+        $this->assertSame('PO / SJ', $rows[0][27]);
+        $this->assertSame('NO TRANSAKSI', $rows[0][28]);
+        $this->assertSame('KTP', $rows[0][33]);
+        $this->assertSame('BANK', $rows[0][34]);
+        $this->assertSame('NO REKENING', $rows[0][35]);
+        $this->assertSame('NAMA PEMILIK BANK', $rows[0][36]);
         $this->assertNull($rows[1][27]);
+        $this->assertNull($rows[1][28]);
 
         // DAY di MSI dihitung dari TANGGAL PROGRAM (msi_tanggal_program, format M/d/Y seperti 10/7/2026 -> 66 hari)
         $this->travelTo(now()->setDate(2026, 12, 12));
@@ -378,7 +380,7 @@ class CompanyIsolationTest extends TestCase
 
         $pkpExport = $this->get('/api/data-program/export?company=msi&area=jabar&brand=tecno&search=04002600540999888&format=xlsx')->assertOk();
         $pkpRows = $this->downloadedSpreadsheetRows($pkpExport);
-        $this->assertSame('11/11/2026', $pkpRows[1][23]);
+        $this->assertSame('11/11/2026', $pkpRows[1][24]);
     }
 
     public function test_msi_email_accounts_and_whatsapp_invoice_delivery_work_without_top_sender_error(): void
@@ -418,6 +420,7 @@ class CompanyIsolationTest extends TestCase
             ]);
 
             TelemarketingContact::create([
+                'brand' => 'tecno',
                 'region' => 'SUMATERA SELATAN',
                 'name' => 'TRIA LESTARI',
                 'whatsapp' => '085117763913',
@@ -498,12 +501,13 @@ class CompanyIsolationTest extends TestCase
         ]));
 
         $expectedCases = [
-            'PKP' => ['dpp' => 90090.0, 'dpp_lain' => 82583.0, 'ppn' => 9910.0, 'pph23_2' => 1802.0, 'pph23_15' => null, 'pph21' => null, 'net_pay' => 98198.0],
-            'NON PKP' => ['dpp' => 90090.0, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => null, 'pph23_15' => null, 'pph21' => 2252.0, 'net_pay' => 87838.0],
-            'PKP PRIBADI' => ['dpp' => 90090.0, 'dpp_lain' => 82583.0, 'ppn' => 9910.0, 'pph23_2' => null, 'pph23_15' => null, 'pph21' => 2252.0, 'net_pay' => 97748.0],
-            'NON PKP BADAN' => ['dpp' => 90090.0, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => 1802.0, 'pph23_15' => null, 'pph21' => null, 'net_pay' => 88288.0],
-            'BONUS' => ['dpp' => null, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => null, 'pph23_15' => 15000.0, 'pph21' => null, 'net_pay' => 85000.0],
-            'REFUND' => ['dpp' => null, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => null, 'pph23_15' => null, 'pph21' => null, 'net_pay' => 100000.0],
+            'PKP' => ['dpp' => 90090.0, 'dpp_lain' => 82583.0, 'ppn' => 9910.0, 'pph23_2' => 1802.0, 'pph23_15' => null, 'pph21' => null, 'pph_final_05' => null, 'net_pay' => 98198.0],
+            'NON PKP' => ['dpp' => 90090.0, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => null, 'pph23_15' => null, 'pph21' => 2252.0, 'pph_final_05' => null, 'net_pay' => 87838.0],
+            'PKP PRIBADI' => ['dpp' => 90090.0, 'dpp_lain' => 82583.0, 'ppn' => 9910.0, 'pph23_2' => null, 'pph23_15' => null, 'pph21' => 2252.0, 'pph_final_05' => null, 'net_pay' => 97748.0],
+            'NON PKP BADAN' => ['dpp' => 90090.0, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => 1802.0, 'pph23_15' => null, 'pph21' => null, 'pph_final_05' => null, 'net_pay' => 88288.0],
+            'PKP PP.55' => ['dpp' => 90090.0, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => null, 'pph23_15' => null, 'pph21' => null, 'pph_final_05' => 450.0, 'net_pay' => 89640.0],
+            'BONUS' => ['dpp' => null, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => null, 'pph23_15' => 15000.0, 'pph21' => null, 'pph_final_05' => null, 'net_pay' => 85000.0],
+            'REFUND' => ['dpp' => null, 'dpp_lain' => null, 'ppn' => null, 'pph23_2' => null, 'pph23_15' => null, 'pph21' => null, 'pph_final_05' => null, 'net_pay' => 100000.0],
         ];
 
         foreach ($expectedCases as $remark => $expected) {
@@ -520,6 +524,7 @@ class CompanyIsolationTest extends TestCase
             $this->assertEquals($expected['pph23_2'], $item['msi_pph23_2']);
             $this->assertEquals($expected['pph23_15'], $item['msi_pph23_15']);
             $this->assertEquals($expected['pph21'], $item['msi_pph21']);
+            $this->assertEquals($expected['pph_final_05'], $item['msi_pph_final_05']);
             $this->assertEquals($expected['net_pay'], $item['net_pay']);
         }
 

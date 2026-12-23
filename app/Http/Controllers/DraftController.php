@@ -476,7 +476,7 @@ class DraftController extends Controller
                     ];
 
                     $remarkUpper = strtoupper(trim((string) $dp->msi_remark_ii));
-                    if (in_array($remarkUpper, ['PKP', 'NON PKP', 'NON-PKP', 'PKP PRIBADI', 'PRIBADI PKP', 'NON PKP BADAN', 'NON-PKP BADAN', 'BADAN NON PKP', 'BONUS', 'REFUND'], true) && filled($draft->npwp_type)) {
+                    if (DataProgram::isMsiTaxRemark($remarkUpper) && filled($draft->npwp_type)) {
                         $dpUpdates['msi_remark_ii'] = $draft->npwp_type;
                     }
 

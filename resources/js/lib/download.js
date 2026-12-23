@@ -1,4 +1,4 @@
-import { AREA_ROUTE_PATTERN } from '@/composables/useArea';
+import { MASTER_AREA_ROUTE_PATTERN } from '@/composables/useArea';
 import { BRAND_PAGES, BRAND_ROUTE_PATTERN } from '@/composables/useBrands';
 import { companySlug } from '@/composables/useCompany';
 
@@ -8,7 +8,7 @@ import { companySlug } from '@/composables/useCompany';
  */
 export function downloadExport(path, filters = {}) {
   // Area dari URL halaman (mis. /dealers/jateng); tidak memakai router agar tidak terjadi import berputar
-  const area = window.location.pathname.match(new RegExp(`/(${AREA_ROUTE_PATTERN})(?:/|$)`))?.[1];
+  const area = window.location.pathname.match(new RegExp(`/(${MASTER_AREA_ROUTE_PATTERN})(?:/|$)`))?.[1];
   // Brand dari URL halaman per brand (mis. /programs/realme, /data-program/realme/jabar)
   const brand = window.location.pathname.match(new RegExp(`^/(?:${BRAND_PAGES.join('|')})/(${BRAND_ROUTE_PATTERN})(?:/|$)`))?.[1];
   const params = { company: companySlug, area, brand, ...filters };
