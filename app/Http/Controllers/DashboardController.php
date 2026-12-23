@@ -41,7 +41,13 @@ class DashboardController extends Controller
                 : $q->where('region', $region));
 
         $availableRegions = Brand::usesMsiStyle($brand)
-            ? Region::activeNamesFor($brand)
+            ? ($brand
+                ? Region::activeNamesFor($brand)
+                : Region::withoutGlobalScope('area')
+                    ->where('area', Region::masterAreaFor($brand))
+                    ->where('is_active', true)
+                    ->orderBy('name')
+                    ->pluck('name'))
                 ->merge(
                     $brand
                         ? Dealer::withoutGlobalScopes(['area', 'brand'])

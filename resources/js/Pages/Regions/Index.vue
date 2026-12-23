@@ -7,8 +7,9 @@
       <span class="text-gray-800">Master Region</span>
     </div>
 
+    <BrandTabs v-if="isMsi" />
     <div
-      v-if="!isMsi"
+      v-else
       class="inline-flex items-center gap-1 p-1 rounded-lg border border-gray-200 bg-gray-50 text-xs"
     >
       <router-link
@@ -29,10 +30,10 @@
     <!-- Header Page -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
-        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">{{ isMsi ? 'Master Region' : `Master Region ${area.label}` }}</h1>
+        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-gray-950">{{ isMsi ? `Master Region ${brand.name}` : `Master Region ${area.label}` }}</h1>
         <p class="text-xs text-gray-500 mt-0.5">
           {{ isMsi
-            ? 'Daftar region PT MEDIA SELULAR INDONESIA yang muncul di form pengajuan program dan Master Dealer.'
+            ? `Daftar region ${brand.name} (PT MEDIA SELULAR INDONESIA) yang muncul di form pengajuan program dan Master Dealer.`
             : area.value === 'nasional'
               ? 'Daftar region Nasional (Motopad) yang muncul di form pengajuan program, Master Dealer, dan acuan AR Nasional.'
               : `Daftar region ${area.label} yang muncul di form pengajuan program dan Master Dealer.` }}
@@ -287,8 +288,10 @@
 import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import axios from 'axios';
+import BrandTabs from '@/components/BrandTabs.vue';
 import { notify } from '@/composables/useNotify';
 import { MASTER_AREAS, findMasterArea } from '@/composables/useArea';
+import { useBrands } from '@/composables/useBrands';
 import { companySlug } from '@/composables/useCompany';
 import { useAuth } from '@/composables/useAuth';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
@@ -303,6 +306,7 @@ import {
 
 const route = useRoute();
 const area = computed(() => findMasterArea(route.params.area));
+const { brand } = useBrands();
 const isMsi = companySlug === 'msi';
 const { canEdit , canCreate, canDelete } = useAuth();
 
@@ -408,6 +412,17 @@ const executeDelete = async () => {
 watch(() => area.value.value, () => {
   fetchRegions();
 });
+
+watch(
+  () => route.params.brand,
+  (nextBrand, prevBrand) => {
+    if (isMsi && nextBrand !== prevBrand) {
+      isModalOpen.value = false;
+      regionToDelete.value = null;
+      fetchRegions();
+    }
+  }
+);
 
 onMounted(fetchRegions);
 </script>

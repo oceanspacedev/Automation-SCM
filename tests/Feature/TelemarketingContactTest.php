@@ -43,8 +43,8 @@ class TelemarketingContactTest extends TestCase
         ]);
 
         $this->msi(function (): void {
-            Region::create(['area' => 'jabar', 'name' => 'SUMATERA SELATAN', 'is_active' => true]);
-            Region::create(['area' => 'jabar', 'name' => 'LAMPUNG', 'is_active' => true]);
+            Region::create(['brand' => 'tecno', 'area' => 'jabar', 'name' => 'SUMATERA SELATAN', 'is_active' => true]);
+            Region::create(['brand' => 'tecno', 'area' => 'jabar', 'name' => 'LAMPUNG', 'is_active' => true]);
 
             Dealer::create([
                 'brand' => 'tecno',

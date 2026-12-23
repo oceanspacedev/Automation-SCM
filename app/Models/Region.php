@@ -6,6 +6,7 @@ use App\Area;
 use App\Models\Concerns\BelongsToArea;
 use App\Models\Concerns\BelongsToCompany;
 use App\Services\AreaContext;
+use App\Services\BrandContext;
 use App\Services\CompanyContext;
 use Database\Factories\RegionFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -110,13 +111,34 @@ class Region extends Model
     }
 
     /**
+     * Brand value stored on a Region: empty string for CV TOP (shared),
+     * or normalized brand slug for PT MSI (isolated per brand).
+     */
+    public static function resolveBrand(?string $explicitBrand = null, ?int $companyId = null): string
+    {
+        $resolvedCompanyId = $companyId ?? app(CompanyContext::class)->id();
+        if ($resolvedCompanyId === 1) {
+            return '';
+        }
+
+        if ($explicitBrand !== null && trim($explicitBrand) !== '') {
+            return strtolower(trim($explicitBrand));
+        }
+
+        return strtolower(trim(app(BrandContext::class)->resolve()));
+    }
+
+    /**
      * Active region names for a brand and optional area fallback.
      *
      * @return Collection<int, string>
      */
     public static function activeNamesFor(?string $brand = null, ?Area $fallback = null): Collection
     {
+        $regionBrand = self::resolveBrand($brand);
+
         return static::withoutGlobalScope('area')
+            ->when($regionBrand !== '', fn ($q) => $q->where('brand', $regionBrand))
             ->where('area', self::masterAreaFor($brand, $fallback))
             ->where('is_active', true)
             ->orderBy('name')

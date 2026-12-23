@@ -166,6 +166,42 @@ class AreaSeparationTest extends TestCase
         );
     }
 
+    public function test_msi_master_region_is_isolated_per_brand(): void
+    {
+        $this->postJson('/api/regions', ['name' => 'lampung'], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertCreated()
+            ->assertJsonPath('data.brand', 'tecno')
+            ->assertJsonPath('data.name', 'LAMPUNG');
+
+        // Region dengan nama sama boleh dibuat di brand MSI berbeda (motopad)
+        $this->postJson('/api/regions', ['name' => 'LAMPUNG'], ['X-Company' => 'msi', 'X-Brand' => 'motopad'])
+            ->assertCreated()
+            ->assertJsonPath('data.brand', 'motopad');
+
+        // Duplikat dalam brand yang sama tetap ditolak
+        $this->postJson('/api/regions', ['name' => 'LAMPUNG'], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertStatus(422);
+
+        // Region khusus tecno tidak muncul di motopad
+        $this->postJson('/api/regions', ['name' => 'RIAU'], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertCreated();
+
+        $this->assertSame(
+            ['LAMPUNG', 'RIAU'],
+            $this->getJson('/api/regions/options', ['X-Company' => 'msi', 'X-Brand' => 'tecno'])->json('data')
+        );
+        $this->assertSame(
+            ['LAMPUNG'],
+            $this->getJson('/api/regions/options', ['X-Company' => 'msi', 'X-Brand' => 'motopad'])->json('data')
+        );
+
+        // CV TOP tidak terpengaruh
+        $this->assertNotContains(
+            'RIAU',
+            $this->getJson('/api/regions/options', ['X-Company' => 'top', 'X-Area' => 'jabar'])->json('data')
+        );
+    }
+
     public function test_master_program_is_one_list_shared_by_all_areas(): void
     {
         MasterProgram::updateOrCreate(['name' => 'PROGRAM DSA AGUSTUS 2026'], ['code' => 'PROGRAM 343']);

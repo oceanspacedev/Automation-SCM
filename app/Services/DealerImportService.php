@@ -402,8 +402,12 @@ class DealerImportService
             }
 
             $useNationalRegionBucket = $isLegacy && Brand::usesMsiStyle($targetBrand);
+            $regionBrand = $isLegacy ? '' : strtolower(trim((string) $targetBrand));
             foreach (collect($dealers)->filter(fn (array $dealer) => $dealer['region'] !== null)->map(fn (array $dealer) => [$useNationalRegionBucket ? Region::NATIONAL_AREA : $dealer['area'], $dealer['region']])->unique() as [$area, $region]) {
-                $created = Region::withoutGlobalScopes(['area', 'brand'])->firstOrCreate(['area' => $area, 'name' => $region], ['is_active' => true]);
+                $created = Region::withoutGlobalScopes(['area', 'brand'])->firstOrCreate(
+                    ['brand' => $regionBrand, 'area' => $area, 'name' => $region],
+                    ['is_active' => true]
+                );
                 if ($created->wasRecentlyCreated) {
                     $regionsCreated[] = $isLegacy ? Region::masterAreaLabel($area, true).': '.$region : $region;
                 }
@@ -422,7 +426,7 @@ class DealerImportService
                     $oldRegion->update(['is_active' => false]);
                 }
             } else {
-                Dealer::fillMissingTelemarketingByRegion();
+                Dealer::fillMissingTelemarketingByRegion(brand: $targetBrand);
                 $this->backfillMsiDataProgramReffnotes($companyId, $targetBrand, $dealers);
             }
         });

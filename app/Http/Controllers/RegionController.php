@@ -34,11 +34,12 @@ class RegionController extends Controller
     {
         $area = $this->resolveArea($request);
         $isLegacy = app(CompanyContext::class)->isLegacy();
+        $brand = Region::resolveBrand();
         $areaLabel = Region::masterAreaLabel($area, $isLegacy);
 
         return $export->download(
-            ($isLegacy ? 'master_region_'.$area : 'master_region_msi').'_'.now()->format('Ymd_His').'.xlsx',
-            $isLegacy ? 'Master Region '.$areaLabel : 'Master Region MSI',
+            ($isLegacy ? 'master_region_'.$area : 'master_region_msi_'.$brand).'_'.now()->format('Ymd_His').'.xlsx',
+            $isLegacy ? 'Master Region '.$areaLabel : 'Master Region '.strtoupper($brand),
             ['REGION', 'STATUS'],
             $this->filteredQuery($request)->orderBy('name')->get()->map(fn (Region $region) => [
                 $region->name,
@@ -48,13 +49,15 @@ class RegionController extends Controller
     }
 
     /**
-     * Regions of the selected area matching the list's search and status filters.
+     * Regions of the selected area (and brand for PT MSI) matching the list's search and status filters.
      *
      * @return Builder<Region>
      */
     private function filteredQuery(Request $request): Builder
     {
+        $brand = Region::resolveBrand();
         $query = Region::withoutGlobalScope('area')
+            ->when($brand !== '', fn ($q) => $q->where('brand', $brand))
             ->where('area', $this->resolveArea($request));
 
         if ($search = trim((string) $request->input('search'))) {
@@ -82,14 +85,24 @@ class RegionController extends Controller
     public function store(Request $request): JsonResponse
     {
         $area = $this->resolveArea($request);
+        $brand = Region::resolveBrand();
         $request->merge(['name' => strtoupper(trim((string) $request->input('name')))]);
 
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:100', Rule::unique('regions', 'name')->where('company_id', app(CompanyContext::class)->id())->where('area', $area)],
+            'name' => [
+                'required',
+                'string',
+                'max:100',
+                Rule::unique('regions', 'name')
+                    ->where('company_id', app(CompanyContext::class)->id())
+                    ->where('brand', $brand)
+                    ->where('area', $area),
+            ],
             'is_active' => ['boolean'],
         ]);
 
         $region = Region::create([
+            'brand' => $brand,
             'area' => $area,
             'name' => $validated['name'],
             'is_active' => $validated['is_active'] ?? true,
@@ -105,10 +118,20 @@ class RegionController extends Controller
     public function update(Request $request, int $id): JsonResponse
     {
         $region = Region::withoutGlobalScope('area')->findOrFail($id);
+        $brand = Region::resolveBrand($region->brand);
         $request->merge(['name' => strtoupper(trim((string) $request->input('name')))]);
 
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:100', Rule::unique('regions', 'name')->where('company_id', app(CompanyContext::class)->id())->where('area', $region->area)->ignore($region->id)],
+            'name' => [
+                'required',
+                'string',
+                'max:100',
+                Rule::unique('regions', 'name')
+                    ->where('company_id', app(CompanyContext::class)->id())
+                    ->where('brand', $brand)
+                    ->where('area', $region->area)
+                    ->ignore($region->id),
+            ],
             'is_active' => ['boolean'],
         ]);
 
