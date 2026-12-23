@@ -92,8 +92,17 @@ const routes = [
   { path: `/programs/:area(${AREA_ROUTE_PATTERN})`, redirect: `/programs/${DEFAULT_BRAND}` },
   { path: `/programs/:brand(${BRAND_ROUTE_PATTERN})`, name: 'programs.index', component: ProgramsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   { path: '/brands', name: 'brands.index', component: BrandsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
-  { path: '/regions', redirect: to => ({ path: `/regions/${DEFAULT_AREA}`, query: to.query }) },
-  { path: `/regions/:area(${MASTER_AREA_ROUTE_PATTERN})`, name: 'regions.index', component: RegionsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+  // Master Region: di PT MSI terpisah per brand; di CV TOP tetap per area (Jawa Barat, Jawa Tengah, Nasional)
+  ...(companySlug === 'msi'
+    ? [
+        { path: '/regions', redirect: to => ({ path: `/regions/${DEFAULT_BRAND}`, query: to.query }) },
+        { path: `/regions/:area(${MASTER_AREA_ROUTE_PATTERN})`, redirect: to => ({ path: `/regions/${DEFAULT_BRAND}`, query: to.query }) },
+        { path: `/regions/:brand(${BRAND_ROUTE_PATTERN})`, name: 'regions.index', component: RegionsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+      ]
+    : [
+        { path: '/regions', redirect: to => ({ path: `/regions/${DEFAULT_AREA}`, query: to.query }) },
+        { path: `/regions/:area(${MASTER_AREA_ROUTE_PATTERN})`, name: 'regions.index', component: RegionsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+      ]),
   // Master AR & Telemarketing: di PT MSI terpisah per brand; di CV TOP tetap satu halaman bersama
   ...(companySlug === 'msi'
     ? [

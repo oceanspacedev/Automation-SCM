@@ -51,6 +51,7 @@ class TelemarketingContactController extends Controller
             });
 
         $regions = Region::withoutGlobalScope('area')
+            ->when($brand !== '', fn ($q) => $q->where('brand', $brand))
             ->where('is_active', true)
             ->orderBy('name')
             ->pluck('name')

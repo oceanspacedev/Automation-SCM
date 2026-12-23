@@ -135,12 +135,13 @@ class ArContactController extends Controller
             }
         };
 
+        $brand = ArContact::resolveBrand();
+
         Region::withoutGlobalScope('area')
+            ->when($brand !== '', fn ($q) => $q->where('brand', $brand))
             ->where('is_active', true)
             ->get(['area', 'name'])
             ->each(fn (Region $region) => $append((string) $region->area, $region->name));
-
-        $brand = ArContact::resolveBrand();
 
         Dealer::withoutGlobalScopes(['area', 'brand'])
             ->when($brand !== '', fn ($q) => $q->where('brand', $brand))
