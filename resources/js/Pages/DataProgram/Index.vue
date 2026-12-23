@@ -1543,6 +1543,7 @@ const msiColumns = [
   { label: 'PPH 23 2%', field: 'pph23_2', type: 'amount' },
   { label: 'PPH 23 15%', field: 'pph23_15', type: 'amount' },
   { label: 'PPH 21 2,5%', field: 'pph21', type: 'amount' },
+  { label: 'PPH FINAL 0,5%', field: 'pph_final_05', type: 'amount' },
   { label: 'NETPAY', field: 'net_pay', type: 'amount' },
   { label: 'REMARK', field: 'msi_remark', truncate: true },
   { label: 'TANGGAL PROGRAM', field: 'msi_tanggal_program', editable: true },
@@ -1611,6 +1612,7 @@ const msiBadgeValue = (row, column) => {
     if (raw === '') return null;
     if (raw.includes('REFUND')) return 'REFUND';
     if (raw.includes('BONUS')) return 'BONUS';
+    if (raw.includes('PP.55') || raw.includes('PP 55') || raw.includes('PP55') || raw.includes('PPH FINAL')) return 'PKP PP.55';
     if (raw.includes('NON PKP BADAN') || raw.includes('BADAN NON')) return 'NON PKP BADAN';
     if (raw.includes('NON PKP') || raw.includes('NON-PKP')) return 'NON PKP';
     if (raw.includes('PKP PRIBADI') || raw.includes('PRIBADI PKP')) return 'PRIBADI';
@@ -1666,6 +1668,7 @@ const msiBadgeClass = (value, field) => {
   if (field === 'wajib_pajak') {
     const normalized = normalizeStatus(value);
     if (normalized === 'PKP' || normalized === 'PKP PRIBADI' || normalized === 'PRIBADI') return 'bg-sky-50 text-sky-700 border-sky-200';
+    if (normalized === 'PKP PP.55') return 'bg-teal-50 text-teal-700 border-teal-200';
     if (normalized === 'BONUS') return 'bg-violet-50 text-violet-700 border-violet-200';
     if (normalized === 'REFUND') return 'bg-amber-50 text-amber-700 border-amber-200';
     return 'bg-gray-50 text-gray-600 border-gray-200';
@@ -1696,6 +1699,7 @@ const msiCellValue = (row, column) => {
     pph23_2: 'msi_pph23_2',
     pph23_15: 'msi_pph23_15',
     pph21: 'msi_pph21',
+    pph_final_05: 'msi_pph_final_05',
   };
   const mappedField = displayFieldMap[column.field];
   if (mappedField) {

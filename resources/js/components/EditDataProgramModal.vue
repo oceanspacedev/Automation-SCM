@@ -231,6 +231,7 @@
                       <option value="NON PKP">NON PKP (PPh 21 2,5%)</option>
                       <option value="PKP PRIBADI">PKP PRIBADI (PPh 21 2,5%)</option>
                       <option value="NON PKP BADAN">NON PKP BADAN (PPh 23 2%)</option>
+                      <option value="PKP PP.55">PKP PP.55 (PPh Final 0,5%)</option>
                       <option value="BONUS">BONUS (PPh 23 15%)</option>
                       <option value="REFUND">REFUND (Tanpa Pajak)</option>
                     </template>
@@ -238,6 +239,7 @@
                     <option value="OP">OP</option>
                     <option value="PRIBADI">PRIBADI</option>
                     <option value="BADAN NON">BADAN NON</option>
+                    <option value="BADAN PP.55">BADAN PP.55</option>
                   </select>
                 </div>
 
@@ -251,6 +253,8 @@
                     <option value="BADAN">BADAN (PPh 23 2%)</option>
                     <option value="BADAN NON">BADAN NON (PPh 23 2%)</option>
                     <option value="PRIBADI">PRIBADI (PPh 21 2,5%)</option>
+                    <option value="PP.55">PP.55 (PPh Final 0,5%)</option>
+                    <option value="BADAN PP.55">BADAN PP.55 (PPh Final 0,5%)</option>
                     <option value="BONUS">BONUS (PPh 23 15%)</option>
                     <option value="REFUND">REFUND (0%)</option>
                     <option value="OP">OP</option>
@@ -1007,6 +1011,7 @@ const onMsiTaxCategoryChange = () => {
     'NON PKP': 'PRIBADI',
     'PKP PRIBADI': 'PRIBADI',
     'NON PKP BADAN': 'BADAN NON',
+    'PKP PP.55': 'PP.55',
     BONUS: 'BONUS',
     REFUND: 'REFUND',
   };
@@ -1040,12 +1045,14 @@ const recalculateMsiFromRebate = () => {
     return;
   }
 
+  const isPp55 = wp.includes('PP.55') || wp.includes('PP 55') || wp.includes('PP55') || trf.includes('PP.55') || trf.includes('PP 55') || trf.includes('PP55');
   const dpp = Math.round(rebate / 1.11);
-  const hasPpn = wp === 'PKP' || wp === 'PKP PRIBADI' || wp === 'BADAN';
+  const hasPpn = !isPp55 && (wp === 'PKP' || wp === 'PKP PRIBADI' || wp === 'BADAN');
   const dppLain = hasPpn ? Math.round((dpp * 11) / 12) : 0;
   const ppn = hasPpn ? Math.round(dppLain * 0.12) : 0;
-  const isPph23 = wp === 'PKP' || wp === 'NON PKP BADAN' || trf === 'BADAN' || trf === 'BADAN NON';
-  const pph = Math.round(dpp * (isPph23 ? 0.02 : 0.025));
+  const isPph23 = !isPp55 && (wp === 'PKP' || wp === 'NON PKP BADAN' || trf === 'BADAN' || trf === 'BADAN NON');
+  const pphRate = isPp55 ? 0.005 : (isPph23 ? 0.02 : 0.025);
+  const pph = Math.round(dpp * pphRate);
 
   form.dpp = dpp;
   form.dpp_lain = dppLain;

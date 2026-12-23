@@ -38,11 +38,13 @@ class Brand extends Model
     public const MSI_STYLE_BRANDS = ['motopad'];
 
     /**
-     * Whether the active company + brand uses the MSI workflow & layout (all PT MSI brands + MOTOPAD on CV TOP).
+     * Whether the active (or specified) company + brand uses the MSI workflow & layout
+     * (all PT MSI brands + MOTOPAD on CV TOP).
      */
-    public static function usesMsiStyle(?string $brand = null): bool
+    public static function usesMsiStyle(?string $brand = null, ?int $companyId = null): bool
     {
-        if (! app(CompanyContext::class)->isLegacy()) {
+        $resolvedCompanyId = $companyId ?? app(CompanyContext::class)->id();
+        if ($resolvedCompanyId !== 1) {
             return true;
         }
 

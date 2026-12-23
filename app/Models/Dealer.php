@@ -160,6 +160,7 @@ class Dealer extends Model
         $npwpType = strtoupper(trim((string) $this->npwp_type));
 
         return match (true) {
+            str_contains($npwpType, 'PP.55'), str_contains($npwpType, 'PP 55'), str_contains($npwpType, 'PP55') => false,
             str_contains($npwpType, 'NON') => false,
             str_contains($npwpType, 'PKP'), $npwpType === 'BADAN' => true,
             $npwpType === 'PRIBADI' => false,

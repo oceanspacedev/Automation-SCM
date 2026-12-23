@@ -510,6 +510,7 @@ class DataProgramController extends Controller
             $row->msi_pph23_2 = $tax['pph23_2'];
             $row->msi_pph23_15 = $tax['pph23_15'];
             $row->msi_pph21 = $tax['pph21'];
+            $row->msi_pph_final_05 = $tax['pph_final_05'];
         }
     }
 
@@ -523,7 +524,7 @@ class DataProgramController extends Controller
         if ($isMsi) {
             return [
                 'CODE SHOP', 'DEALER', 'SALES', 'ASM', 'TELEMARKETING', 'REGION',
-                'REBATE PROGRAM', 'DPP', 'DPP LAINNYA', 'PPN', 'PPH 23 2%', 'PPH 23 15%', 'PPH 21 2,5%', 'NETPAY',
+                'REBATE PROGRAM', 'DPP', 'DPP LAINNYA', 'PPN', 'PPH 23 2%', 'PPH 23 15%', 'PPH 21 2,5%', 'PPH FINAL 0,5%', 'NETPAY',
                 'REMARK', 'TANGGAL PROGRAM', 'REMARK II', 'STATUS', 'TANGGAL POTONG CN',
                 'NO REFERENSI CN', 'KETERANGAN POTONG CN', 'INVOICE', 'FAKTUR PAJAK', 'TANGGAL FAKTUR PAJAK',
                 'KETERANGAN APPROVAL', 'KET TGL STATUS', 'PO / SJ', 'NO TRANSAKSI',
@@ -587,6 +588,7 @@ class DataProgramController extends Controller
                 $tax['pph23_2'],
                 $tax['pph23_15'],
                 $tax['pph21'],
+                $tax['pph_final_05'],
                 $r->net_pay,
                 $r->msi_remark,
                 $r->msi_tanggal_program,
@@ -1185,7 +1187,7 @@ class DataProgramController extends Controller
         } else {
             $dp->status_potong_purchase = 'SUDAH POTONG';
             $dp->status_potong_ar = 'DONE';
-            if ((int) $dp->company_id !== 1 && filled($dp->no_pembayaran) && blank($dp->msi_no_referensi_cn)) {
+            if ($dp->usesMsiFlow() && filled($dp->no_pembayaran) && blank($dp->msi_no_referensi_cn)) {
                 $dp->msi_no_referensi_cn = trim((string) $dp->no_pembayaran);
             }
         }
@@ -1210,7 +1212,7 @@ class DataProgramController extends Controller
         }
 
         // Estafet otomatis: jika sudah dicek Tim Pajak, kirim hasil ke Tim AP; jika belum (baris lama), ke Tim Pajak dulu
-        $isMsi = (int) $dp->company_id !== 1;
+        $isMsi = $dp->usesMsiFlow();
         $alreadyTaxChecked = $dp->tax_checked_at !== null || ! in_array(trim((string) $dp->cek_pajak_tarif), ['', '-'], true);
         $taxNotified = false;
         $apNotified = false;
@@ -1301,13 +1303,13 @@ class DataProgramController extends Controller
     }
 
     /**
-     * When an MSI Remark II cell is set to one of the 6 tax categories (PKP, NON PKP, PKP PRIBADI, NON PKP BADAN,
-     * BONUS, REFUND), synchronize tax status and recalculate DPP, DPP Lain, PPN, PPh, and Net Pay from Rebate Program.
+     * When an MSI Remark II cell is set to one of the MSI tax categories (PKP, NON PKP, PKP PRIBADI, NON PKP BADAN,
+     * PKP PP.55, BONUS, REFUND), synchronize tax status and recalculate DPP, DPP Lain, PPN, PPh, and Net Pay from Rebate Program.
      */
     private function applyMsiTaxRecalculation(DataProgram $dp, ?string $remarkValue): void
     {
         $normalized = strtoupper(trim((string) $remarkValue));
-        if (! in_array($normalized, ['PKP', 'NON PKP', 'NON-PKP', 'PKP PRIBADI', 'PRIBADI PKP', 'NON PKP BADAN', 'NON-PKP BADAN', 'BADAN NON PKP', 'BONUS', 'REFUND'], true)) {
+        if (! DataProgram::isMsiTaxRemark($normalized)) {
             return;
         }
 
@@ -1474,7 +1476,7 @@ class DataProgramController extends Controller
      */
     private function withAging(DataProgram $dp, array $attributes): array
     {
-        $isMsi = (int) $dp->company_id !== 1;
+        $isMsi = $dp->usesMsiFlow();
         $msiDate = $isMsi ? ($attributes['msi_tanggal_program'] ?? $dp->msi_tanggal_program) : null;
         $sourceDate = filled($msiDate) ? $msiDate : ($attributes['tgl_share_cn'] ?? $dp->tgl_share_cn);
 
@@ -1598,7 +1600,7 @@ class DataProgramController extends Controller
         $phone = $request->input('phone');
 
         $stage = $flow->stage($dp);
-        $isResubmittingRejected = (int) $dp->company_id !== 1 && $stage === 'tax_rejected';
+        $isResubmittingRejected = $dp->usesMsiFlow() && $stage === 'tax_rejected';
         $readyForPreTax = $stage === 'waiting_tax' && strtoupper(trim((string) $dp->status_potong_purchase)) === 'BISA DI POTONG';
 
         if (! $readyForPreTax && ! $isResubmittingRejected && ! in_array($stage, ['cut', 'tax_checked'], true)) {
@@ -1651,7 +1653,7 @@ class DataProgramController extends Controller
         $dp = DataProgram::findOrFail($id);
         $phone = $request->input('phone');
         $stage = $flow->stage($dp);
-        $isMsiPreTaxScm = (int) $dp->company_id !== 1 && $dp->tax_checked_at !== null && ! $dp->isTransfer();
+        $isMsiPreTaxScm = $dp->usesMsiFlow() && $dp->tax_checked_at !== null && ! $dp->isTransfer();
 
         if ($isMsiPreTaxScm) {
             if (! in_array($stage, ['approved', 'cut', 'tax_checked'], true)) {
@@ -1699,7 +1701,7 @@ class DataProgramController extends Controller
         $dp = DataProgram::findOrFail($id);
         $phone = $request->input('phone');
 
-        if (! in_array($flow->stage($dp), ['cut', 'tax_checked'], true) || ((int) $dp->company_id !== 1 && $dp->isTransfer())) {
+        if (! in_array($flow->stage($dp), ['cut', 'tax_checked'], true) || ($dp->usesMsiFlow() && $dp->isTransfer())) {
             return response()->json([
                 'success' => false,
                 'message' => 'Baris ini belum dipotong AR atau ditransfer SCM, jadi belum perlu info ke Manager SCM.',
