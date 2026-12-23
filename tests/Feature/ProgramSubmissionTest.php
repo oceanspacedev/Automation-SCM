@@ -1068,6 +1068,49 @@ class ProgramSubmissionTest extends TestCase
         $this->assertEquals(0, ProgramSubmission::count());
     }
 
+    public function test_msi_form_program_delete_is_restricted_to_admin(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        $submission = app(CompanyContext::class)->run($msi->id, function (): ProgramSubmission {
+            return ProgramSubmission::create([
+                'brand' => 'tecno',
+                'area' => 'jabar',
+                'id_real' => '028.001',
+                'dealer_name' => 'TOKO HAPUS MSI',
+                'program_name' => 'Program Delete Test',
+                'row_hash' => 'msi_delete_admin_only_test',
+            ]);
+        });
+
+        // Non-admin MSI user ditolak (403)
+        $scmUser = User::factory()->create([
+            'role' => 'scm',
+            'company_slugs' => ['msi'],
+            'permissions' => ['form_program' => ['view' => true, 'create' => true, 'edit' => true, 'delete' => true]],
+        ]);
+        $this->actingAs($scmUser)
+            ->deleteJson("/api/program-submissions/{$submission->id}", [], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('program_submissions', ['id' => $submission->id, 'deleted_at' => null]);
+
+        // Admin MSI berhasil menghapus (soft delete)
+        $adminUser = User::factory()->create([
+            'role' => 'admin',
+            'company_slugs' => ['top', 'msi'],
+        ]);
+        $this->actingAs($adminUser)
+            ->deleteJson("/api/program-submissions/{$submission->id}", [], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertSoftDeleted('program_submissions', ['id' => $submission->id]);
+    }
+
     public function test_can_swap_swapped_documents(): void
     {
         $user = User::factory()->create();

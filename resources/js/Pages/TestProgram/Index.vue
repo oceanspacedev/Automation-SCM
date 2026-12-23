@@ -125,6 +125,15 @@
                   Edit
                 </button>
                 <button
+                  v-if="canEditMsiAdmin"
+                  type="button"
+                  @click="confirmDelete(item)"
+                  class="h-8 px-2.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 font-medium transition cursor-pointer inline-flex items-center justify-center"
+                  title="Hapus Data Pengajuan"
+                >
+                  <Trash2Icon class="w-3.5 h-3.5" />
+                </button>
+                <button
                   type="button"
                   @click="openFinancialModal(item)"
                   class="h-8 px-3 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium transition cursor-pointer shrink-0"
@@ -287,7 +296,7 @@
                 <span v-else class="text-gray-400">-</span>
               </td>
 
-              <!-- 12. Kolom Lihat / Edit -->
+              <!-- 12. Kolom Lihat / Edit / Hapus -->
               <td class="py-2.5 px-3 text-center whitespace-nowrap" :class="{ 'border-r border-gray-100': showFinancialColumns }">
                 <div class="inline-flex items-center justify-center gap-1.5">
                   <button
@@ -299,6 +308,15 @@
                   >
                     <PencilIcon class="w-3 h-3 text-gray-500" />
                     <span>Edit</span>
+                  </button>
+                  <button
+                    v-if="canEditMsiAdmin"
+                    type="button"
+                    @click="confirmDelete(item)"
+                    class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-600 transition cursor-pointer shadow-2xs"
+                    title="Hapus Data Pengajuan"
+                  >
+                    <Trash2Icon class="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
@@ -587,6 +605,16 @@
             >
               <PencilIcon class="w-3.5 h-3.5 text-gray-500" />
               <span>Edit Data</span>
+            </button>
+            <button
+              v-if="canEditMsiAdmin"
+              type="button"
+              @click="confirmDeleteFromFinancial"
+              class="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 font-medium transition cursor-pointer"
+              title="Hapus data pengajuan ini"
+            >
+              <Trash2Icon class="w-3.5 h-3.5" />
+              <span>Hapus</span>
             </button>
           </div>
           <button
@@ -897,6 +925,43 @@
         </form>
       </div>
     </div>
+
+    <!-- ================= MODAL HAPUS DATA (KHUSUS ADMIN MSI) ================= -->
+    <div
+      v-if="itemToDelete && canEditMsiAdmin"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs"
+      @click.self="!isDeletingSubmission && (itemToDelete = null)"
+    >
+      <div class="bg-white rounded-xl max-w-sm w-full p-5 shadow-xl border border-gray-200 space-y-3">
+        <h3 class="text-sm font-bold text-gray-950">Hapus Pengajuan Form Program</h3>
+        <p class="text-xs text-gray-600 leading-relaxed">
+          Yakin ingin menghapus pengajuan
+          <strong class="text-gray-900">{{ itemToDelete.dealer_name || itemToDelete.id_real || 'ini' }}</strong>
+          <template v-if="itemToDelete.program_name">
+            ({{ itemToDelete.program_name }})
+          </template>?
+        </p>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button
+            type="button"
+            @click="itemToDelete = null"
+            :disabled="isDeletingSubmission"
+            class="h-8 px-3 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-medium text-gray-700 cursor-pointer disabled:opacity-50"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            @click="executeDelete"
+            :disabled="isDeletingSubmission"
+            class="h-8 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <RefreshCwIcon v-if="isDeletingSubmission" class="w-3.5 h-3.5 animate-spin" />
+            <span>{{ isDeletingSubmission ? 'Menghapus...' : 'Hapus' }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -921,6 +986,7 @@ import {
   Eye as EyeIcon,
   EyeOff as EyeOffIcon,
   Pencil as PencilIcon,
+  Trash2 as Trash2Icon,
 } from 'lucide-vue-next';
 import { useArea, DEFAULT_AREA } from '@/composables/useArea';
 import { useBrands } from '@/composables/useBrands';
@@ -954,6 +1020,8 @@ const analyzingRowIds = ref(new Set());
 const isEditModalOpen = ref(false);
 const editingItem = ref(null);
 const isSavingEdit = ref(false);
+const itemToDelete = ref(null);
+const isDeletingSubmission = ref(false);
 const isLookingUpMaster = ref(false);
 const masterLookupNote = ref('');
 const masterLookupFound = ref(false);
@@ -1135,6 +1203,41 @@ function openEditFromFinancial() {
   const target = selectedItem.value;
   isFinancialModalOpen.value = false;
   openEditModal(target);
+}
+
+function confirmDelete(item) {
+  if (!canEditMsiAdmin.value || !item?.id) return;
+  itemToDelete.value = item;
+}
+
+function confirmDeleteFromFinancial() {
+  if (!selectedItem.value) return;
+  const target = selectedItem.value;
+  isFinancialModalOpen.value = false;
+  confirmDelete(target);
+}
+
+async function executeDelete() {
+  if (!canEditMsiAdmin.value || !itemToDelete.value?.id || isDeletingSubmission.value) return;
+  isDeletingSubmission.value = true;
+  try {
+    const res = await axios.delete(`/api/program-submissions/${itemToDelete.value.id}`);
+    notify.success(res.data?.message || 'Pengajuan program berhasil dihapus.');
+    const deletedId = itemToDelete.value.id;
+    itemToDelete.value = null;
+    if (selectedItem.value?.id === deletedId) {
+      selectedItem.value = null;
+      isFinancialModalOpen.value = false;
+    }
+    if (items.value.length === 1 && pagination.currentPage > 1) {
+      pagination.currentPage -= 1;
+    }
+    fetchSubmissions(true);
+  } catch (err) {
+    notify.error(err.response?.data?.message || err.message, { title: 'Gagal menghapus pengajuan' });
+  } finally {
+    isDeletingSubmission.value = false;
+  }
 }
 
 async function fillFromMasterDealer() {
@@ -1324,7 +1427,7 @@ onMounted(() => {
 
 // Pengajuan baru dari form publik muncul sendiri; berhenti selama modal terbuka
 useAutoRefresh(() => fetchSubmissions(true), {
-  isPaused: () => isLoading.value || isFinancialModalOpen.value || isConfigModalOpen.value || isEditModalOpen.value,
+  isPaused: () => isLoading.value || isFinancialModalOpen.value || isConfigModalOpen.value || isEditModalOpen.value || itemToDelete.value !== null || isDeletingSubmission.value,
 });
 
 let searchDebounceTimer = null;
