@@ -617,8 +617,15 @@ class ProgramSubmissionController extends Controller
     /**
      * Delete a program submission.
      */
-    public function destroy(int|string $id): JsonResponse
+    public function destroy(Request $request, int|string $id): JsonResponse
     {
+        if (! app(CompanyContext::class)->isLegacy() && ! $request->user()?->isAdmin()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya Admin yang dapat menghapus data Form Program MSI.',
+            ], 403);
+        }
+
         $submission = ProgramSubmission::findOrFail($id);
         $dealerName = $submission->dealer_name ?: $submission->id_real ?: 'Pengajuan';
         $submission->delete();
