@@ -488,11 +488,19 @@ class DataProgram extends Model
             $region = strtoupper(trim((string) ($this->region ?: $this->big_region)));
             if ($region !== '' && $region !== '-') {
                 $tmQuery = TelemarketingContact::query();
+                $contactBrand = TelemarketingContact::resolveBrand(
+                    $this->brand,
+                    $this->company_id ? (int) $this->company_id : null,
+                );
                 if ($this->company_id) {
                     $tmQuery->withoutGlobalScope('company')->where('company_id', (int) $this->company_id);
                 }
 
-                $master = $tmQuery->where('region', $region)->where('is_active', true)->first();
+                $master = $tmQuery
+                    ->when($contactBrand !== '', fn ($query) => $query->where('brand', $contactBrand))
+                    ->where('region', $region)
+                    ->where('is_active', true)
+                    ->first();
                 if ($master !== null) {
                     $name ??= $clean($master->name);
                     $phone ??= $clean($master->whatsapp);

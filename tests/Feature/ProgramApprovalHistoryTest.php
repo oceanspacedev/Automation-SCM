@@ -845,6 +845,7 @@ class ProgramApprovalHistoryTest extends TestCase
                 'is_active' => true,
             ]);
             ArContact::create([
+                'brand' => 'tecno',
                 'area' => 'jabar',
                 'regions' => ['JAWA BARAT'],
                 'name' => 'Staff AR MSI',
@@ -947,6 +948,7 @@ class ProgramApprovalHistoryTest extends TestCase
 
         app(CompanyContext::class)->run(2, function (): void {
             ArContact::create([
+                'brand' => 'tecno',
                 'area' => 'jabar',
                 'regions' => ['BENGKULU', 'JAMBI', 'KEPULAUAN BANGKA BELITUNG', 'LAMPUNG', 'SUMATERA SELATAN'],
                 'name' => 'Dewi Ernawati',
@@ -954,6 +956,7 @@ class ProgramApprovalHistoryTest extends TestCase
                 'is_active' => true,
             ]);
             ArContact::create([
+                'brand' => 'tecno',
                 'area' => 'jabar',
                 'regions' => ['RIAU', 'SUMATERA BARAT'],
                 'name' => 'Jenyver Mulidawati',
@@ -961,6 +964,7 @@ class ProgramApprovalHistoryTest extends TestCase
                 'is_active' => true,
             ]);
             ArContact::create([
+                'brand' => 'tecno',
                 'area' => 'jabar',
                 'regions' => ['HEAD OFFICE', 'JAWA BARAT', 'JAWA TENGAH', 'JAWA TIMUR'],
                 'name' => 'TUNISA',

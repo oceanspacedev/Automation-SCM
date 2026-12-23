@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Area;
 use App\Models\Concerns\BelongsToArea;
 use App\Models\Concerns\BelongsToCompany;
+use App\Services\BrandContext;
 use App\Services\CompanyContext;
 use Database\Factories\ArContactFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -85,6 +86,24 @@ class ArContact extends Model
     }
 
     /**
+     * Brand value stored on an AR contact: empty string for CV TOP (shared),
+     * or normalized brand slug for PT MSI (isolated per brand).
+     */
+    public static function resolveBrand(?string $explicitBrand = null, ?int $companyId = null): string
+    {
+        $resolvedCompanyId = $companyId ?? app(CompanyContext::class)->id();
+        if ($resolvedCompanyId === 1) {
+            return '';
+        }
+
+        if ($explicitBrand !== null && trim($explicitBrand) !== '') {
+            return strtolower(trim($explicitBrand));
+        }
+
+        return strtolower(trim(app(BrandContext::class)->resolve()));
+    }
+
+    /**
      * The active AR for an area and optional region(s):
      * 1) Active AR explicitly assigned to one of the given regions (exact match, then BIG-prefix-tolerant match).
      * 2) Active catch-all AR for the area (regions is null / empty).
@@ -92,7 +111,9 @@ class ArContact extends Model
      */
     public static function forArea(Area $area, ?string ...$regions): ?self
     {
+        $contactBrand = self::resolveBrand();
         $contacts = static::withoutGlobalScope('area')
+            ->when($contactBrand !== '', fn ($query) => $query->where('brand', $contactBrand))
             ->where('area', $area->value)
             ->where('is_active', true)
             ->orderBy('id')
@@ -156,12 +177,20 @@ class ArContact extends Model
      */
     public static function forRecord(Area $area, ?string $brand = null, ?string ...$regions): ?self
     {
-        if (! self::usesCvTopNationalRouting($brand)) {
-            return self::forArea($area, ...$regions);
+        if (self::usesCvTopNationalRouting($brand)) {
+            $contacts = static::withoutGlobalScope('area')
+                ->where('area', Region::NATIONAL_AREA)
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->get();
+
+            return self::matchFromCollection($contacts, ...$regions);
         }
 
+        $contactBrand = self::resolveBrand($brand);
         $contacts = static::withoutGlobalScope('area')
-            ->where('area', Region::NATIONAL_AREA)
+            ->when($contactBrand !== '', fn ($query) => $query->where('brand', $contactBrand))
+            ->where('area', $area->value)
             ->where('is_active', true)
             ->orderBy('id')
             ->get();
@@ -185,8 +214,16 @@ class ArContact extends Model
             : $area;
 
         $contacts = $contactsByArea->get($targetArea);
+        if ($contacts === null) {
+            return null;
+        }
 
-        return $contacts !== null ? self::matchFromCollection($contacts, ...$regions) : null;
+        $contactBrand = self::resolveBrand($brand);
+        if ($contactBrand !== '') {
+            $contacts = $contacts->where('brand', $contactBrand)->values();
+        }
+
+        return self::matchFromCollection($contacts, ...$regions);
     }
 
     /**

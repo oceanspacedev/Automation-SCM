@@ -94,11 +94,21 @@ const routes = [
   { path: '/brands', name: 'brands.index', component: BrandsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   { path: '/regions', redirect: to => ({ path: `/regions/${DEFAULT_AREA}`, query: to.query }) },
   { path: `/regions/:area(${MASTER_AREA_ROUTE_PATTERN})`, name: 'regions.index', component: RegionsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
-  // Master AR satu halaman untuk Jawa Barat & Jawa Tengah (satu AR per area); link lama per area diarahkan ke sini
-  { path: '/ar', name: 'ar-contacts.index', component: ArContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
-  { path: `/ar/:area(${AREA_ROUTE_PATTERN})`, redirect: '/ar' },
-  // Master Telemarketing per region (MSI)
-  { path: '/telemarketing', name: 'telemarketing-contacts.index', component: TelemarketingContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+  // Master AR & Telemarketing: di PT MSI terpisah per brand; di CV TOP tetap satu halaman bersama
+  ...(companySlug === 'msi'
+    ? [
+        { path: '/ar', redirect: to => ({ path: `/ar/${DEFAULT_BRAND}`, query: to.query }) },
+        { path: `/ar/:area(${AREA_ROUTE_PATTERN})`, redirect: to => ({ path: `/ar/${DEFAULT_BRAND}`, query: to.query }) },
+        { path: `/ar/:brand(${BRAND_ROUTE_PATTERN})`, name: 'ar-contacts.index', component: ArContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+        { path: '/telemarketing', redirect: to => ({ path: `/telemarketing/${DEFAULT_BRAND}`, query: to.query }) },
+        { path: `/telemarketing/:brand(${BRAND_ROUTE_PATTERN})`, name: 'telemarketing-contacts.index', component: TelemarketingContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+      ]
+    : [
+        // Master AR satu halaman untuk Jawa Barat & Jawa Tengah (satu AR per area); link lama per area diarahkan ke sini
+        { path: '/ar', name: 'ar-contacts.index', component: ArContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+        { path: `/ar/:area(${AREA_ROUTE_PATTERN})`, redirect: '/ar' },
+        { path: '/telemarketing', name: 'telemarketing-contacts.index', component: TelemarketingContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
+      ]),
   // Tim Pajak & SCM satu untuk semua area; link per area diarahkan ke halaman yang sama
   { path: '/tim-pajak-scm', name: 'team-contacts.index', component: TeamContactsIndex, meta: { requiresAuth: true, permission: 'master_program' } },
   { path: `/tim-pajak-scm/:area(${AREA_ROUTE_PATTERN})`, redirect: '/tim-pajak-scm' },

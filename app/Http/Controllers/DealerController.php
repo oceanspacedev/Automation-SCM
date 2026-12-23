@@ -530,7 +530,7 @@ class DealerController extends Controller
         $tele = trim((string) ($payload['telemarketing'] ?? ''));
 
         if ($region !== '' && ($tele === '' || $tele === '-')) {
-            $resolved = Dealer::defaultTelemarketingForRegion($region);
+            $resolved = Dealer::defaultTelemarketingForRegion($region, isset($payload['brand']) ? (string) $payload['brand'] : null);
             if ($resolved !== null) {
                 $payload['telemarketing'] = $resolved['telemarketing'];
                 $phone = trim((string) ($payload['telemarketing_phone'] ?? ''));

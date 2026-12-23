@@ -298,4 +298,81 @@ class ArContactTest extends TestCase
         $this->assertSame('KIKI 081100000001', ProgramApprovalLog::arRecipient($realmeJabar));
         $this->assertSame('SERIN 081100000002', ProgramApprovalLog::arRecipient($realmeJateng));
     }
+
+    public function test_msi_master_ar_is_isolated_per_brand(): void
+    {
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        $this->postJson('/api/ar-contacts', [
+            'area' => 'jabar',
+            'regions' => ['LAMPUNG'],
+            'name' => 'AR TECNO',
+            'whatsapp' => '081100001111',
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertCreated()
+            ->assertJsonPath('data.brand', 'tecno');
+
+        // Region yang sama boleh punya AR berbeda di brand berbeda (motopad)
+        $this->postJson('/api/ar-contacts', [
+            'area' => 'jabar',
+            'regions' => ['LAMPUNG'],
+            'name' => 'AR MOTOPAD',
+            'whatsapp' => '081100002222',
+        ], ['X-Company' => 'msi', 'X-Brand' => 'motopad'])
+            ->assertCreated()
+            ->assertJsonPath('data.brand', 'motopad');
+
+        // Duplikat region dalam brand yang sama tetap ditolak
+        $this->postJson('/api/ar-contacts', [
+            'area' => 'jabar',
+            'regions' => ['LAMPUNG'],
+            'name' => 'AR TECNO BENTROK',
+            'whatsapp' => '081100003333',
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['regions']);
+
+        // List & export terisolasi per brand
+        $this->getJson('/api/ar-contacts', ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'AR TECNO');
+
+        $this->getJson('/api/ar-contacts', ['X-Company' => 'msi', 'X-Brand' => 'motopad'])
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'AR MOTOPAD');
+
+        $tecnoRows = $this->downloadedSpreadsheetRows(
+            $this->get('/api/ar-contacts/export?company=msi&brand=tecno')->assertOk()
+        );
+        $this->assertSame([
+            ['AREA', 'REGION', 'NAMA AR', 'NO WHATSAPP', 'STATUS'],
+            ['Nasional', 'LAMPUNG', 'AR TECNO', '081100001111', 'Aktif'],
+        ], $tecnoRows);
+
+        // Routing klaim & riwayat approval mengikuti brand masing-masing baris
+        app(CompanyContext::class)->run($msi->id, function (): void {
+            $tecnoDp = DataProgram::create([
+                'area' => 'jabar',
+                'brand' => 'tecno',
+                'row_hash' => 'msi_brand_ar_tecno',
+                'dealer_name' => 'TOKO TECNO LAMPUNG',
+                'region' => 'LAMPUNG',
+            ]);
+            $motopadDp = DataProgram::create([
+                'area' => 'jabar',
+                'brand' => 'motopad',
+                'row_hash' => 'msi_brand_ar_motopad',
+                'dealer_name' => 'TOKO MOTOPAD LAMPUNG',
+                'region' => 'LAMPUNG',
+            ]);
+
+            $this->assertSame('AR TECNO 081100001111', ProgramApprovalLog::arRecipient($tecnoDp));
+            $this->assertSame('AR MOTOPAD 081100002222', ProgramApprovalLog::arRecipient($motopadDp));
+        });
+    }
 }

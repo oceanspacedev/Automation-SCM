@@ -91,6 +91,10 @@ class ArContactController extends Controller
         $isMsi = ! app(CompanyContext::class)->isLegacy();
         $query = ArContact::withoutGlobalScope('area');
 
+        if ($isMsi) {
+            $query->where('brand', ArContact::resolveBrand());
+        }
+
         if ($search = trim((string) $request->input('search'))) {
             $areas = collect(Region::allowedMasterAreas(! $isMsi))
                 ->filter(fn (string $area) => str_contains(strtolower(Region::masterAreaLabel($area, ! $isMsi)), strtolower($search)));
@@ -136,13 +140,17 @@ class ArContactController extends Controller
             ->get(['area', 'name'])
             ->each(fn (Region $region) => $append((string) $region->area, $region->name));
 
-        Dealer::withoutGlobalScope('area')
+        $brand = ArContact::resolveBrand();
+
+        Dealer::withoutGlobalScopes(['area', 'brand'])
+            ->when($brand !== '', fn ($q) => $q->where('brand', $brand))
             ->whereNotNull('region')
             ->distinct()
             ->get(['area', 'region'])
             ->each(fn (Dealer $dealer) => $append((string) $dealer->area, $dealer->region));
 
         ArContact::withoutGlobalScope('area')
+            ->when($brand !== '', fn ($q) => $q->where('brand', $brand))
             ->get(['area', 'regions'])
             ->each(function (ArContact $contact) use ($append): void {
                 foreach ($contact->normalizedRegions() as $region) {
@@ -173,7 +181,7 @@ class ArContactController extends Controller
     public function update(Request $request, int $id): JsonResponse
     {
         $arContact = ArContact::withoutGlobalScope('area')->findOrFail($id);
-        $arContact->update($this->validateArContact($request, $arContact->id));
+        $arContact->update($this->validateArContact($request, $arContact->id, $arContact->brand));
 
         return response()->json([
             'success' => true,
@@ -205,9 +213,9 @@ class ArContactController extends Controller
     }
 
     /**
-     * @return array{area: string, regions?: list<string>|null, name: string, whatsapp: string, is_active?: bool}
+     * @return array{area: string, brand?: string, regions?: list<string>|null, name: string, whatsapp: string, is_active?: bool}
      */
-    private function validateArContact(Request $request, ?int $ignoreId = null): array
+    private function validateArContact(Request $request, ?int $ignoreId = null, ?string $existingBrand = null): array
     {
         $companyContext = app(CompanyContext::class);
         $isLegacy = $companyContext->isLegacy();
@@ -247,8 +255,10 @@ class ArContactController extends Controller
         ]);
 
         $regions = ArContact::normalizeRegions($validated['regions'] ?? null);
+        $brand = ArContact::resolveBrand($existingBrand);
 
         $siblings = ArContact::withoutGlobalScope('area')
+            ->where('brand', $brand)
             ->where('area', $validated['area'])
             ->when($ignoreId !== null, fn ($q) => $q->where('id', '!=', $ignoreId))
             ->get();
@@ -271,6 +281,7 @@ class ArContactController extends Controller
             }
         }
 
+        $validated['brand'] = $brand;
         $validated['regions'] = $regions;
 
         return $validated;

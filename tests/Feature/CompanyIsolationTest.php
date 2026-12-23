@@ -420,6 +420,7 @@ class CompanyIsolationTest extends TestCase
             ]);
 
             TelemarketingContact::create([
+                'brand' => 'tecno',
                 'region' => 'SUMATERA SELATAN',
                 'name' => 'TRIA LESTARI',
                 'whatsapp' => '085117763913',

@@ -668,6 +668,7 @@ class MsiMultiProgramSubmissionTest extends TestCase
 
         app(CompanyContext::class)->run(2, function (): void {
             ArContact::create([
+                'brand' => 'tecno',
                 'area' => Area::Jabar->value,
                 'name' => 'AR MSI',
                 'whatsapp' => '081311112222',
