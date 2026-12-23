@@ -515,7 +515,12 @@ class WhatsAppService
         ];
 
         foreach ($shown as $index => $invoice) {
-            $lines[] = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah($invoice->netpay)}";
+            $program = trim((string) ($invoice->program_name ?: ($invoice->draft?->program_name ?? '')));
+            $line = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah($invoice->netpay)}";
+            if ($program !== '' && $program !== '-') {
+                $line .= "\n   {$program}";
+            }
+            $lines[] = $line;
         }
         if ($invoices->count() > $shown->count()) {
             $lines[] = '… dan '.($invoices->count() - $shown->count()).' invoice lainnya (lihat ZIP).';
@@ -594,7 +599,12 @@ class WhatsAppService
         $shown = $invoices->take(15);
         foreach ($shown as $index => $invoice) {
             $rupiah = 'Rp '.number_format((float) ($invoice->netpay ?? 0), 0, ',', '.');
-            $lines[] = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah}";
+            $program = trim((string) ($invoice->program_name ?: ($invoice->draft?->program_name ?? '')));
+            $line = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah}";
+            if ($program !== '' && $program !== '-') {
+                $line .= "\n   {$program}";
+            }
+            $lines[] = $line;
         }
         if ($invoices->count() > $shown->count()) {
             $lines[] = '… dan '.($invoices->count() - $shown->count()).' invoice lainnya.';
@@ -626,7 +636,8 @@ class WhatsAppService
             ? app(BrandContext::class)->run($invoice->brand, $lookupDealer)
             : $lookupDealer();
         $region = $invoice->draft?->region ?: $dealer?->region;
-        $telemarketingPhone = $dealer?->telemarketing_phone ?: TelemarketingContact::forRegion($region)?->whatsapp;
+        $telemarketingPhone = $dealer?->telemarketing_phone
+            ?: TelemarketingContact::forRegion($region, $invoice->brand, $invoice->company_id ? (int) $invoice->company_id : null)?->whatsapp;
 
         $phone = $overridePhone ?: ($telemarketingPhone ?: config('services.wag.telemarketing_phone'));
         $text = $this->buildInvoiceUploadReminderMessage($invoice, $invoice->documentUploadUrl());

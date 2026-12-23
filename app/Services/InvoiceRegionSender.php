@@ -41,7 +41,9 @@ class InvoiceRegionSender
         foreach ($invoices as $invoice) {
             $dealer = $this->dealerOf($invoice);
             $region = strtoupper(trim((string) ($invoice->draft?->region ?: $dealer?->region))) ?: 'TANPA REGION';
-            $contact = empty($dealer?->telemarketing_phone) ? TelemarketingContact::forRegion($region) : null;
+            $contact = empty($dealer?->telemarketing_phone)
+                ? TelemarketingContact::forRegion($region, $invoice->brand, $invoice->company_id ? (int) $invoice->company_id : null)
+                : null;
             $phone = $this->whatsApp->formatPhone($dealer?->telemarketing_phone ?: $contact?->whatsapp);
 
             if (! $phone) {
