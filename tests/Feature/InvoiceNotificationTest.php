@@ -682,9 +682,9 @@ class InvoiceNotificationTest extends TestCase
             'https://staging-scm-customer.oceanspace.co.id/invoices/regions/test.zip',
         );
 
-        $this->assertStringContainsString('1. MOTOPAD/XII/2026/0108 · DEA STAR PONSEL ·', $regionMessage);
-        $this->assertStringContainsString("\n   PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026", $regionMessage);
-        $this->assertStringContainsString("\n   PROGRAM DSA DESEMBER 2026", $regionMessage);
+        $this->assertStringContainsString("Kepada Yth. SUBUR SIMANULLANG\n  PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026\n  PROGRAM DSA DESEMBER 2026\n\n1. MOTOPAD/XII/2026/0108 · DEA STAR PONSEL ·", $regionMessage);
+        $this->assertSame(1, substr_count($regionMessage, 'PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026'));
+        $this->assertSame(1, substr_count($regionMessage, 'PROGRAM DSA DESEMBER 2026'));
         $this->assertStringNotContainsString('Program:', $regionMessage);
 
         $reminderMessage = $service->buildRegionUploadReminderMessage(
@@ -694,9 +694,63 @@ class InvoiceNotificationTest extends TestCase
             'https://staging-scm-customer.oceanspace.co.id/form/motopad',
         );
 
-        $this->assertStringContainsString("\n   PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026", $reminderMessage);
-        $this->assertStringContainsString("\n   PROGRAM DSA DESEMBER 2026", $reminderMessage);
+        $this->assertStringContainsString("\n  PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026\n  PROGRAM DSA DESEMBER 2026\n\n1. MOTOPAD/XII/2026/0108", $reminderMessage);
+        $this->assertSame(1, substr_count($reminderMessage, 'PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026'));
         $this->assertStringNotContainsString('Program:', $reminderMessage);
+    }
+
+    public function test_large_region_invoice_whatsapp_caption_fits_within_950_chars_and_preserves_zip_and_upload_links(): void
+    {
+        $service = app(WhatsAppService::class);
+        $zipUrl = 'https://scm-customer.oceanspace.co.id/invoices/regions/20261226-130937-jawa-tengah-abc123.zip';
+
+        // 1. 12 invoice Motopad dengan program yang sama -> program tampil sekali di header, link ZIP & /form/motopad tetap utuh
+        $sameProgramInvoices = collect();
+        for ($i = 1; $i <= 12; $i++) {
+            $inv = $this->regionInvoice('JAWA TENGAH', sprintf('BT%05d', $i), sprintf('TOKO PANJANG SEKALI SEMARANG %02d', $i), sprintf('26120003%02d', $i), "jateng{$i}@example.com");
+            $inv->update([
+                'brand' => 'motopad',
+                'program_name' => 'PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026',
+            ]);
+            $sameProgramInvoices->push($inv->fresh('draft'));
+        }
+
+        $sameProgramMessage = $service->buildRegionInvoiceMessage('JAWA TENGAH', 'SEPTO ANDI PURNOMO', $sameProgramInvoices, $zipUrl);
+
+        $this->assertLessThanOrEqual(WhatsAppService::MAX_DOCUMENT_CAPTION_LENGTH, mb_strlen($sameProgramMessage));
+        $this->assertSame(1, substr_count($sameProgramMessage, 'PROGRAM INSENTIF FL (SELL OUT) MOTOPAD NOVEMBER 2026'));
+        $this->assertStringContainsString($zipUrl, $sameProgramMessage);
+        $this->assertStringContainsString('/form/motopad', $sameProgramMessage);
+        $this->assertStringContainsString('invoice lainnya (lihat ZIP).', $sameProgramMessage);
+        $this->assertStringNotContainsString('Program:', $sameProgramMessage);
+
+        // 2. 10 invoice dengan program berbeda-beda -> caption tetap <= 950 karakter dan link ZIP + form upload tetap utuh
+        $mixedProgramInvoices = collect();
+        for ($i = 1; $i <= 10; $i++) {
+            $inv = $this->regionInvoice('JAWA TIMUR', sprintf('BT9%04d', $i), sprintf('CV GRAND PRATAMA COMMUNICATION %02d', $i), sprintf('26120009%02d', $i), "jatim{$i}@example.com");
+            $inv->update([
+                'brand' => 'motopad',
+                'program_name' => "PROGRAM INSENTIF SELL OUT BATCH {$i} NOVEMBER 2026",
+            ]);
+            $mixedProgramInvoices->push($inv->fresh('draft'));
+        }
+
+        $mixedMessage = $service->buildRegionInvoiceMessage('JAWA TIMUR', 'SURYO DANU KUSUMA', $mixedProgramInvoices, $zipUrl);
+
+        $this->assertLessThanOrEqual(WhatsAppService::MAX_DOCUMENT_CAPTION_LENGTH, mb_strlen($mixedMessage));
+        $this->assertStringContainsString($zipUrl, $mixedMessage);
+        $this->assertStringContainsString('/form/motopad', $mixedMessage);
+        $this->assertStringContainsString('invoice lainnya (lihat ZIP).', $mixedMessage);
+
+        // 3. Single invoice dengan nama program sangat panjang -> link upload tetap utuh di bawah 950 karakter
+        $longProgramInvoice = $this->regionInvoice('JAWA TENGAH', 'BT88888', 'DEALER SUPER PANJANG SEKALI', '2612000999', 'long@example.com');
+        $longProgramInvoice->update([
+            'brand' => 'motopad',
+            'program_name' => str_repeat('PROGRAM INSENTIF FL SELL OUT MOTOPAD ', 12),
+        ]);
+        $singleMessage = $service->buildInvoiceMessage($longProgramInvoice->fresh('draft'), $zipUrl);
+        $this->assertLessThanOrEqual(WhatsAppService::MAX_DOCUMENT_CAPTION_LENGTH, mb_strlen($singleMessage));
+        $this->assertStringContainsString('/form/motopad', $singleMessage);
     }
 
     public function test_index_returns_all_matching_ids_across_pages_and_quick_send_all_respects_filters_for_cv_top_realme_and_motopad(): void
