@@ -145,6 +145,22 @@ class InvoiceController extends Controller
         $query = Invoice::query()->with('draft');
         $this->applyIndexFilters($query, $request);
 
+        $matchingRows = (clone $query)
+            ->orderByDesc('id')
+            ->get(['id', 'status', 'email_sent_at', 'whatsapp_sent_at']);
+
+        $matchingIds = $matchingRows->pluck('id')->values();
+        $unsentIds = $matchingRows
+            ->filter(fn (Invoice $inv): bool => $inv->status !== 'sent' && ($inv->email_sent_at === null || $inv->whatsapp_sent_at === null))
+            ->pluck('id')
+            ->values();
+        $sentIds = $matchingIds->diff($unsentIds)->values();
+        $unuploadedIds = (clone $query)
+            ->whereNotUploadedToForm()
+            ->orderByDesc('id')
+            ->pluck('id')
+            ->values();
+
         $perPage = min((int) $request->input('per_page', 15), 100);
         $invoices = $query->orderByDesc('id')->paginate($perPage);
 
@@ -200,6 +216,11 @@ class InvoiceController extends Controller
 
         return response()->json([
             ...$invoices->toArray(),
+            'matching_ids' => $matchingIds,
+            'unsent_ids' => $unsentIds,
+            'sent_ids' => $sentIds,
+            'unuploaded_ids' => $unuploadedIds,
+            'unsent_count' => $unsentIds->count(),
             'filter_options' => [
                 'programs' => $programOptions,
             ],
@@ -807,11 +828,13 @@ class InvoiceController extends Controller
     }
 
     /**
-     * Send every unsent invoice: email to each dealer, WhatsApp to telemarketing as one PDF per region.
+     * Send every unsent invoice matching active filters: email to each dealer, WhatsApp to telemarketing as one ZIP per region.
      */
     public function quickSendAll(Request $request, InvoiceRegionSender $regionSender, AreaContext $areaContext, BrandContext $brandContext): JsonResponse
     {
-        $invoices = $this->unsentInvoices()->get();
+        $query = $this->unsentInvoices();
+        $this->applyIndexFilters($query, $request);
+        $invoices = $query->get();
 
         if ($invoices->isEmpty()) {
             return response()->json([

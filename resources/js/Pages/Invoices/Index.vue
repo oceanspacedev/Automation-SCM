@@ -157,12 +157,12 @@
           <button
             v-if="canEdit"
             @click="askSendAll"
-            :disabled="sendingAll || isBatchRunning"
+            :disabled="sendingAll || isBatchRunning || (!loading && matchingUnsentIds.length === 0)"
             :class="headerButtonClass"
-            title="Kirim semua invoice yang belum terkirim: Email ke dealer, WhatsApp ke telemarketing per region"
+            title="Kirim semua invoice yang belum terkirim sesuai filter aktif: Email ke dealer, WhatsApp ke telemarketing per region"
           >
-            <span class="sm:hidden">{{ sendingAll || isBatchRunning ? 'Mengirim...' : 'Kirim Semua' }}</span>
-            <span class="hidden sm:inline">{{ sendingAll || isBatchRunning ? 'Mengirim Semua...' : 'Kirim Semua Notifikasi' }}</span>
+            <span class="sm:hidden">{{ sendingAll || isBatchRunning ? 'Mengirim...' : (matchingUnsentIds.length > 0 ? `Kirim Semua (${matchingUnsentIds.length})` : 'Kirim Semua') }}</span>
+            <span class="hidden sm:inline">{{ sendingAll || isBatchRunning ? 'Mengirim Semua...' : (matchingUnsentIds.length > 0 ? `Kirim Semua (${matchingUnsentIds.length})` : 'Kirim Semua Notifikasi') }}</span>
           </button>
 
           <router-link :to="`/drafts/${brand.slug}/${area.value}`" :class="headerButtonClass">
@@ -213,10 +213,36 @@
       <!-- Toolbar (Search & Filter like Filament) -->
       <div class="p-3 sm:px-4 sm:py-3.5 border-b border-gray-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <!-- Left: Quick Selection Info / Upload Status Quick Filters -->
-        <div class="flex items-center gap-2 text-xs">
-          <span v-if="selectedIds.length > 0" class="font-medium text-gray-900 bg-gray-100 px-2.5 py-1 rounded-md">
-            {{ selectedIds.length }} invoice terpilih
-          </span>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <template v-if="selectedIds.length > 0">
+            <span class="font-medium text-gray-900 bg-gray-100 px-2.5 py-1 rounded-md tabular-nums">
+              {{ selectedIds.length }} invoice terpilih
+            </span>
+            <button
+              v-if="matchingIds.length > 0 && !isAllMatchingSelected"
+              type="button"
+              @click="selectAllMatching"
+              class="text-xs font-medium text-gray-700 hover:text-gray-950 underline underline-offset-2 cursor-pointer whitespace-nowrap"
+              title="Pilih semua invoice di seluruh halaman sesuai filter aktif"
+            >
+              Pilih semua {{ matchingIds.length }} invoice
+            </button>
+            <span
+              v-else-if="matchingIds.length > 0"
+              class="text-xs text-gray-500 whitespace-nowrap"
+            >
+              Semua ({{ matchingIds.length }}) terpilih
+            </span>
+            <button
+              v-if="canEdit && matchingUnsentIds.length > 0 && matchingUnsentIds.length < matchingIds.length && !(isAllMatchingUnsentSelected && selectedIds.length === matchingUnsentIds.length)"
+              type="button"
+              @click="selectAllMatchingUnsent"
+              class="text-xs font-medium text-blue-700 hover:text-blue-900 underline underline-offset-2 cursor-pointer whitespace-nowrap"
+              title="Pilih semua invoice yang belum terkirim di seluruh halaman sesuai filter aktif"
+            >
+              Pilih semua {{ matchingUnsentIds.length }} belum terkirim
+            </button>
+          </template>
           <div v-else class="flex items-center gap-1.5 overflow-x-auto">
             <button
               type="button"
@@ -393,16 +419,26 @@
           Belum ada invoice yang dibuat. Silakan generate invoice dari menu <strong>Draft</strong>.
         </div>
         <template v-else>
-          <label v-if="(canEdit || canDelete) && invoices.length > 0" class="px-4 py-2.5 border-b border-gray-100 flex items-center gap-3 text-xs text-gray-600 cursor-pointer">
-            <input
-              type="checkbox"
-              :checked="isAllSelected"
-              :indeterminate="isIndeterminate"
-              @change="toggleSelectAll"
-              class="rounded border-gray-300 text-gray-900 focus:ring-0 w-4 h-4 cursor-pointer"
-            />
-            <span>Pilih semua invoice di halaman ini</span>
-          </label>
+          <div v-if="(canEdit || canDelete) && invoices.length > 0" class="px-4 py-2.5 border-b border-gray-100 flex items-center justify-between gap-2 text-xs text-gray-600">
+            <label class="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                :checked="isAllSelected"
+                :indeterminate="isIndeterminate"
+                @change="toggleSelectAll"
+                class="rounded border-gray-300 text-gray-900 focus:ring-0 w-4 h-4 cursor-pointer"
+              />
+              <span>Pilih semua invoice di halaman ini</span>
+            </label>
+            <button
+              v-if="matchingIds.length > selectableInvoices.length && !isAllMatchingSelected"
+              type="button"
+              @click="selectAllMatching"
+              class="text-xs font-medium text-gray-700 hover:text-gray-950 underline underline-offset-2 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Pilih semua ({{ matchingIds.length }})
+            </button>
+          </div>
 
           <ul class="divide-y divide-gray-100">
             <li
@@ -888,6 +924,10 @@ const remindingBatch = ref(false);
 const deletingBatch = ref(false);
 const downloadingZip = ref(false);
 const selectedIds = ref([]);
+const matchingIds = ref([]);
+const matchingUnsentIds = ref([]);
+const matchingSentIds = ref([]);
+const matchingUnuploadedIds = ref([]);
 const alertMessage = ref(null);
 const alertSuccess = ref(true);
 const isFilterOpen = ref(false);
@@ -1066,28 +1106,68 @@ const isAlreadySent = (inv) => {
 // Semua invoice di halaman dapat dipilih untuk aksi bulk (mis. hapus banyak atau kirim yang belum terkirim)
 const selectableInvoices = computed(() => invoices.value);
 
-const unsentSelectedInvoices = computed(() => {
-  return invoices.value.filter(inv => selectedIds.value.includes(inv.id) && !isAlreadySent(inv));
+const matchingIdSet = computed(() => new Set(matchingIds.value));
+const matchingUnsentIdSet = computed(() => new Set(matchingUnsentIds.value));
+const matchingSentIdSet = computed(() => new Set(matchingSentIds.value));
+const matchingUnuploadedIdSet = computed(() => new Set(matchingUnuploadedIds.value));
+
+const unsentSelectedIds = computed(() => {
+  return selectedIds.value.filter((id) => {
+    if (matchingUnsentIdSet.value.has(id)) return true;
+    if (matchingSentIdSet.value.has(id)) return false;
+    const inv = invoices.value.find(i => i.id === id);
+    return inv ? !isAlreadySent(inv) : false;
+  });
 });
 
-const unsentSelectedCount = computed(() => unsentSelectedInvoices.value.length);
+const unsentSelectedCount = computed(() => unsentSelectedIds.value.length);
 const hasUnsentSelected = computed(() => unsentSelectedCount.value > 0);
 
-const sentSelectedInvoices = computed(() => {
-  return invoices.value.filter(inv => selectedIds.value.includes(inv.id) && isAlreadySent(inv));
+const sentSelectedIds = computed(() => {
+  return selectedIds.value.filter((id) => {
+    if (matchingSentIdSet.value.has(id)) return true;
+    if (matchingUnsentIdSet.value.has(id)) return false;
+    const inv = invoices.value.find(i => i.id === id);
+    return inv ? isAlreadySent(inv) : false;
+  });
 });
-const sentSelectedCount = computed(() => sentSelectedInvoices.value.length);
+const sentSelectedCount = computed(() => sentSelectedIds.value.length);
 const hasSentSelected = computed(() => sentSelectedCount.value > 0);
 
-const unuploadedSelectedInvoices = computed(() => {
-  return invoices.value.filter(inv => selectedIds.value.includes(inv.id) && !inv.is_uploaded_to_form);
+const unuploadedSelectedIds = computed(() => {
+  return selectedIds.value.filter((id) => {
+    if (matchingUnuploadedIdSet.value.has(id)) return true;
+    if (matchingIdSet.value.has(id)) return false;
+    const inv = invoices.value.find(i => i.id === id);
+    return inv ? !inv.is_uploaded_to_form : false;
+  });
 });
-const unuploadedSelectedCount = computed(() => unuploadedSelectedInvoices.value.length);
+const unuploadedSelectedCount = computed(() => unuploadedSelectedIds.value.length);
 
 const isAllSelected = computed(() => {
   return selectableInvoices.value.length > 0 &&
     selectableInvoices.value.every(inv => selectedIds.value.includes(inv.id));
 });
+
+const isAllMatchingSelected = computed(() => {
+  return matchingIds.value.length > 0 &&
+    matchingIds.value.every(id => selectedIds.value.includes(id));
+});
+
+const isAllMatchingUnsentSelected = computed(() => {
+  return matchingUnsentIds.value.length > 0 &&
+    matchingUnsentIds.value.every(id => selectedIds.value.includes(id));
+});
+
+const selectAllMatching = () => {
+  if (matchingIds.value.length === 0) return;
+  selectedIds.value = [...matchingIds.value];
+};
+
+const selectAllMatchingUnsent = () => {
+  if (matchingUnsentIds.value.length === 0) return;
+  selectedIds.value = [...matchingUnsentIds.value];
+};
 
 const isIndeterminate = computed(() => {
   const selectedCount = selectableInvoices.value.filter(inv => selectedIds.value.includes(inv.id)).length;
@@ -1238,7 +1318,7 @@ const executeSendBatch = async () => {
 
   try {
     const res = await axios.post('/api/invoices/send-batch', {
-      ids: unsentSelectedInvoices.value.map(i => i.id),
+      ids: unsentSelectedIds.value,
       sender_id: batchSenderId.value,
       async: true,
     });
@@ -1289,7 +1369,7 @@ const executeResendBatch = async () => {
 
   try {
     const res = await axios.post('/api/invoices/send-batch', {
-      ids: sentSelectedInvoices.value.map(i => i.id),
+      ids: sentSelectedIds.value,
       sender_id: batchSenderId.value,
       resend: true,
       async: true,
@@ -1352,7 +1432,7 @@ const askRemindUploadBatch = () => {
     remindingBatch.value = true;
     try {
       const res = await axios.post('/api/invoices/remind-upload-batch', {
-        ids: unuploadedSelectedInvoices.value.map(i => i.id),
+        ids: unuploadedSelectedIds.value,
       });
       alertSuccess.value = true;
       alertMessage.value = res.data.message || 'Pengingat upload berhasil dikirim ke Telemarketing.';
@@ -1371,9 +1451,13 @@ const askRemindUploadBatch = () => {
 
 const askSendAll = () => {
   if (!canEdit.value || sendingAll.value) return;
+  const count = matchingUnsentIds.value.length;
+  const hasFilter = activeFilterCount.value > 0 || Boolean(filters.search || filters.program);
   confirmState.title = 'Kirim Semua Notifikasi Invoice';
-  confirmState.message = 'Kirim semua invoice yang belum terkirim? Email dikirim ke masing-masing dealer. WhatsApp dikirim ke telemarketing per region: invoice satu region dikirim dalam satu file ZIP (satu PDF per invoice).';
-  confirmState.confirmText = 'Ya, Kirim Semua';
+  confirmState.message = count > 0
+    ? `Kirim semua ${count} invoice yang belum terkirim${hasFilter ? ' sesuai filter aktif' : ''}? Email dikirim ke masing-masing dealer. WhatsApp dikirim ke telemarketing per region: invoice satu region dikirim dalam satu file ZIP (satu PDF per invoice).`
+    : 'Kirim semua invoice yang belum terkirim? Email dikirim ke masing-masing dealer. WhatsApp dikirim ke telemarketing per region: invoice satu region dikirim dalam satu file ZIP (satu PDF per invoice).';
+  confirmState.confirmText = count > 0 ? `Ya, Kirim Semua (${count})` : 'Ya, Kirim Semua';
   confirmState.variant = 'default';
   confirmState.icon = 'mail';
   confirmState.showSenderSelect = true;
@@ -1398,6 +1482,7 @@ const executeSendAll = async () => {
     const res = await axios.post('/api/invoices/quick-send-all', {
       sender_id: batchSenderId.value,
       async: true,
+      ...filters,
     });
     selectedIds.value = [];
     if (res.data?.status) {
@@ -1496,6 +1581,16 @@ const fetchInvoices = async (page = 1, { silent = false } = {}) => {
     const res = await axios.get('/api/invoices', { params });
     if (!isLatest()) return;
     invoices.value = res.data.data;
+    matchingIds.value = Array.isArray(res.data?.matching_ids) ? res.data.matching_ids : [];
+    matchingUnsentIds.value = Array.isArray(res.data?.unsent_ids) ? res.data.unsent_ids : [];
+    matchingSentIds.value = Array.isArray(res.data?.sent_ids) ? res.data.sent_ids : [];
+    matchingUnuploadedIds.value = Array.isArray(res.data?.unuploaded_ids) ? res.data.unuploaded_ids : [];
+    if (selectedIds.value.length > 0 && matchingIds.value.length > 0) {
+      const allowed = new Set(matchingIds.value);
+      selectedIds.value = selectedIds.value.filter(id => allowed.has(id));
+    } else if (matchingIds.value.length === 0) {
+      selectedIds.value = [];
+    }
     if (Array.isArray(res.data?.filter_options?.programs)) {
       programOptions.value = res.data.filter_options.programs;
     }
