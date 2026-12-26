@@ -698,4 +698,110 @@ class InvoiceNotificationTest extends TestCase
         $this->assertStringContainsString("\n   PROGRAM DSA DESEMBER 2026", $reminderMessage);
         $this->assertStringNotContainsString('Program:', $reminderMessage);
     }
+
+    public function test_index_returns_all_matching_ids_across_pages_and_quick_send_all_respects_filters_for_cv_top_realme_and_motopad(): void
+    {
+        $this->fakeInvoiceChannels();
+
+        // CV TOP Realme: 4 invoice dengan per_page=2 (2 halaman), 1 sudah terkirim, 1 beda program
+        Dealer::create(['brand' => '', 'kode_bt' => 'BT-R1', 'dealer_name' => 'TOKO REALME', 'telemarketing' => 'Tele Jabar', 'telemarketing_phone' => '081111111111']);
+        $realmeProgramAIds = [];
+        for ($i = 1; $i <= 3; $i++) {
+            $inv = $this->regionInvoice('BIG BANDUNG', 'BT-R1', 'TOKO REALME', sprintf('INV-RLM-%03d', $i), "realme{$i}@example.com");
+            $inv->update(['program_name' => 'PROGRAM REALME A']);
+            $realmeProgramAIds[] = $inv->id;
+        }
+        // Tandai 1 invoice sudah terkirim
+        Invoice::whereKey($realmeProgramAIds[0])->update([
+            'status' => 'sent',
+            'email_sent_at' => now(),
+            'whatsapp_sent_at' => now(),
+        ]);
+        $realmeOther = $this->regionInvoice('BIG BANDUNG', 'BT-R1', 'TOKO REALME', 'INV-RLM-999', 'realme999@example.com');
+        $realmeOther->update(['program_name' => 'PROGRAM REALME B']);
+
+        $listRealme = $this->getJson('/api/invoices?per_page=2', ['X-Company' => 'top', 'X-Brand' => 'realme', 'X-Area' => 'jabar'])
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonCount(4, 'matching_ids')
+            ->assertJsonCount(3, 'unsent_ids')
+            ->assertJsonCount(1, 'sent_ids')
+            ->assertJsonPath('unsent_count', 3);
+
+        $this->assertCount(4, $listRealme->json('unuploaded_ids'));
+
+        // quick-send-all dengan filter program mengirim semua 2 unsent PROGRAM REALME A lintas halaman, tanpa menyentuh PROGRAM REALME B
+        Cache::forget(SendInvoiceBatchJob::statusKey('jabar', 'realme', 1));
+        $this->postJson('/api/invoices/quick-send-all', [
+            'program' => 'PROGRAM REALME A',
+            'async' => true,
+        ], ['X-Company' => 'top', 'X-Brand' => 'realme', 'X-Area' => 'jabar'])
+            ->assertAccepted()
+            ->assertJsonPath('status.state', 'done')
+            ->assertJsonPath('status.result.sent', 2);
+
+        $this->assertSame('generated', $realmeOther->refresh()->status);
+        $this->assertSame(3, Invoice::where('program_name', 'PROGRAM REALME A')->where('status', 'sent')->count());
+
+        // CV TOP Motopad: 3 invoice dengan per_page=2 (2 halaman) -> semua 3 bisa dipilih & dikirim sekaligus
+        Dealer::create(['brand' => 'motopad', 'kode_bt' => 'BT10418', 'dealer_name' => 'TEXAS CELL MEULABOH', 'region' => 'SUMATERA BAG. UTARA', 'telemarketing' => 'SUBUR', 'telemarketing_phone' => '082222222222']);
+        for ($i = 1; $i <= 3; $i++) {
+            $draft = Draft::create([
+                'brand' => 'motopad',
+                'area' => 'jabar',
+                'region' => 'SUMATERA BAG. UTARA',
+                'kode_bt' => 'BT10418',
+                'dealer_code' => 'BT10418',
+                'dealer_name' => 'TEXAS CELL MEULABOH',
+                'customer_name' => 'CV TOP SELULAR',
+                'cn_number' => sprintf('26110003%02d', $i),
+                'invoice_type' => 'REGULAR',
+                'program_name' => 'PROGRAM INSENTIF FL (SELL OUT) MOTOPAD',
+                'support_amount' => 100000,
+                'dpp' => 90090,
+                'dpp_lain' => 0,
+                'ppn' => 0,
+                'pph' => 2252,
+                'netpay' => 87838,
+                'status' => 'invoiced',
+                'email' => "motopad{$i}@example.com",
+            ]);
+            Invoice::create([
+                'brand' => 'motopad',
+                'area' => 'jabar',
+                'draft_id' => $draft->id,
+                'invoice_number' => sprintf('26110003%02d', $i),
+                'invoice_type' => 'REGULAR',
+                'dealer_code' => 'BT10418',
+                'dealer_name' => 'TEXAS CELL MEULABOH',
+                'customer_name' => 'CV TOP SELULAR',
+                'program_name' => 'PROGRAM INSENTIF FL (SELL OUT) MOTOPAD',
+                'support_amount' => 100000,
+                'dpp' => 90090,
+                'dpp_lain' => 0,
+                'ppn' => 0,
+                'pph' => 2252,
+                'netpay' => 87838,
+                'email' => "motopad{$i}@example.com",
+                'status' => 'generated',
+            ]);
+        }
+
+        $this->getJson('/api/invoices?per_page=2', ['X-Company' => 'top', 'X-Brand' => 'motopad', 'X-Area' => 'jabar'])
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonCount(3, 'matching_ids')
+            ->assertJsonCount(3, 'unsent_ids')
+            ->assertJsonPath('unsent_count', 3);
+
+        Cache::forget(SendInvoiceBatchJob::statusKey('jabar', 'motopad', 1));
+        $this->postJson('/api/invoices/quick-send-all', [
+            'async' => true,
+        ], ['X-Company' => 'top', 'X-Brand' => 'motopad', 'X-Area' => 'jabar'])
+            ->assertAccepted()
+            ->assertJsonPath('status.state', 'done')
+            ->assertJsonPath('status.result.sent', 3);
+
+        $this->assertSame(3, Invoice::withoutGlobalScopes(['area', 'brand'])->where('brand', 'motopad')->where('status', 'sent')->count());
+    }
 }
