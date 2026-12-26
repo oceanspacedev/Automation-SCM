@@ -27,6 +27,11 @@ class WhatsAppService
     public const CONFIRM_LINK_DAYS = 30;
 
     /**
+     * Safe maximum length for WhatsApp document captions (under WhatsApp's 1,024-char limit).
+     */
+    public const MAX_DOCUMENT_CAPTION_LENGTH = 950;
+
+    /**
      * Send invoice notification message via WAGHub WhatsApp Gateway.
      *
      * @return array{success: bool, message: string, provider_id: ?string}
@@ -58,7 +63,7 @@ class WhatsAppService
         $uuid = Str::uuid()->toString();
         $pdfUrl = $this->resolvePublicPdfUrl($invoice);
         $filename = "Invoice_{$invoice->invoice_number}.pdf";
-        $messageText = mb_substr($this->buildInvoiceMessage($invoice, $pdfUrl), 0, 950);
+        $messageText = mb_substr($this->buildInvoiceMessage($invoice, $pdfUrl), 0, self::MAX_DOCUMENT_CAPTION_LENGTH);
 
         $payload = [
             'idempotency_key' => $uuid,
@@ -256,7 +261,34 @@ class WhatsAppService
         $lines[] = '';
         $lines[] = '_Ocean Space - Pesan otomatis sistem SCM Invoice_';
 
-        return implode("\n", $lines);
+        $message = implode("\n", $lines);
+        if (mb_strlen($message) <= self::MAX_DOCUMENT_CAPTION_LENGTH) {
+            return $message;
+        }
+
+        // Prioritaskan link form upload tetap utuh jika nama program/URL sangat panjang
+        $compactLines = array_values(array_filter(
+            $lines,
+            static fn (string $line): bool => $line !== 'Terima kasih atas kerja sama Anda.'
+        ));
+        $compact = implode("\n", $compactLines);
+        if (mb_strlen($compact) <= self::MAX_DOCUMENT_CAPTION_LENGTH) {
+            return $compact;
+        }
+
+        $overflow = mb_strlen($compact) - self::MAX_DOCUMENT_CAPTION_LENGTH;
+        $programText = (string) ($invoice->program_name ?: '-');
+        if (mb_strlen($programText) > 25) {
+            $maxProgram = max(20, mb_strlen($programText) - $overflow - 3);
+            $compactLines = array_map(
+                static fn (string $line): string => str_starts_with($line, '• *Program:* ')
+                    ? '• *Program:* '.Str::limit($programText, $maxProgram, '…')
+                    : $line,
+                $compactLines
+            );
+        }
+
+        return implode("\n", $compactLines);
     }
 
     /**
@@ -432,7 +464,7 @@ class WhatsAppService
             ],
             'message' => [
                 'type' => 'document',
-                'text' => mb_substr($text, 0, 950),
+                'text' => mb_substr($text, 0, self::MAX_DOCUMENT_CAPTION_LENGTH),
                 'attachment' => [
                     'url' => $fileUrl,
                     'filename' => $filename,
@@ -499,38 +531,24 @@ class WhatsAppService
 
     /**
      * Build the WhatsApp to a region's telemarketing that comes with one ZIP of its invoice PDFs.
+     * Lists unique program names once in the header and caps shown items so the caption fits
+     * within MAX_DOCUMENT_CAPTION_LENGTH and never truncates the ZIP URL or form upload link.
      *
      * @param  Collection<int, Invoice>  $invoices
      */
     public function buildRegionInvoiceMessage(string $region, ?string $telemarketingName, Collection $invoices, string $fileUrl): string
     {
         $rupiah = fn ($amount) => 'Rp '.number_format((float) $amount, 0, '.', ',');
-        $shown = $invoices->take(15)->values();
+        $uniquePrograms = $this->uniqueInvoicePrograms($invoices);
 
-        $lines = [
+        $baseHeaderLines = [
             '*INVOICE PEMBAYARAN - SCM*',
             "*Region {$region}* · {$invoices->count()} invoice",
             'Kepada Yth. '.($telemarketingName ?: 'Tim Telemarketing'),
-            '',
         ];
 
-        foreach ($shown as $index => $invoice) {
-            $program = trim((string) ($invoice->program_name ?: ($invoice->draft?->program_name ?? '')));
-            $line = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah($invoice->netpay)}";
-            if ($program !== '' && $program !== '-') {
-                $line .= "\n   {$program}";
-            }
-            $lines[] = $line;
-        }
-        if ($invoices->count() > $shown->count()) {
-            $lines[] = '… dan '.($invoices->count() - $shown->count()).' invoice lainnya (lihat ZIP).';
-        }
-
         $first = $invoices->first();
-
-        return implode("\n", [
-            ...$lines,
-            '',
+        $footerLines = [
             '*Total Net Pay: '.$rupiah($invoices->sum(fn (Invoice $invoice) => (float) $invoice->netpay)).'*',
             'Semua invoice ada di file ZIP terlampir (satu PDF per invoice), atau via:',
             $fileUrl,
@@ -541,7 +559,117 @@ class WhatsAppService
             '3. Dokumen '.$first->brandName().' upload ke: '.$first->documentUploadUrl(),
             '',
             '_Ocean Space - Pesan otomatis sistem SCM Invoice_',
-        ]);
+        ];
+
+        $compose = static function (array $programLines, int $remainingPrograms, array $itemLines, int $remainingItems) use ($baseHeaderLines, $footerLines): string {
+            $header = [...$baseHeaderLines, ...$programLines];
+            if ($remainingPrograms > 0) {
+                $header[] = "  … dan {$remainingPrograms} program lainnya";
+            }
+
+            $body = $itemLines;
+            if ($remainingItems > 0) {
+                $body[] = "… dan {$remainingItems} invoice lainnya (lihat ZIP).";
+            }
+
+            return implode("\n", [
+                ...$header,
+                '',
+                ...$body,
+                '',
+                ...$footerLines,
+            ]);
+        };
+
+        $totalCount = $invoices->count();
+        $firstInvoiceLine = $first !== null
+            ? "1. {$first->invoice_number} · {$first->dealer_name} · {$rupiah($first->netpay)}"
+            : '';
+
+        // Fit unique program names in the header while reserving space for at least 1 invoice line + full footer
+        $programLines = [];
+        $totalPrograms = $uniquePrograms->count();
+        foreach ($uniquePrograms as $program) {
+            $candidatePrograms = [...$programLines, "  {$program}"];
+            $remainingPrograms = $totalPrograms - count($candidatePrograms);
+            $minItems = $firstInvoiceLine !== '' ? [$firstInvoiceLine] : [];
+            $minRemainingItems = max(0, $totalCount - count($minItems));
+
+            if (mb_strlen($compose($candidatePrograms, $remainingPrograms, $minItems, $minRemainingItems)) > self::MAX_DOCUMENT_CAPTION_LENGTH) {
+                break;
+            }
+
+            $programLines = $candidatePrograms;
+        }
+        $remainingPrograms = $totalPrograms - count($programLines);
+
+        // Fit as many invoice lines (up to 15) as fit within the 950-char document caption limit
+        $shownLines = [];
+        foreach ($invoices->take(15)->values() as $index => $invoice) {
+            $line = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah($invoice->netpay)}";
+            $candidateLines = [...$shownLines, $line];
+            $remainingItems = $totalCount - count($candidateLines);
+
+            if (mb_strlen($compose($programLines, $remainingPrograms, $candidateLines, $remainingItems)) > self::MAX_DOCUMENT_CAPTION_LENGTH) {
+                break;
+            }
+
+            $shownLines = $candidateLines;
+        }
+
+        $result = $compose($programLines, $remainingPrograms, $shownLines, $totalCount - count($shownLines));
+
+        // Fallback ekstrem: jika tetap > 950 karakter, pangkas link ZIP teks (file ZIP sudah terlampir) agar link form upload tetap utuh
+        if (mb_strlen($result) > self::MAX_DOCUMENT_CAPTION_LENGTH) {
+            $minimalFooter = [
+                '*Total Net Pay: '.$rupiah($invoices->sum(fn (Invoice $invoice) => (float) $invoice->netpay)).'*',
+                'Semua invoice ada di file ZIP terlampir (satu PDF per invoice).',
+                '',
+                'Catatan:',
+                '1. Saldo program dapat digunakan maksimal 30 hari sejak tanggal terbit.',
+                '2. Untuk Dealer PKP, terbitkan Faktur Pajak sesuai tanggal berjalan jika lewat tgl 5.',
+                '3. Dokumen '.$first->brandName().' upload ke: '.$first->documentUploadUrl(),
+                '',
+                '_Ocean Space - Pesan otomatis sistem SCM Invoice_',
+            ];
+
+            $result = implode("\n", [
+                ...$baseHeaderLines,
+                '',
+                "… {$totalCount} invoice (lihat ZIP).",
+                '',
+                ...$minimalFooter,
+            ]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Unique non-empty program names across a collection of invoices (case-insensitive dedup, preserving order).
+     *
+     * @param  Collection<int, Invoice>  $invoices
+     * @return Collection<int, string>
+     */
+    private function uniqueInvoicePrograms(Collection $invoices): Collection
+    {
+        $seen = [];
+        $programs = [];
+
+        foreach ($invoices as $invoice) {
+            $program = trim((string) ($invoice->program_name ?: ($invoice->draft?->program_name ?? '')));
+            if ($program === '' || $program === '-') {
+                continue;
+            }
+
+            $key = mb_strtoupper(preg_replace('/\s+/', ' ', $program) ?? $program);
+            if (! isset($seen[$key])) {
+                $seen[$key] = true;
+                $programs[] = $program;
+            }
+        }
+
+        return collect($programs);
     }
 
     /**
@@ -588,38 +716,60 @@ class WhatsAppService
         $first = $invoices->first();
         $brandName = $first?->brandName() ?? 'Program';
         $greeting = $telemarketingName ? "Halo {$telemarketingName} (Tim Telemarketing / Sales)," : 'Halo Tim Telemarketing / Sales,';
-        $lines = [
+        $uniquePrograms = $this->uniqueInvoicePrograms($invoices);
+
+        $headerLines = [
             '*⚠️ PENGINGAT: DOKUMEN BELUM DI-UPLOAD KE FORM PROGRAM*',
             '',
             $greeting,
             "Berikut daftar invoice Region *{$region}* yang dokumennya *BELUM DI-UPLOAD* ke Form Program {$brandName}:",
+        ];
+        foreach ($uniquePrograms as $program) {
+            $headerLines[] = "  {$program}";
+        }
+
+        $footerLines = [
+            'Mohon segera pastikan dokumen telah ditandatangani & dicap dealer, lalu unggah dokumen melalui tautan formulir berikut:',
             '',
+            '👉 *[ LINK FORM UPLOAD DOKUMEN ]*',
+            $uploadUrl,
+            '',
+            'Terima kasih atas kerja samanya.',
+            '_Ocean Space - Pesan otomatis sistem SCM Invoice_',
         ];
 
-        $shown = $invoices->take(15);
-        foreach ($shown as $index => $invoice) {
-            $rupiah = 'Rp '.number_format((float) ($invoice->netpay ?? 0), 0, ',', '.');
-            $program = trim((string) ($invoice->program_name ?: ($invoice->draft?->program_name ?? '')));
-            $line = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah}";
-            if ($program !== '' && $program !== '-') {
-                $line .= "\n   {$program}";
+        $compose = static function (array $itemLines, int $remaining) use ($headerLines, $footerLines): string {
+            $body = $itemLines;
+            if ($remaining > 0) {
+                $body[] = "… dan {$remaining} invoice lainnya.";
             }
-            $lines[] = $line;
-        }
-        if ($invoices->count() > $shown->count()) {
-            $lines[] = '… dan '.($invoices->count() - $shown->count()).' invoice lainnya.';
+
+            return implode("\n", [
+                ...$headerLines,
+                '',
+                ...$body,
+                '',
+                ...$footerLines,
+            ]);
+        };
+
+        $totalCount = $invoices->count();
+        $shownLines = [];
+
+        foreach ($invoices->take(15)->values() as $index => $invoice) {
+            $rupiah = 'Rp '.number_format((float) ($invoice->netpay ?? 0), 0, ',', '.');
+            $line = ($index + 1).". {$invoice->invoice_number} · {$invoice->dealer_name} · {$rupiah}";
+            $candidateLines = [...$shownLines, $line];
+            $remaining = $totalCount - count($candidateLines);
+
+            if (mb_strlen($compose($candidateLines, $remaining)) > 3800) {
+                break;
+            }
+
+            $shownLines = $candidateLines;
         }
 
-        $lines[] = '';
-        $lines[] = 'Mohon segera pastikan dokumen telah ditandatangani & dicap dealer, lalu unggah dokumen melalui tautan formulir berikut:';
-        $lines[] = '';
-        $lines[] = '👉 *[ LINK FORM UPLOAD DOKUMEN ]*';
-        $lines[] = $uploadUrl;
-        $lines[] = '';
-        $lines[] = 'Terima kasih atas kerja samanya.';
-        $lines[] = '_Ocean Space - Pesan otomatis sistem SCM Invoice_';
-
-        return implode("\n", $lines);
+        return $compose($shownLines, $totalCount - count($shownLines));
     }
 
     /**
