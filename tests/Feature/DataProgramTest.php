@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Company;
 use App\Models\DataProgram;
+use App\Models\Dealer;
 use App\Models\ProgramReconciliationLog;
 use App\Models\ProgramSubmission;
 use App\Models\User;
@@ -1971,5 +1972,91 @@ class DataProgramTest extends TestCase
         $this->assertSame('R-NOTE', $headers[$cekIndex + 1] ?? null);
         $this->assertSame('OK', $row[$cekIndex] ?? null);
         $this->assertSame('T-PALEMBANG', $row[$cekIndex + 1] ?? null);
+    }
+
+    public function test_npwp_column_from_master_dealer_appears_between_remark_ii_and_status_for_motopad_cv_top_and_all_msi_brands(): void
+    {
+        // 1. CV TOP Motopad: NPWP diambil dari Master Dealer dan muncul di antara REMARK II dan STATUS
+        Dealer::create([
+            'brand' => 'motopad',
+            'area' => 'jabar',
+            'kode_bt' => 'BT10419',
+            'dealer_name' => 'RF PONSEL PASAR GN TUA',
+            'npwp' => '01.234.567.8-901.000',
+            'npwp_type' => 'PKP',
+        ]);
+        DataProgram::create([
+            'row_hash' => 'cv_top_motopad_npwp_col',
+            'area' => 'jabar',
+            'brand' => 'motopad',
+            'kode_bt' => 'BT10419',
+            'dealer_name' => 'RF PONSEL PASAR GN TUA',
+            'program_name' => 'PROGRAM INSENTIF FL (SELL OUT) MOTOPAD OKTOBER 2026',
+            'wajib_pajak' => 'PKP',
+            'npwp' => null,
+        ]);
+
+        $this->getJson('/api/data-program', ['X-Company' => 'top', 'X-Area' => 'jabar', 'X-Brand' => 'motopad'])
+            ->assertOk()
+            ->assertJsonPath('items.0.npwp', '01.234.567.8-901.000');
+
+        $motopadCsv = $this->get('/api/data-program/export?format=csv', ['X-Company' => 'top', 'X-Area' => 'jabar', 'X-Brand' => 'motopad'])
+            ->assertOk()
+            ->streamedContent();
+        $motopadLines = preg_split("/\r\n|\n|\r/", trim($motopadCsv));
+        $motopadHeaders = str_getcsv($motopadLines[0] ?? '');
+        $motopadRow = str_getcsv($motopadLines[1] ?? '');
+
+        $npwpIndex = array_search('NPWP', $motopadHeaders, true);
+        $this->assertNotFalse($npwpIndex);
+        $this->assertSame('REMARK II', $motopadHeaders[$npwpIndex - 1] ?? null);
+        $this->assertSame('STATUS', $motopadHeaders[$npwpIndex + 1] ?? null);
+        $this->assertSame('01.234.567.8-901.000', $motopadRow[$npwpIndex] ?? null);
+
+        // 2. PT MSI (cek beberapa brand: tecno & itel)
+        $msi = Company::query()->firstOrCreate(
+            ['slug' => 'msi'],
+            ['name' => 'PT MEDIA SELULAR INDONESIA']
+        );
+
+        foreach (['tecno' => '02.345.678.9-012.000', 'itel' => '03.456.789.0-123.000'] as $brandSlug => $expectedNpwp) {
+            app(CompanyContext::class)->run($msi->id, function () use ($brandSlug, $expectedNpwp): void {
+                Dealer::create([
+                    'brand' => $brandSlug,
+                    'area' => 'jabar',
+                    'kode_bt' => '028.028',
+                    'dealer_name' => 'CV ATHENS CELLULAR',
+                    'npwp' => $expectedNpwp,
+                    'npwp_type' => 'PKP',
+                ]);
+                DataProgram::create([
+                    'row_hash' => "msi_{$brandSlug}_npwp_col",
+                    'area' => 'jabar',
+                    'brand' => $brandSlug,
+                    'kode_bt' => '028.028',
+                    'dealer_name' => 'CV ATHENS CELLULAR',
+                    'program_name' => 'PROGRAM MSI TEST',
+                    'wajib_pajak' => 'PKP',
+                    'npwp' => null,
+                ]);
+            });
+
+            $this->getJson('/api/data-program', ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => $brandSlug])
+                ->assertOk()
+                ->assertJsonPath('items.0.npwp', $expectedNpwp);
+
+            $msiCsv = $this->get('/api/data-program/export?format=csv', ['X-Company' => 'msi', 'X-Area' => 'jabar', 'X-Brand' => $brandSlug])
+                ->assertOk()
+                ->streamedContent();
+            $msiLines = preg_split("/\r\n|\n|\r/", trim($msiCsv));
+            $msiHeaders = str_getcsv($msiLines[0] ?? '');
+            $msiRow = str_getcsv($msiLines[1] ?? '');
+
+            $msiNpwpIdx = array_search('NPWP', $msiHeaders, true);
+            $this->assertNotFalse($msiNpwpIdx);
+            $this->assertSame('REMARK II', $msiHeaders[$msiNpwpIdx - 1] ?? null);
+            $this->assertSame('STATUS', $msiHeaders[$msiNpwpIdx + 1] ?? null);
+            $this->assertSame($expectedNpwp, $msiRow[$msiNpwpIdx] ?? null);
+        }
     }
 }

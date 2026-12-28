@@ -451,20 +451,34 @@ class DataProgramController extends Controller
 
         $kodeBts = $rows->pluck('kode_bt')->filter()->unique()->values();
         $idGsList = $rows->pluck('id_gs')->filter()->unique()->values();
+        $dealerNames = $rows->pluck('dealer_name')
+            ->map(fn ($name): string => strtoupper(trim((string) $name)))
+            ->filter(fn (string $name): bool => $name !== '' && $name !== '-')
+            ->unique()
+            ->values();
 
-        $dealers = ($kodeBts->isNotEmpty() || $idGsList->isNotEmpty())
-            ? Dealer::withoutGlobalScope('brand')
-                ->where(function ($query) use ($kodeBts, $idGsList): void {
+        $dealers = ($kodeBts->isNotEmpty() || $idGsList->isNotEmpty() || $dealerNames->isNotEmpty())
+            ? Dealer::withoutGlobalScopes(['area', 'brand'])
+                ->where(function ($query) use ($kodeBts, $idGsList, $dealerNames): void {
+                    $hasClause = false;
                     if ($kodeBts->isNotEmpty()) {
                         $query->whereIn('kode_bt', $kodeBts);
+                        $hasClause = true;
                     }
                     if ($idGsList->isNotEmpty()) {
-                        $kodeBts->isNotEmpty()
+                        $hasClause
                             ? $query->orWhereIn('id_realme', $idGsList)
                             : $query->whereIn('id_realme', $idGsList);
+                        $hasClause = true;
+                    }
+                    if ($dealerNames->isNotEmpty()) {
+                        $placeholders = implode(', ', array_fill(0, $dealerNames->count(), '?'));
+                        $hasClause
+                            ? $query->orWhereRaw("UPPER(TRIM(dealer_name)) IN ({$placeholders})", $dealerNames->all())
+                            : $query->whereRaw("UPPER(TRIM(dealer_name)) IN ({$placeholders})", $dealerNames->all());
                     }
                 })
-                ->get(['area', 'brand', 'kode_bt', 'id_realme', 'asm', 'reffnote'])
+                ->get(['area', 'brand', 'kode_bt', 'id_realme', 'dealer_name', 'asm', 'reffnote', 'npwp'])
             : collect();
         $dealersByKey = $dealers->keyBy(fn (Dealer $dealer): string => $dealer->area.'|'.$dealer->brand.'|'.$dealer->kode_bt);
         $drafts = Draft::withoutGlobalScopes(['area', 'brand', 'company'])
@@ -474,12 +488,25 @@ class DataProgramController extends Controller
 
         foreach ($rows as $row) {
             $draft = $drafts->get($row->draft_id);
-            $dealerKey = $row->area.'|'.(filled($row->brand) ? $row->brand : '').'|'.$row->kode_bt;
+            $brand = filled($row->brand) ? $row->brand : '';
+            $dealerKey = $row->area.'|'.$brand.'|'.$row->kode_bt;
+            $rowDealerName = strtoupper(trim((string) $row->dealer_name));
             $matchedDealer = $dealersByKey->get($dealerKey)
-                ?? $dealers->first(fn (Dealer $d): bool => $d->area === $row->area && $d->kode_bt === $row->kode_bt)
-                ?? (filled($row->brand) ? $dealers->first(fn (Dealer $d): bool => $d->brand === $row->brand && $d->kode_bt === $row->kode_bt) : null)
-                ?? (filled($row->id_gs) ? $dealers->first(fn (Dealer $d): bool => (! filled($row->brand) || $d->brand === $row->brand) && strcasecmp((string) $d->id_realme, (string) $row->id_gs) === 0) : null);
+                ?? ($brand !== '' && filled($row->kode_bt) ? $dealers->first(fn (Dealer $d): bool => $d->brand === $brand && $d->kode_bt === $row->kode_bt) : null)
+                ?? (filled($row->kode_bt) ? $dealers->first(fn (Dealer $d): bool => $d->area === $row->area && $d->kode_bt === $row->kode_bt) : null)
+                ?? (filled($row->kode_bt) ? $dealers->first(fn (Dealer $d): bool => $d->kode_bt === $row->kode_bt) : null)
+                ?? (filled($row->id_gs) ? $dealers->first(fn (Dealer $d): bool => ($brand === '' || $d->brand === $brand) && strcasecmp((string) $d->id_realme, (string) $row->id_gs) === 0) : null)
+                ?? ($rowDealerName !== '' && $rowDealerName !== '-'
+                    ? ($dealers->first(fn (Dealer $d): bool => ($brand === '' || $d->brand === $brand) && strtoupper(trim((string) $d->dealer_name)) === $rowDealerName)
+                        ?? $dealers->first(fn (Dealer $d): bool => strtoupper(trim((string) $d->dealer_name)) === $rowDealerName))
+                    : null);
             $row->asm = $matchedDealer?->asm;
+            $dealerNpwp = trim((string) ($matchedDealer?->npwp ?? ''));
+            if ($dealerNpwp !== '' && $dealerNpwp !== '-') {
+                $row->npwp = $dealerNpwp;
+            } elseif (DataProgram::isBlankReference($row->npwp)) {
+                $row->npwp = null;
+            }
             if (DataProgram::isBlankReference($row->noted) && filled($matchedDealer?->reffnote)) {
                 $row->noted = trim((string) $matchedDealer->reffnote);
             }
@@ -525,7 +552,7 @@ class DataProgramController extends Controller
             return [
                 'CODE SHOP', 'DEALER', 'SALES', 'ASM', 'TELEMARKETING', 'REGION',
                 'REBATE PROGRAM', 'DPP', 'DPP LAINNYA', 'PPN', 'PPH 23 2%', 'PPH 23 15%', 'PPH 21 2,5%', 'PPH FINAL 0,5%', 'NETPAY',
-                'REMARK', 'TANGGAL PROGRAM', 'REMARK II', 'STATUS', 'TANGGAL POTONG CN',
+                'REMARK', 'TANGGAL PROGRAM', 'REMARK II', 'NPWP', 'STATUS', 'TANGGAL POTONG CN',
                 'NO REFERENSI CN', 'KETERANGAN POTONG CN', 'INVOICE', 'FAKTUR PAJAK', 'TANGGAL FAKTUR PAJAK',
                 'KETERANGAN APPROVAL', 'KET TGL STATUS', 'PO / SJ', 'NO TRANSAKSI',
                 'PO (WO)', 'NO BILL (WO)', 'LINK INVOICE', 'LINK FAKTUR PAJAK', 'KTP',
@@ -593,6 +620,7 @@ class DataProgramController extends Controller
                 $r->msi_remark,
                 $r->msi_tanggal_program,
                 $r->msi_remark_ii,
+                $r->npwp,
                 $tax['status'] === 'PKP PRIBADI' ? 'PRIBADI' : $tax['status'],
                 $r->tgl_potong_tf,
                 $r->msi_no_referensi_cn,
