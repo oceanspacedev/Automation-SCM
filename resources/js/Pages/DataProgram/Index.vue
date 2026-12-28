@@ -479,7 +479,7 @@
                   :title="column.truncate ? msiCellValue(row, column) : undefined"
                   class="border-r border-gray-100 px-3 py-2.5 whitespace-nowrap"
                   :class="[
-                    column.type === 'amount' && 'tabular-nums',
+                    (column.type === 'amount' || column.field === 'npwp') && 'tabular-nums',
                     !['dealer_name', 'sales_person', 'asm', 'telemarketing', 'region', 'msi_remark', 'msi_remark_ii', 'noted', 'program_name', 'namrek'].includes(column.field) && 'text-center',
                     column.truncate && 'max-w-[260px] truncate',
                     column.field === 'kode_bt' && 'sticky-td sticky left-0 z-[25] w-[95px] min-w-[95px] max-w-[95px] bg-white dark:bg-[#131D2F] group-hover:bg-gray-50 dark:group-hover:bg-[#1B273D]',
@@ -1548,6 +1548,7 @@ const msiColumns = [
   { label: 'REMARK', field: 'msi_remark', truncate: true },
   { label: 'TANGGAL PROGRAM', field: 'msi_tanggal_program', editable: true },
   { label: 'REMARK II', field: 'msi_remark_ii', editable: true },
+  { label: 'NPWP', field: 'npwp' },
   { label: 'STATUS', field: 'wajib_pajak', badge: true },
   { label: 'TANGGAL POTONG CN', field: 'tgl_potong_tf' },
   { label: 'NO REFERENSI CN', field: 'msi_no_referensi_cn', editable: true },
