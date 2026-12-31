@@ -803,9 +803,15 @@
             <div class="space-y-2">
               <div>
                 <label class="block text-xs font-medium text-gray-900">
-                  KTP / NPWP Pemilik Rekening <span class="text-rose-500">*</span>
+                  KTP / NPWP Pemilik Rekening
+                  <span v-if="isKtpNpwpRequired" class="text-rose-500">*</span>
+                  <span v-else class="text-[11px] font-normal text-gray-400">(Opsional untuk Dealer PKP)</span>
                 </label>
-                <p class="text-[11px] text-gray-500 mt-0.5">Upload PDF atau gambar (JPG, PNG, WEBP, maks 15 MB).</p>
+                <p class="text-[11px] text-gray-500 mt-0.5">
+                  {{ isKtpNpwpRequired
+                    ? 'Upload PDF atau gambar (JPG, PNG, WEBP, maks 15 MB).'
+                    : 'Opsional bagi Dealer PKP. Upload PDF atau gambar (JPG, PNG, WEBP, maks 15 MB) bila ingin melampirkan.' }}
+                </p>
               </div>
 
               <input
@@ -1569,10 +1575,13 @@ function applyMasterDealerTax(dealer) {
   dealerTaxStatus.value = typeof dealer?.is_pkp === 'boolean'
     ? { npwpType: dealer.npwp_type, isPkp: dealer.is_pkp }
     : null;
+  if (!isKtpNpwpRequired.value) validationErrors.ktp_npwp = '';
 }
 
 const showMsiDealerNota = computed(() => isMsiCompany.value);
 const isFakturRequired = computed(() => dealerTaxStatus.value?.isPkp === true && !(isMsiCompany.value && aiAnalysis.isRefundNoFaktur));
+const isMsiPkpOptionalKtp = computed(() => activeCompanySlug.value === 'msi' && dealerTaxStatus.value?.isPkp === true);
+const isKtpNpwpRequired = computed(() => !isMsiPkpOptionalKtp.value);
 
 const files = reactive({
   credit_note: null,
@@ -2400,7 +2409,7 @@ function validateAllFields() {
         validationErrors.namrek = '';
       }
 
-      if (!files.ktp_npwp) {
+      if (isKtpNpwpRequired.value && !files.ktp_npwp) {
         validationErrors.ktp_npwp = 'Foto KTP atau NPWP pemilik rekening wajib diunggah.';
         isValid = false;
       } else {
