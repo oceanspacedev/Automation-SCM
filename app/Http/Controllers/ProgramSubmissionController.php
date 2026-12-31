@@ -1482,6 +1482,10 @@ class ProgramSubmissionController extends Controller
         }
 
         $isMsi = Brand::usesMsiStyle();
+        $isMsiCompany = ! app(CompanyContext::class)->isLegacy();
+        $isTransfer = $isMsi && $request->input('settlement_method') === 'transfer';
+        $isPkpDealer = $masterDealer?->isPkp() === true;
+        $ktpNpwpRequired = $isTransfer && ! ($isMsiCompany && $isPkpDealer);
         $programNames = $isMsi ? $this->extractProgramNamesInput($request) : [];
         $autoDetectPrograms = $isMsi && $request->boolean('auto_detect_programs', false);
 
@@ -1524,7 +1528,7 @@ class ProgramSubmissionController extends Controller
                 }
             }],
             'namrek' => [$isMsi && $request->input('settlement_method') === 'transfer' ? 'required' : 'nullable', 'string', 'max:255', 'regex:/[\pL\pN]/u'],
-            'ktp_npwp_file' => [$isMsi && $request->input('settlement_method') === 'transfer' ? 'required' : 'prohibited', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
+            'ktp_npwp_file' => [$isTransfer ? ($ktpNpwpRequired ? 'required' : 'nullable') : 'prohibited', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
             'agreement_file' => [$isMsi || $masterAgreement ? 'nullable' : 'required_without:agreement_url', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
             'tax_invoice_file' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
         ], [
