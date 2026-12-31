@@ -1048,7 +1048,7 @@ class MsiMultiProgramSubmissionTest extends TestCase
             '*' => Http::response(['success' => true], 200),
         ]);
 
-        // Selecting transfer without bank/KTP is rejected
+        // Selecting transfer without bank/KTP is rejected for Non-PKP dealer
         $this->postJson('/api/program-submissions/submit-form', [
             'program_names' => ['August 2026 Key Model Sell Out Program'],
             'region' => 'SUMATERA SELATAN',
@@ -1062,6 +1062,34 @@ class MsiMultiProgramSubmissionTest extends TestCase
         ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['bank', 'norek', 'namrek', 'ktp_npwp_file']);
+
+        // MSI PKP dealer selecting transfer WITHOUT KTP/NPWP file is allowed (optional for PKP)
+        app(CompanyContext::class)->run(2, function (): void {
+            Dealer::create([
+                'brand' => 'tecno',
+                'kode_bt' => '028.099',
+                'dealer_name' => 'PT PKP TRANSFER TEST',
+                'region' => 'SUMATERA SELATAN',
+                'npwp_type' => 'PKP',
+                'email' => 'pkptransfer@contoh.test',
+                'is_active' => true,
+            ]);
+        });
+        $this->postJson('/api/program-submissions/submit-form', [
+            'program_names' => ['August 2026 Key Model Sell Out Program'],
+            'region' => 'SUMATERA SELATAN',
+            'id_real' => '028.099',
+            'dealer_name' => 'PT PKP TRANSFER TEST',
+            'sales_name' => 'FERI DAHLER',
+            'is_pkp' => '1',
+            'settlement_method' => 'transfer',
+            'bank' => 'BCA',
+            'norek' => '0213245999',
+            'namrek' => 'PT PKP TRANSFER TEST',
+            'credit_note_file' => $this->createMinimalPdf('CN_PKP_TF_NO_KTP'),
+            'tax_invoice_file' => $this->createMinimalPdf('FP_PKP_TF_NO_KTP'),
+        ], ['X-Company' => 'msi', 'X-Brand' => 'tecno'])
+            ->assertJsonMissingValidationErrors(['ktp_npwp_file']);
 
         $this->postJson('/api/program-submissions/submit-form', [
             'program_names' => ['August 2026 Key Model Sell Out Program'],
