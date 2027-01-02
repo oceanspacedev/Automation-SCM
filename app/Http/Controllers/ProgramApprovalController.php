@@ -162,20 +162,39 @@ class ProgramApprovalController extends Controller
     }
 
     /**
-     * Names of the active tax, SCM, and AP team members in Master Tim Pajak, SCM & AP (the same for every area), read once.
+     * Names of the active tax, SCM, and AP team members in Master Tim Pajak, SCM & AP (scoped per brand on PT MSI), read once.
      *
-     * @return Closure(DataProgram): array{tax: ?string, scm: ?string, ap: ?string}
+     * @return Closure(DataProgram): array{tax: ?string, scm: ?string, manager_scm: ?string, ap: ?string}
      */
     private function teamNamesResolver(): Closure
     {
-        $names = null;
+        $contactsByTeam = TeamContact::query()
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get()
+            ->groupBy('team');
 
-        return function (DataProgram $row) use (&$names): array {
-            return $names ??= [
-                'tax' => TeamContact::namesOf(TeamContact::TAX),
-                'scm' => TeamContact::namesOf(TeamContact::SCM),
-                'manager_scm' => TeamContact::namesOf(TeamContact::SCM_MANAGER),
-                'ap' => TeamContact::namesOf(TeamContact::AP),
+        $namesByBrand = [];
+
+        return function (DataProgram $row) use ($contactsByTeam, &$namesByBrand): array {
+            $brandKey = strtolower(trim((string) $row->brand));
+
+            if (array_key_exists($brandKey, $namesByBrand)) {
+                return $namesByBrand[$brandKey];
+            }
+
+            $namesFor = static function (string $team) use ($contactsByTeam, $row): ?string {
+                return ($contactsByTeam->get($team) ?? collect())
+                    ->filter(static fn (TeamContact $contact): bool => $contact->matchesBrand($row->brand))
+                    ->pluck('name')
+                    ->implode(', ') ?: null;
+            };
+
+            return $namesByBrand[$brandKey] = [
+                'tax' => $namesFor(TeamContact::TAX),
+                'scm' => $namesFor(TeamContact::SCM),
+                'manager_scm' => $namesFor(TeamContact::SCM_MANAGER),
+                'ap' => $namesFor(TeamContact::AP),
             ];
         };
     }

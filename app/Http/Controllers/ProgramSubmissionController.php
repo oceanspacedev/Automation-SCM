@@ -1407,10 +1407,12 @@ class ProgramSubmissionController extends Controller
             $formData['msi_dp_requires_faktur'] = $this->resolveMsiDpRequiresFaktur($request, $formData, $programNames);
         }
 
+        $dealerCnFiles = $isMsi ? array_values(array_filter((array) $request->file('dealer_credit_note_files', []))) : [];
         $files = [
             'cn' => $request->file('credit_note_file') ?: $request->input('credit_note_url'),
             'agr' => $request->file('agreement_file') ?: $request->input('agreement_url'),
             'faktur' => $request->file('tax_invoice_file') ?: $request->input('tax_invoice_url'),
+            'dealer_cns' => $dealerCnFiles,
         ];
 
         try {
@@ -1518,6 +1520,8 @@ class ProgramSubmissionController extends Controller
             // Wajib selama toko belum punya email di Master Dealer (lalu tersimpan ke sana)
             'email' => [Rule::requiredIf(blank($masterDealer?->email)), 'nullable', 'string', 'email', 'max:255'],
             'credit_note_file' => ['required_without:credit_note_url', 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
+            'dealer_credit_note_files' => [$isMsi ? 'nullable' : 'prohibited', 'array', 'max:20'],
+            'dealer_credit_note_files.*' => ['file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:15360'],
             'merged_credit_note_file' => [$isMsi ? 'nullable' : 'prohibited', 'file', 'mimes:pdf', 'max:30720'],
             'dealer_credit_notes_count' => [$isMsi ? 'nullable' : 'prohibited', 'integer', 'min:0', 'max:20'],
             'settlement_method' => [$isMsi ? 'nullable' : 'prohibited', Rule::in(['potong', 'transfer'])],
@@ -1578,10 +1582,12 @@ class ProgramSubmissionController extends Controller
         }
 
         // 1. Inspect documents with AI first before storing or creating submission
+        $dealerCnFiles = $isMsi ? array_values(array_filter((array) $request->file('dealer_credit_note_files', []))) : [];
         $inspection = $this->aiService->inspectDocumentFiles($formData, [
             'cn' => $request->file('credit_note_file') ?: $request->input('credit_note_url'),
             'agr' => $request->file('agreement_file') ?: $request->input('agreement_url'),
             'faktur' => $request->file('tax_invoice_file') ?: $request->input('tax_invoice_url'),
+            'dealer_cns' => $dealerCnFiles,
         ]);
 
         // Auto-fill dealer name from the Credit Note if input is '-' or empty (Agreement tidak dianalisis, diambil dari data master)

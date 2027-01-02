@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\CompanyContext;
 use App\Services\DocumentAnalysisService;
 use App\Services\ProgramSubmissionService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -1879,7 +1880,8 @@ class ProgramSubmissionTest extends TestCase
     public function test_public_form_autofills_dealer_name_from_credit_note_when_input_is_hyphen(): void
     {
         Storage::fake('public');
-        config(['services.ai_router.api_key' => null]);
+        config(['services.ai_router.api_key' => null, 'services.openai_compatible.api_key' => '']);
+        Cache::forget(DocumentAnalysisService::CACHE_KEY_CONFIG);
 
         $cnFile = UploadedFile::fake()->createWithContent('credit_note_newco_cell.pdf', '%PDF-1.4 CN NEWCO CELL');
         $agrFile = UploadedFile::fake()->createWithContent('agreement_newco_cell.pdf', '%PDF-1.4 Agreement Newco Cell');
@@ -1906,7 +1908,8 @@ class ProgramSubmissionTest extends TestCase
     public function test_public_form_blocks_mismatched_dealer_name_unless_hyphen_is_used(): void
     {
         Storage::fake('public');
-        config(['services.ai_router.api_key' => null]);
+        config(['services.ai_router.api_key' => null, 'services.openai_compatible.api_key' => '']);
+        Cache::forget(DocumentAnalysisService::CACHE_KEY_CONFIG);
 
         $cnFile = UploadedFile::fake()->createWithContent('credit_note_newco_cell.pdf', '%PDF-1.4 CN NEWCO CELL');
         $agrFile = UploadedFile::fake()->createWithContent('agreement_newco_cell.pdf', '%PDF-1.4 Agreement Newco Cell');
@@ -2522,6 +2525,271 @@ class ProgramSubmissionTest extends TestCase
         $this->assertTrue($result['audit']['has_stamp']);
         $this->assertSame('ok', $result['audit']['note_pph']);
         $this->assertSame('valid', $result['doc_validation']['cn']['status']);
+    }
+
+    public function test_inspect_document_files_accepts_stamp_only_document_without_handwritten_signature(): void
+    {
+        Cache::flush();
+        Http::fake([
+            '*/chat/completions' => Http::response([
+                'choices' => [
+                    [
+                        'message' => [
+                            'content' => json_encode([
+                                'dealer_name' => 'PT AGRES INFO TEKNOLOGI',
+                                'dealer_mismatch' => false,
+                                'cn_program_name' => 'INSENTIF FL SO MOTOPAD OKTOBER 2026',
+                                'cn_program_mismatch' => false,
+                                'is_complete' => true,
+                                'cek_dokumen' => 'LENGKAP',
+                                'status_potong_purchase' => 'BISA DI POTONG',
+                                'keterangan' => 'Dokumen memiliki cap resmi toko.',
+                                'dpp' => 26923423,
+                                'dpp_lain' => 0,
+                                'ppn' => 0,
+                                'nilai_pph' => 538468,
+                                'net_pay' => 26384955,
+                                'has_stamp' => true,
+                                'has_signature' => false,
+                                'has_npwp' => true,
+                                'note_pph' => 'ok',
+                                'doc_validation' => [
+                                    'cn' => ['status' => 'valid', 'actual_type' => 'cn', 'message' => 'Dokumen Credit Note terverifikasi.'],
+                                ],
+                            ]),
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $service = app(DocumentAnalysisService::class);
+        $result = $service->inspectDocumentFiles([
+            'dealer_name' => 'PT AGRES INFO TEKNOLOGI',
+            'program_name' => 'INSENTIF FL SO MOTOPAD OKTOBER 2026',
+        ], [
+            'cn' => UploadedFile::fake()->create('CN_AGRES_STAMPED.pdf', 100, 'application/pdf'),
+        ]);
+
+        $this->assertTrue($result['is_clean']);
+        $this->assertSame('BISA DI POTONG', $result['status_potong_purchase']);
+        $this->assertSame('LENGKAP', $result['cek_dokumen']);
+        $this->assertTrue($result['audit']['has_stamp']);
+        $this->assertSame('valid', $result['doc_validation']['cn']['status']);
+    }
+
+    public function test_inspect_document_files_blocks_raw_unsigned_system_dompdf_even_if_ai_hallucinates_signature(): void
+    {
+        Cache::flush();
+        Http::fake([
+            '*/chat/completions' => Http::response([
+                'choices' => [
+                    [
+                        'message' => [
+                            'content' => json_encode([
+                                'dealer_name' => 'PT.AGRES INFO TEKNOLOGI',
+                                'dealer_mismatch' => false,
+                                'cn_program_name' => 'INSENTIF FL SO MOTOPAD OKTOBER 2026',
+                                'cn_program_mismatch' => false,
+                                'is_complete' => true,
+                                'cek_dokumen' => 'LENGKAP',
+                                'status_potong_purchase' => 'BISA DI POTONG',
+                                'keterangan' => 'Dokumen lengkap.',
+                                'dpp' => 26923423,
+                                'dpp_lain' => 0,
+                                'ppn' => 0,
+                                'nilai_pph' => 538468,
+                                'net_pay' => 26384955,
+                                'has_stamp' => true,
+                                'has_signature' => true,
+                                'has_npwp' => true,
+                                'note_pph' => 'ok',
+                                'doc_validation' => [
+                                    'cn' => ['status' => 'valid', 'actual_type' => 'cn', 'message' => 'Dokumen Credit Note terverifikasi.'],
+                                ],
+                            ]),
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $dompdfBytes = Pdf::loadHTML(
+            '<html><body><h1>INVOICE</h1><p>PT.AGRES INFO TEKNOLOGI</p><p>Ditujukan Kepada: PT MEDIA SELULAR INDONESIA</p></body></html>'
+        )->output();
+
+        $service = app(DocumentAnalysisService::class);
+        $this->assertTrue($service->isUnsignedSystemGeneratedPdf($dompdfBytes));
+
+        $result = $service->inspectDocumentFiles([
+            'dealer_name' => 'PT.AGRES INFO TEKNOLOGI',
+            'program_name' => 'INSENTIF FL SO MOTOPAD OKTOBER 2026',
+        ], [
+            'cn' => UploadedFile::fake()->createWithContent('CN_RAW_DOMPDF.pdf', $dompdfBytes),
+        ]);
+
+        $this->assertFalse($result['is_clean']);
+        $this->assertTrue($result['has_invalid']);
+        $this->assertSame('BELUM BISA POTONG', $result['status_potong_purchase']);
+        $this->assertSame('TTD BELUM ADA', $result['cek_dokumen']);
+        $this->assertFalse($result['audit']['has_signature']);
+        $this->assertFalse($result['audit']['has_stamp']);
+        $this->assertSame('invalid', $result['doc_validation']['cn']['status']);
+    }
+
+    public function test_inspect_document_files_blocks_when_ai_vision_fails_with_503_instead_of_approving_unsigned_cn(): void
+    {
+        Cache::flush();
+        Cache::put(DocumentAnalysisService::CACHE_KEY_CONFIG, [
+            'base_url' => 'https://router.example.com/v1',
+            'api_key' => 'test-key',
+            'model' => 'test-model',
+        ]);
+        Http::fake(['*' => Http::response(['error' => 'Service Unavailable'], 503)]);
+
+        $service = app(DocumentAnalysisService::class);
+        $result = $service->inspectDocumentFiles([
+            'dealer_name' => 'PT. DISTRIBUTOR GADGET INDONESIA',
+            'program_name' => 'INSENTIF FL SO MOTOPAD NOVEMBER 2026',
+        ], [
+            'cn' => UploadedFile::fake()->createWithContent('CN_DGI.pdf', '%PDF-1.4 scanned content without signature'),
+        ]);
+
+        $this->assertFalse($result['is_clean']);
+        $this->assertTrue($result['has_invalid']);
+        $this->assertSame('BELUM BISA POTONG', $result['status_potong_purchase']);
+        $this->assertSame('VERIFIKASI TTD GAGAL', $result['cek_dokumen']);
+        $this->assertSame('invalid', $result['doc_validation']['cn']['status']);
+    }
+
+    public function test_msi_unsigned_invoice_with_signed_dealer_invoice_passes_verification(): void
+    {
+        Cache::flush();
+        Http::fake([
+            '*/chat/completions' => Http::sequence()
+                ->push([
+                    'choices' => [[
+                        'message' => [
+                            'content' => json_encode([
+                                'dealer_name' => 'PT. CHANDRA MEGA PONSELINDO',
+                                'dealer_mismatch' => false,
+                                'cn_program_name' => 'INSENTIF FL SO MOTOPAD NOVEMBER 2026',
+                                'cn_program_mismatch' => false,
+                                'is_complete' => false,
+                                'cek_dokumen' => 'TTD BELUM ADA',
+                                'status_potong_purchase' => 'BELUM BISA POTONG',
+                                'keterangan' => 'Belum ada TTD',
+                                'dpp' => 81081,
+                                'dpp_lain' => 0,
+                                'ppn' => 0,
+                                'nilai_pph' => 1622,
+                                'net_pay' => 79459,
+                                'has_stamp' => false,
+                                'has_signature' => false,
+                                'has_npwp' => true,
+                                'note_pph' => 'TTD? CAP?',
+                                'doc_validation' => [
+                                    'cn' => ['status' => 'invalid', 'actual_type' => 'cn', 'message' => 'Dokumen Credit Note / Invoice belum ada tanda tangan maupun cap/stempel dari pihak dealer.'],
+                                ],
+                            ]),
+                        ],
+                    ]],
+                ], 200)
+                ->push([
+                    'choices' => [[
+                        'message' => [
+                            'content' => json_encode([
+                                'has_signature' => true,
+                                'has_stamp' => true,
+                            ]),
+                        ],
+                    ]],
+                ], 200),
+        ]);
+
+        $dompdfBytes = Pdf::loadHTML('<html><body><h1>INVOICE</h1><p>PT. CHANDRA MEGA PONSELINDO</p></body></html>')->output();
+        $dealerPdf = UploadedFile::fake()->createWithContent('invoice_toko_ttd.pdf', '%PDF-1.4 scanned signed dealer invoice');
+
+        $result = app(DocumentAnalysisService::class)->inspectDocumentFiles([
+            'dealer_name' => 'PT. CHANDRA MEGA PONSELINDO',
+            'program_name' => 'INSENTIF FL SO MOTOPAD NOVEMBER 2026',
+        ], [
+            'cn' => UploadedFile::fake()->createWithContent('CN_MSI_RAW.pdf', $dompdfBytes),
+            'dealer_cns' => [$dealerPdf],
+        ]);
+
+        $this->assertTrue($result['is_clean']);
+        $this->assertFalse($result['has_invalid']);
+        $this->assertSame('BISA DI POTONG', $result['status_potong_purchase']);
+        $this->assertSame('LENGKAP', $result['cek_dokumen']);
+        $this->assertTrue($result['audit']['has_signature']);
+        $this->assertTrue($result['audit']['has_stamp']);
+        $this->assertSame('ok', $result['audit']['note_pph']);
+        $this->assertSame('valid', $result['doc_validation']['cn']['status']);
+    }
+
+    public function test_msi_unsigned_invoice_with_unsigned_dealer_invoice_is_rejected(): void
+    {
+        Cache::flush();
+        Http::fake([
+            '*/chat/completions' => Http::sequence()
+                ->push([
+                    'choices' => [[
+                        'message' => [
+                            'content' => json_encode([
+                                'dealer_name' => 'PT. AGRES INFO TEKNOLOGI',
+                                'dealer_mismatch' => false,
+                                'cn_program_name' => 'INSENTIF FL SO MOTOPAD OKTOBER 2026',
+                                'cn_program_mismatch' => false,
+                                'is_complete' => false,
+                                'cek_dokumen' => 'TTD BELUM ADA',
+                                'status_potong_purchase' => 'BELUM BISA POTONG',
+                                'dpp' => 26923423,
+                                'dpp_lain' => 0,
+                                'ppn' => 0,
+                                'nilai_pph' => 538468,
+                                'net_pay' => 26384955,
+                                'has_stamp' => false,
+                                'has_signature' => false,
+                                'has_npwp' => true,
+                                'note_pph' => 'TTD? CAP?',
+                                'doc_validation' => [
+                                    'cn' => ['status' => 'invalid', 'actual_type' => 'cn', 'message' => 'Belum ada TTD.'],
+                                ],
+                            ]),
+                        ],
+                    ]],
+                ], 200)
+                ->push([
+                    'choices' => [[
+                        'message' => [
+                            'content' => json_encode([
+                                'has_signature' => false,
+                                'has_stamp' => false,
+                            ]),
+                        ],
+                    ]],
+                ], 200),
+        ]);
+
+        $dompdfBytes = Pdf::loadHTML('<html><body><h1>INVOICE</h1><p>PT. AGRES INFO TEKNOLOGI</p></body></html>')->output();
+        $dealerPdf = UploadedFile::fake()->createWithContent('invoice_toko_kosong.pdf', '%PDF-1.4 dealer invoice without signature');
+
+        $result = app(DocumentAnalysisService::class)->inspectDocumentFiles([
+            'dealer_name' => 'PT. AGRES INFO TEKNOLOGI',
+            'program_name' => 'INSENTIF FL SO MOTOPAD OKTOBER 2026',
+        ], [
+            'cn' => UploadedFile::fake()->createWithContent('CN_MSI_RAW.pdf', $dompdfBytes),
+            'dealer_cns' => [$dealerPdf],
+        ]);
+
+        $this->assertFalse($result['is_clean']);
+        $this->assertTrue($result['has_invalid']);
+        $this->assertSame('BELUM BISA POTONG', $result['status_potong_purchase']);
+        $this->assertSame('TTD BELUM ADA', $result['cek_dokumen']);
+        $this->assertFalse($result['audit']['has_signature']);
+        $this->assertFalse($result['audit']['has_stamp']);
+        $this->assertSame('invalid', $result['doc_validation']['cn']['status']);
     }
 
     public function test_pribadi_pkp_faktur_pajak_matches_npwp_name_and_allows_pre_validate_and_submit(): void

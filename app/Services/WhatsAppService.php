@@ -1584,7 +1584,7 @@ class WhatsAppService
      */
     protected function sendToTeam(DataProgram $dp, string $team, string $teamLabel, ?string $overridePhone, string $clientReference, \Closure $buildMessage, string $subject): array
     {
-        $recipients = ($overridePhone ? collect([['name' => null, 'whatsapp' => $overridePhone]]) : TeamContact::activeOf($team)->map->only(['name', 'whatsapp']))
+        $recipients = ($overridePhone ? collect([['name' => null, 'whatsapp' => $overridePhone]]) : TeamContact::activeOf($team, $dp->brand)->map->only(['name', 'whatsapp']))
             ->map(fn (array $recipient) => [...$recipient, 'phone' => $this->formatPhone($recipient['whatsapp'])])
             ->filter(fn (array $recipient) => ! empty($recipient['phone']))
             ->unique('phone')

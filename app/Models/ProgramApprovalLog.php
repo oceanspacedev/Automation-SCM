@@ -115,7 +115,7 @@ class ProgramApprovalLog extends Model
             return $phone;
         }
 
-        return TeamContact::activeOf($team)->map(fn (TeamContact $contact) => "{$contact->name} {$contact->whatsapp}")->implode(', ') ?: null;
+        return TeamContact::activeOf($team, $dataProgram->brand)->map(fn (TeamContact $contact) => "{$contact->name} {$contact->whatsapp}")->implode(', ') ?: null;
     }
 
     /**

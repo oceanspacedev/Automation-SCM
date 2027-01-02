@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\TeamContact;
+use App\Services\CompanyContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -70,22 +71,41 @@ class TeamContactController extends Controller
     }
 
     /**
-     * @return array{team: string, name: string, whatsapp: string, is_active?: bool}
+     * @return array{team: string, name: string, whatsapp: string, brands?: list<string>|null, is_active?: bool}
      */
     private function validateTeamContact(Request $request): array
     {
+        $isMsi = ! app(CompanyContext::class)->isLegacy();
+
         $request->merge([
             'name' => trim((string) $request->input('name')),
             'whatsapp' => trim((string) $request->input('whatsapp')),
         ]);
 
-        return $request->validate([
+        $rules = [
             'team' => ['required', Rule::in(array_keys(TeamContact::LABELS))],
             'name' => ['required', 'string', 'max:255'],
             'whatsapp' => ['required', 'string', 'max:30', 'regex:/^\+?[\d\s\-]{8,}$/'],
             'is_active' => ['boolean'],
-        ], [
+        ];
+
+        if ($isMsi) {
+            $rules['brands'] = ['nullable', 'array'];
+            $rules['brands.*'] = ['required', 'string', 'max:50', 'regex:/^[a-zA-Z0-9-]+$/'];
+        }
+
+        $validated = $request->validate($rules, [
             'whatsapp.regex' => 'No WhatsApp hanya boleh berisi angka (boleh diawali +62 atau 08).',
         ]);
+
+        if ($isMsi) {
+            if (array_key_exists('brands', $validated)) {
+                $validated['brands'] = TeamContact::normalizeBrands($validated['brands']);
+            }
+        } else {
+            $validated['brands'] = null;
+        }
+
+        return $validated;
     }
 }
