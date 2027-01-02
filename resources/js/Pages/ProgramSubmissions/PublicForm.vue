@@ -2232,10 +2232,13 @@ function handleDealerCnFilesChange(event) {
   if (dealerCnFileInputRef.value) {
     dealerCnFileInputRef.value.value = '';
   }
+
+  clearDocumentAnalysis('cn');
 }
 
 function removeDealerCnFile(index) {
   files.dealer_credit_notes.splice(index, 1);
+  clearDocumentAnalysis('cn');
 }
 
 function handleFileChange(event, slot) {
@@ -2509,6 +2512,9 @@ async function handleSubmit() {
   preValData.append('is_pkp', form.is_pkp ? '1' : '0');
 
   if (files.credit_note) preValData.append('credit_note_file', files.credit_note);
+  if (showMsiDealerNota.value && files.dealer_credit_notes.length > 0) {
+    files.dealer_credit_notes.forEach(notaFile => preValData.append('dealer_credit_note_files[]', notaFile));
+  }
   if (files.agreement) preValData.append('agreement_file', files.agreement);
   if (files.tax_invoice) preValData.append('tax_invoice_file', files.tax_invoice);
 
@@ -2556,7 +2562,8 @@ async function handleSubmit() {
           preValResult.dealer_mismatch = false;
           if (aiAnalysis.docValidation?.cn?.status === 'invalid' && !aiAnalysis.cnProgramMismatch) {
             const cnMsg = (aiAnalysis.docValidation.cn.message || '').toLowerCase();
-            if (cnMsg.includes('dealer') || cnMsg.includes('berbeda') || cnMsg.includes('nama')) {
+            const isSignatureOrStampError = cnMsg.includes('tanda tangan') || cnMsg.includes('ttd') || cnMsg.includes('cap') || cnMsg.includes('stempel');
+            if (!isSignatureOrStampError && (cnMsg.includes('dealer') || cnMsg.includes('berbeda') || cnMsg.includes('nama'))) {
               aiAnalysis.docValidation.cn.status = 'valid';
               aiAnalysis.docValidation.cn.message = 'Dokumen Credit Note terverifikasi.';
             }
@@ -2593,6 +2600,9 @@ async function handleSubmit() {
   formData.append('is_pkp', form.is_pkp ? '1' : '0');
 
   if (files.credit_note) formData.append('credit_note_file', files.credit_note);
+  if (showMsiDealerNota.value && files.dealer_credit_notes.length > 0) {
+    files.dealer_credit_notes.forEach(notaFile => formData.append('dealer_credit_note_files[]', notaFile));
+  }
   if (files.agreement) formData.append('agreement_file', files.agreement);
   if (files.tax_invoice) formData.append('tax_invoice_file', files.tax_invoice);
 

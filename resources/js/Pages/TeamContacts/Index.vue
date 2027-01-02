@@ -78,6 +78,22 @@
               <div class="min-w-0">
                 <p class="text-sm font-medium text-gray-900 break-words">{{ c.name }}</p>
                 <p class="mt-0.5 text-gray-500">{{ TEAM_LABELS[c.team] }}</p>
+                <div v-if="isMsi" class="mt-1.5 flex flex-wrap gap-1">
+                  <span
+                    v-if="!c.brands || c.brands.length === 0"
+                    class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-gray-100 text-gray-600 dark:bg-slate-800/80 dark:text-slate-300"
+                  >
+                    Semua Brand
+                  </span>
+                  <span
+                    v-else
+                    v-for="slug in c.brands"
+                    :key="slug"
+                    class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300"
+                  >
+                    {{ brandLabel(slug) }}
+                  </span>
+                </div>
               </div>
               <button
                 v-if="canEdit"
@@ -125,6 +141,7 @@
               <th scope="col" class="py-2.5 px-3 text-center w-12 border-r border-gray-200">No</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Nama</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">Tim</th>
+              <th v-if="isMsi" scope="col" class="py-2.5 px-3 border-r border-gray-200">Brand</th>
               <th scope="col" class="py-2.5 px-3 border-r border-gray-200">No. WhatsApp</th>
               <th scope="col" class="py-2.5 px-3 text-center border-r border-gray-200">Status</th>
               <th v-if="canEdit || canDelete" scope="col" class="py-2.5 px-3 text-center w-28">Aksi</th>
@@ -132,15 +149,33 @@
           </thead>
           <tbody class="divide-y divide-gray-100">
             <tr v-if="isLoading" class="text-center">
-              <td :colspan="(canEdit || canDelete) ? 6 : 5" class="py-10 text-gray-500">Memuat data...</td>
+              <td :colspan="tableColspan" class="py-10 text-gray-500">Memuat data...</td>
             </tr>
             <tr v-else-if="filteredContacts.length === 0" class="text-center">
-              <td :colspan="(canEdit || canDelete) ? 6 : 5" class="py-10 text-gray-500">Tidak ada data kontak.</td>
+              <td :colspan="tableColspan" class="py-10 text-gray-500">Tidak ada data kontak.</td>
             </tr>
             <tr v-else v-for="(c, index) in filteredContacts" :key="c.id" class="hover:bg-gray-50/70 text-gray-800">
               <td class="py-2.5 px-3 text-center border-r border-gray-100 whitespace-nowrap text-gray-600">{{ index + 1 }}</td>
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap font-medium text-gray-950">{{ c.name }}</td>
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap text-gray-700">{{ TEAM_LABELS[c.team] }}</td>
+              <td v-if="isMsi" class="py-2.5 px-3 border-r border-gray-100">
+                <div class="flex flex-wrap gap-1">
+                  <span
+                    v-if="!c.brands || c.brands.length === 0"
+                    class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-gray-100 text-gray-600 dark:bg-slate-800/80 dark:text-slate-300"
+                  >
+                    Semua Brand
+                  </span>
+                  <span
+                    v-else
+                    v-for="slug in c.brands"
+                    :key="slug"
+                    class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300"
+                  >
+                    {{ brandLabel(slug) }}
+                  </span>
+                </div>
+              </td>
               <td class="py-2.5 px-3 border-r border-gray-100 whitespace-nowrap text-gray-700">{{ formatPhone(c.whatsapp) }}</td>
               <td class="py-2.5 px-3 text-center border-r border-gray-100 whitespace-nowrap">
                 <button
@@ -203,6 +238,37 @@
             >
               <option v-for="(label, value) in TEAM_LABELS" :key="value" :value="value">{{ label }}</option>
             </select>
+          </div>
+
+          <div v-if="isMsi">
+            <label class="block font-medium text-gray-900 mb-1.5">Brand</label>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                @click="selectAllBrands"
+                class="h-7 px-2.5 rounded-md border text-[11px] font-medium transition cursor-pointer"
+                :class="formData.brands.length === 0
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'"
+              >
+                Semua Brand
+              </button>
+              <button
+                v-for="option in brandOptions"
+                :key="option.slug"
+                type="button"
+                @click="toggleBrand(option.slug)"
+                class="h-7 px-2.5 rounded-md border text-[11px] font-medium transition cursor-pointer"
+                :class="formData.brands.includes(option.slug)
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'"
+              >
+                {{ option.name }}
+              </button>
+            </div>
+            <p class="mt-1.5 text-[11px] text-gray-500">
+              Pilih brand tertentu agar WhatsApp tim ini hanya dikirim untuk brand tersebut, atau pilih Semua Brand.
+            </p>
           </div>
 
           <div>
@@ -296,6 +362,8 @@ import axios from 'axios';
 import { notify } from '@/composables/useNotify';
 import { useAuth } from '@/composables/useAuth';
 import { useAutoRefresh } from '@/composables/useAutoRefresh';
+import { companySlug } from '@/composables/useCompany';
+import { useBrands } from '@/composables/useBrands';
 import {
   ChevronRight as ChevronRightIcon,
   ChevronDown as ChevronDownIcon,
@@ -308,7 +376,9 @@ import {
 // Tim Pajak menerima WA cek PPh; Tim SCM menerima info potong AR & permintaan transfer; Manager SCM menerima info sudah potong; Tim AP menerima hasil cek PPh
 const TEAM_LABELS = { tax: 'Tim Pajak', scm: 'Tim SCM', manager_scm: 'Manager SCM', ap: 'Tim AP' };
 
+const isMsi = companySlug === 'msi';
 const { canEdit , canCreate, canDelete } = useAuth();
+const { brands: masterBrands, loadBrands } = useBrands();
 
 const contacts = ref([]);
 const isLoading = ref(false);
@@ -321,7 +391,48 @@ const errorMessage = ref('');
 const contactToDelete = ref(null);
 const isDeleting = ref(false);
 
-const formData = reactive({ id: null, team: 'tax', name: '', whatsapp: '', is_active: true });
+const formData = reactive({ id: null, team: 'tax', brands: [], name: '', whatsapp: '', is_active: true });
+
+const tableColspan = computed(() => (canEdit.value || canDelete.value ? 6 : 5) + (isMsi ? 1 : 0));
+
+const brandOptions = computed(() => {
+  const options = [];
+  const seen = new Set();
+
+  for (const b of masterBrands.value) {
+    const slug = String(b.slug || '').trim().toLowerCase();
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    options.push({ slug, name: b.name || slug.toUpperCase() });
+  }
+
+  for (const slug of formData.brands) {
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    options.push({ slug, name: slug.toUpperCase() });
+  }
+
+  return options;
+});
+
+const brandLabel = (slug) => {
+  const normalized = String(slug || '').trim().toLowerCase();
+  const match = masterBrands.value.find((b) => String(b.slug || '').trim().toLowerCase() === normalized);
+  return match?.name || normalized.toUpperCase();
+};
+
+const selectAllBrands = () => {
+  formData.brands = [];
+};
+
+const toggleBrand = (slug) => {
+  const idx = formData.brands.indexOf(slug);
+  if (idx >= 0) {
+    formData.brands.splice(idx, 1);
+  } else {
+    formData.brands.push(slug);
+  }
+};
 
 // Nomor WA ditulis seperti di Master User: 081224290502 → +6281224290502
 const formatPhone = (phone) => {
@@ -333,8 +444,14 @@ const formatPhone = (phone) => {
 
 const filteredContacts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
-  return contacts.value.filter((c) => (filterTeam.value === 'all' || c.team === filterTeam.value)
-    && (!q || [c.name, c.whatsapp].some((v) => (v || '').toLowerCase().includes(q))));
+  return contacts.value.filter((c) => {
+    if (filterTeam.value !== 'all' && c.team !== filterTeam.value) return false;
+    if (!q) return true;
+    const brandText = isMsi
+      ? (Array.isArray(c.brands) && c.brands.length ? c.brands.map((b) => `${b} ${brandLabel(b)}`).join(' ') : 'semua brand')
+      : '';
+    return [c.name, c.whatsapp, brandText].some((v) => (v || '').toLowerCase().includes(q));
+  });
 });
 
 // Tim tanpa kontak aktif tidak bisa dikirimi WhatsApp
@@ -360,14 +477,21 @@ useAutoRefresh(() => fetchData({ silent: true }), {
 
 const openCreateModal = () => {
   if (!canCreate.value) return;
-  Object.assign(formData, { id: null, team: filterTeam.value !== 'all' ? filterTeam.value : 'tax', name: '', whatsapp: '', is_active: true });
+  Object.assign(formData, { id: null, team: filterTeam.value !== 'all' ? filterTeam.value : 'tax', brands: [], name: '', whatsapp: '', is_active: true });
   errorMessage.value = '';
   isModalOpen.value = true;
 };
 
 const openEditModal = (c) => {
   if (!canEdit.value) return;
-  Object.assign(formData, { id: c.id, team: c.team, name: c.name, whatsapp: c.whatsapp, is_active: c.is_active !== false });
+  Object.assign(formData, {
+    id: c.id,
+    team: c.team,
+    brands: Array.isArray(c.brands) ? c.brands.map((b) => String(b).trim().toLowerCase()).filter(Boolean) : [],
+    name: c.name,
+    whatsapp: c.whatsapp,
+    is_active: c.is_active !== false,
+  });
   errorMessage.value = '';
   isModalOpen.value = true;
 };
@@ -378,6 +502,9 @@ const submitForm = async () => {
   errorMessage.value = '';
   try {
     const payload = { team: formData.team, name: formData.name, whatsapp: formData.whatsapp, is_active: formData.is_active };
+    if (isMsi) {
+      payload.brands = formData.brands.length ? [...formData.brands] : null;
+    }
     const res = formData.id
       ? await axios.put(`/api/team-contacts/${formData.id}`, payload)
       : await axios.post('/api/team-contacts', payload);
@@ -416,5 +543,10 @@ const executeDelete = async () => {
   }
 };
 
-onMounted(fetchData);
+onMounted(() => {
+  fetchData();
+  if (isMsi) {
+    loadBrands();
+  }
+});
 </script>
