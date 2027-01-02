@@ -1702,17 +1702,23 @@ class ProgramReconciliationService
             && in_array($subCekUpper, ['LENGKAP', 'OK'], true)
             && ! $subCnInvalid;
 
-        // Check if submission document has valid signature
+        // Check if submission document has valid signature or official stamp
         $hasSignature = true;
         if (! $submissionAlreadyApproved) {
             $submissionRaw = is_array($submission->raw_data) ? $submission->raw_data : [];
+            $rawStamp = $submissionRaw['has_stamp']
+                ?? $submissionRaw['audit']['has_stamp']
+                ?? $submissionRaw['inspection']['audit']['has_stamp']
+                ?? null;
+            $hasStamp = $rawStamp !== null ? (bool) $rawStamp : false;
+
             if (isset($submissionRaw['has_signature'])) {
-                $hasSignature = (bool) $submissionRaw['has_signature'];
+                $hasSignature = (bool) $submissionRaw['has_signature'] || $hasStamp;
             } elseif (isset($submissionRaw['audit']['has_signature'])) {
-                $hasSignature = (bool) $submissionRaw['audit']['has_signature'];
+                $hasSignature = (bool) $submissionRaw['audit']['has_signature'] || $hasStamp;
             } elseif (isset($submissionRaw['inspection']['audit']['has_signature'])) {
-                $hasSignature = (bool) $submissionRaw['inspection']['audit']['has_signature'];
-            } elseif (! empty($submission->note_pph) && str_contains(strtoupper((string) $submission->note_pph), 'TTD')) {
+                $hasSignature = (bool) $submissionRaw['inspection']['audit']['has_signature'] || $hasStamp;
+            } elseif (! empty($submission->note_pph) && str_contains(strtoupper((string) $submission->note_pph), 'TTD') && ! $hasStamp) {
                 $hasSignature = false;
             } elseif (! empty($submission->cek_dokumen) && str_contains(strtoupper((string) $submission->cek_dokumen), 'TTD')) {
                 $hasSignature = false;
